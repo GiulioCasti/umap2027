@@ -17,6 +17,9 @@ quarter before it would be in the histories while the chosen one never is.
 
 Follow-on is decided on the event's own date, whatever the cut: it defines which
 choices are new, it is not information handed to a model.
+
+:func:`movers` marks the events where the person invests for an org they never invested
+with (for the mover test of the analysis; not a column of ``events``).
 """
 
 from __future__ import annotations
@@ -25,6 +28,8 @@ from datetime import date
 from typing import Any
 
 import polars as pl
+
+from p1pipe.histories import represented_org
 
 S, D, I, B = pl.String, pl.Date, pl.Int64, pl.Boolean
 
@@ -187,3 +192,51 @@ def with_investor_type(events: pl.DataFrame, orgs: pl.DataFrame) -> pl.DataFrame
     return events.join(orgs.select("org_id", "org_category"), on="org_id", how="left").with_columns(
         pl.when(pl.col("is_angel")).then(pl.lit("Angel (individual)")).otherwise(pl.col("org_category")).alias("investor_type")
     ).drop("org_category")
+
+
+def movers(events: pl.DataFrame, tables: dict[str, pl.DataFrame], pipeline: dict[str, Any]) -> pl.DataFrame:
+    """Which events are a person's first choice for an org they never invested with: for
+    analysis only (not a column of ``events``, which the models see).
+
+    A mover is not an angel, has an org at the cut (:func:`p1pipe.histories.represented_org`), no round with
+    it before the cut, and a round with another org inside the person's history window
+    (``histories.history_years`` years before the cut; null = all the past).
+
+    :return: ``event_id``, ``is_mover``, ``prev_org_id`` (the org of the latest such round,
+        ties to the smallest id), ``prev_shared`` (share of ``prev_org_id``'s rounds in the
+        same window that the new org also joined: high for twin funds of one manager; null
+        when ``prev_org_id`` has no round there), in the order of ``events``.
+    """
+    years = pipeline["histories"]["history_years"]
+    keyed = events.select("event_id", "person_id", "cut", "is_angel").with_columns(
+        represented_org(events, tables, pipeline).alias("_org")
+    ).with_columns(  # an angel is never a mover, even when angel_org: entity gives it an org
+        pl.when(~pl.col("is_angel")).then(pl.col("_org")).alias("_org")
+    ).drop("is_angel").with_row_index("_row")
+    start = pl.col("cut").dt.offset_by(f"-{int(years)}y") if years is not None else pl.lit(None, dtype=pl.Date)
+    in_window = (pl.col("date") < pl.col("cut")) & (start.is_null() | (pl.col("date") >= start))
+    past = keyed.drop_nulls("_org").join(
+        tables["person_rounds"].select("person_id", "date", "org_id").drop_nulls("org_id"), on="person_id"
+    ).filter(pl.col("date") < pl.col("cut"))
+    stayed = past.filter(pl.col("org_id") == pl.col("_org"))["_row"].unique()
+    prev = (
+        past.filter(in_window, pl.col("org_id") != pl.col("_org"), ~pl.col("_row").is_in(stayed.implode()))
+        .sort("_row", "date", "org_id", descending=[False, True, False])
+        .unique("_row", keep="first")
+        .select("_row", "cut", "_org", pl.col("org_id").alias("prev_org_id"))
+    )
+    org_rounds = tables["org_rounds"].select("org_id", "round_id", "date")
+    shared = (
+        prev.join(org_rounds, left_on="prev_org_id", right_on="org_id")
+        .filter(in_window)
+        .join(org_rounds.select(pl.col("org_id").alias("_org"), "round_id", pl.lit(True).alias("_both")),
+              on=["_org", "round_id"], how="left")
+        .group_by("_row")
+        .agg(pl.col("_both").fill_null(False).mean().alias("prev_shared"))
+    )
+    return (
+        keyed.join(prev.select("_row", "prev_org_id"), on="_row", how="left")
+        .join(shared, on="_row", how="left")
+        .sort("_row")
+        .select("event_id", pl.col("prev_org_id").is_not_null().alias("is_mover"), "prev_org_id", "prev_shared")
+    )

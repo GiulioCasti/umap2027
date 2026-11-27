@@ -12,7 +12,7 @@ La specifica è in `HANDOFF.md`: leggerla prima di lavorare qui. Se contraddice 
   |---|---|---|
   | contratto | `schema.py` | `SCHEMA` (8 tabelle), `validate` |
   | 1 adattatore | `adapters/<dataset>/` | `load(pipeline)`; `adapters.load_tables` sceglie il dataset da `pipeline["dataset"]`. Passaggi PitchBook: `repair_dates`, `build_rounds`, `build_companies`, `person_deal_rows` → `investor_rows` → `one_entity_per_round` → `to_person_rounds`, `build_people`, `build_org_rounds`, `build_orgs`, `build_affiliations`, `build_org_years` |
-  | 2 eventi | `events.py` | `build_events` = `new_investments` → `assign_windows` (colonna `cut`) → `count_history` → `select_events` |
+  | 2 eventi | `events.py` | `build_events` = `new_investments` → `assign_windows` (colonna `cut`) → `count_history` → `select_events`; `movers` (chi investe per un fondo nuovo: solo analisi, mai vista dai modelli) |
   | 3 candidati | `candidates.py` | `iter_candidates`, `build_candidates`, `sample_train` |
   | 4 storie | `histories.py` | `Histories.get/frame/batches/sizes`, `represented_org` |
   | 5 persona | `person_features.py` | `build_person_features` = `person_at_cut` → `past_rounds`, `roles`, `org_size` → `combine` |
