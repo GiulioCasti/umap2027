@@ -44,9 +44,21 @@ class NaiveBayes(_NoFit):
         self.name = name or "NB " + " + ".join(sources) + (f", decay {decay:g}" if decay else "")
 
     def score(self, data: ChoiceData) -> pl.DataFrame:
-        sources = [s for s in self.sources if s in self.active_sources] or ["market"]
-        with_history = [s for s in sources if s != "market"]
-        p = apply_override(data.pipeline, {"features": {"match": {"sources": with_history, "decays": [self.decay]}}})
-        f = match_features(data.candidates.select("event_id", "round_id"), data.events, data.tables, p, data.histories, dtype=pl.Float64)
-        per_source = [pl.sum_horizontal([column_name(s, a, 0.0 if s == "market" else self.decay) for a in ATTRIBUTES]) for s in sources]
-        return f.select("event_id", "round_id", (pl.sum_horizontal(per_source) / len(sources)).alias("score"))
+        sources = tuple(s for s in self.sources if s in self.active_sources) or ("market",)
+        f = source_scores(data, sources, self.decay)
+        return f.select("event_id", "round_id", (pl.sum_horizontal([f"score_{s}" for s in sources]) / len(sources)).alias("score"))
+
+
+def source_scores(data: ChoiceData, sources: tuple[str, ...], decay: float = 0.0) -> pl.DataFrame:
+    """``event_id``, ``round_id`` and one ``score_<source>`` per source for ``data.candidates``: the
+    sum over the five attributes of the source's match column (decay ``decay``; none for the market).
+
+    Pass one quarter of candidates at most (:meth:`ChoiceData.batches`).
+    """
+    with_history = [s for s in sources if s != "market"]
+    p = apply_override(data.pipeline, {"features": {"match": {"sources": with_history, "decays": [decay]}}})
+    f = match_features(data.candidates.select("event_id", "round_id"), data.events, data.tables, p, data.histories, dtype=pl.Float64)
+    return f.select("event_id", "round_id", *[
+        pl.sum_horizontal([column_name(s, a, 0.0 if s == "market" else decay) for a in ATTRIBUTES]).alias(f"score_{s}")
+        for s in sources
+    ])

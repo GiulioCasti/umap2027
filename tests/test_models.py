@@ -99,3 +99,11 @@ def test_validate_scores_the_validation_events():
     assert d[("W2", "val")].events.height > 0
     pos = V.validate(NaiveBayes(("person",)), d, "W2")
     assert set(pos["event_id"]) == set(d[("W2", "val")].events["event_id"])
+
+
+def test_bootstrap_mean():
+    persons = pl.Series(["p", "p", "q", "r"])
+    mean, se = V.bootstrap_mean(pl.Series([1.0, 1.0, 1.0, 1.0]), persons, PIPELINE)
+    assert (mean, se) == (1.0, 0.0)
+    mean, se = V.bootstrap_mean(pl.Series([0.0, 0.0, 1.0, 1.0]), persons, PIPELINE)
+    assert mean == 0.5 and se > 0

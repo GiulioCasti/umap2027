@@ -81,6 +81,14 @@ def _bootstrap(persons: pl.Series, x: pl.Series, B: int, seed: int) -> tuple[flo
     return float(x.mean()), s[idx].sum(1) / n[idx].sum(1)
 
 
+def bootstrap_mean(values: pl.Series, persons: pl.Series, pipeline: dict[str, Any]) -> tuple[float, float]:
+    """Mean of ``values`` over events and its standard error from the bootstrap clustered by person
+    (for example the gate weights of a group of events)."""
+    opts = pipeline["evaluation"]
+    mean, reps = _bootstrap(persons, values.cast(pl.Float64), opts["bootstrap"], opts["seed"])
+    return mean, float(reps.std())
+
+
 def metrics(pos: pl.DataFrame, pipeline: dict[str, Any]) -> pl.DataFrame:
     """One row per metric: ``mean``, ``se`` (cluster bootstrap by person), ``std_events``."""
     opts = pipeline["evaluation"]

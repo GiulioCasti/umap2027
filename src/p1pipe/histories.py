@@ -94,15 +94,16 @@ class Histories:
         for i in range(0, len(ids), BATCH):
             yield self.frame(source, ids[i : i + BATCH])
 
-    def sizes(self) -> pl.DataFrame:
-        """Per event, how many rounds each source holds (market counted without materialising)."""
-        out = self.events.select("event_id")
+    def sizes(self, event_ids: pl.Series | None = None) -> pl.DataFrame:
+        """Per event (default: all), how many rounds each source holds (market counted without materialising)."""
+        ev = self.events if event_ids is None else self.events.filter(pl.col("event_id").is_in(pl.Series(event_ids).implode()))
+        out = ev.select("event_id")
         for source in ("person", "org", "network"):
-            n = pl.concat([f.group_by("event_id").len(name=f"n_{source}") for f in self.batches(source)])
+            n = pl.concat([f.group_by("event_id").len(name=f"n_{source}") for f in self.batches(source, ev["event_id"])])
             out = out.join(n, on="event_id", how="left")
         dates = self.rounds["date"]
-        cut = self.events["cut"]
-        start = self.events.select(pl.col("cut").dt.offset_by(f"-{self.opts['market_months']}mo"))["cut"]
+        cut = ev["cut"]
+        start = ev.select(pl.col("cut").dt.offset_by(f"-{self.opts['market_months']}mo"))["cut"]
         n_market = dates.search_sorted(cut, side="left") - dates.search_sorted(start, side="left")
         return out.with_columns(pl.Series("n_market", n_market, dtype=pl.UInt32)).with_columns(
             pl.col("^n_.*$").fill_null(0)

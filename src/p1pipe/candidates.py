@@ -8,10 +8,15 @@ them, exactly once.
 All events of all windows times ~3,000 rounds per quarter would be ~90M rows, too
 many to hold at once, so the set is built **one quarter at a time**
 (:func:`iter_candidates`); :func:`candidate_stats` summarises it the same way.
+
+Every model sees, per event, the chosen round and the same uniform sample of the other
+candidates (:func:`sample_eval`, 499 by default: the metrics compare across windows and
+settings); training uses :func:`sample_train`, the same draw.
 """
 
 from __future__ import annotations
 
+import zlib
 from collections.abc import Iterator
 from typing import Any
 
@@ -116,27 +121,45 @@ def candidate_stats(events: pl.DataFrame, tables: dict[str, pl.DataFrame], pipel
     return stats
 
 
-def sample_train(candidates: pl.DataFrame, pipeline: dict[str, Any]) -> pl.DataFrame:
-    """Subsample the negatives of training events (``candidates.train_sampler``).
+def sample_negatives(candidates: pl.DataFrame, n_negatives: int | None, seed: int, hard_share: float | None = None) -> pl.DataFrame:
+    """Keep each event's chosen round and ``n_negatives`` of its other candidates, drawn uniformly
+    (``hard_share`` of them hard, fewer when the event has not enough); all of them when it has
+    fewer, or with ``n_negatives`` null.
 
-    Keeps the chosen round, plus ``n_negatives`` negatives per event, of which a
-    share ``hard_share`` is hard (fewer when the event has not enough). With
-    ``n_negatives: null`` nothing is sampled. Deterministic given ``seed``.
+    The draw of an event depends only on its ``event_id``, its candidates and ``seed`` (one
+    generator per event, over its candidates sorted by ``round_id``): an event gets the same
+    sample whatever other events are in the batch.
     """
-    opts = pipeline["candidates"]["train_sampler"]
-    n = opts["n_negatives"]
-    if n is None:
-        return candidates
-    share = opts["hard_share"]
-    quotas = {True: round(n * share), False: n - round(n * share)} if share is not None else None
     ordered = candidates.sort("event_id", "round_id")
-    ordered = ordered.with_columns(pl.Series("_u", np.random.default_rng(opts["seed"]).random(ordered.height)))
+    if n_negatives is None:
+        return ordered
+    u = np.empty(ordered.height)
+    ids = ordered["event_id"]
+    starts = np.flatnonzero(np.r_[True, (ids[1:] != ids[:-1]).to_numpy()]) if ordered.height else np.array([], dtype=int)
+    for start, end in zip(starts, np.r_[starts[1:], ordered.height]):
+        rng = np.random.default_rng([seed, zlib.crc32(ids[int(start)].encode())])
+        u[start:end] = rng.random(end - start)
+    ordered = ordered.with_columns(pl.Series("_u", u))
     negatives = ordered.filter(~pl.col("is_chosen"))
-    if quotas is None:
-        keep = negatives.filter(pl.col("_u").rank("ordinal").over("event_id") <= n)
+    if hard_share is None:
+        keep = negatives.filter(pl.col("_u").rank("ordinal").over("event_id") <= n_negatives)
     else:
+        n_hard = round(n_negatives * hard_share)
         keep = negatives.filter(
             pl.col("_u").rank("ordinal").over("event_id", "is_hard")
-            <= pl.when(pl.col("is_hard")).then(quotas[True]).otherwise(quotas[False])
+            <= pl.when(pl.col("is_hard")).then(n_hard).otherwise(n_negatives - n_hard)
         )
     return pl.concat([ordered.filter(pl.col("is_chosen")), keep]).drop("_u").sort("event_id", "round_id")
+
+
+def sample_train(candidates: pl.DataFrame, pipeline: dict[str, Any]) -> pl.DataFrame:
+    """The training candidates: :func:`sample_negatives` with ``candidates.train_sampler``."""
+    opts = pipeline["candidates"]["train_sampler"]
+    return sample_negatives(candidates, opts["n_negatives"], opts["seed"], opts["hard_share"])
+
+
+def sample_eval(candidates: pl.DataFrame, pipeline: dict[str, Any]) -> pl.DataFrame:
+    """The candidates every model is scored on: :func:`sample_negatives` with ``candidates.eval_sampler``
+    (uniform; ``n_negatives`` null = all the quarter's candidates)."""
+    opts = pipeline["candidates"]["eval_sampler"]
+    return sample_negatives(candidates, opts["n_negatives"], opts["seed"])

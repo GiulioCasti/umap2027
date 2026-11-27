@@ -1,7 +1,8 @@
 """A tiny dataset already in the common schema: the fake adapter of the tests."""
 
-from datetime import date
+from datetime import date, timedelta
 
+import numpy as np
 import polars as pl
 
 from p1pipe import schema
@@ -66,3 +67,85 @@ def make_tables() -> dict[str, pl.DataFrame]:
         "rounds": rounds, "companies": companies, "people": people, "orgs": orgs,
         "person_rounds": person_rounds, "org_rounds": org_rounds, "affiliations": affiliations, "org_years": org_years,
     }
+
+
+def make_random_tables(seed: int = 0) -> dict[str, pl.DataFrame]:
+    """A larger random dataset, already in the common schema, for the models' tests.
+
+    80 companies (industry groups A-D, three countries), 400 rounds in 2018-2024 (never on
+    1 January), 6 VC funds, 30 people: 25 partners of a fund (person i -> fund i % 6), 5 angels.
+    Each person has a favourite group and ~25 rounds, 80% of them in it; a fund takes part in
+    its partners' rounds plus 30 random ones (the co-investors of the network).
+    """
+    S = schema.SCHEMA
+    rng = np.random.default_rng(seed)
+    groups, countries = ["A", "B", "C", "D"], ["Italy", "France", "Spain"]
+    n_comp, n_rounds, n_people, n_orgs = 80, 400, 30, 6
+    companies = pl.DataFrame({
+        "company_id": [f"C{i}" for i in range(n_comp)], "sector": ["X"] * n_comp,
+        "industry_group": rng.choice(groups, n_comp).tolist(), "industry_code": ["x"] * n_comp,
+        "verticals": [[] for _ in range(n_comp)], "country": rng.choice(countries, n_comp).tolist(),
+        "year_founded": rng.integers(2012, 2018, n_comp).tolist(),
+    }, schema=S["companies"])
+    days = rng.integers(0, (date(2024, 12, 31) - date(2018, 1, 2)).days, n_rounds)
+    dates = [date(2018, 1, 2) + timedelta(days=int(d)) for d in days]
+    dates = [d + timedelta(days=1) if (d.month, d.day) == (1, 1) else d for d in dates]
+    amounts = np.round(rng.lognormal(1.0, 1.0, n_rounds), 2)
+    rounds = pl.DataFrame({
+        "round_id": [f"R{i}" for i in range(n_rounds)], "company_id": rng.choice(companies["company_id"].to_list(), n_rounds).tolist(),
+        "date": dates, "stage": rng.choice(["Seed", "Early", "Later"], n_rounds).tolist(),
+        "amount": [None if rng.random() < 0.2 else float(a) for a in amounts], "date_quality": ["declared"] * n_rounds,
+    }, schema_overrides={"amount": pl.Float64}).with_columns(schema.quarter_of(pl.col("date")).alias("quarter")).select(list(S["rounds"]))
+    group_of = dict(zip(companies["company_id"], companies["industry_group"]))
+    round_group = np.array([group_of[c] for c in rounds["company_id"]])
+    orgs = pl.DataFrame({"org_id": [f"O{i}" for i in range(n_orgs)], "org_type": ["Venture Capital"] * n_orgs,
+                         "org_category": ["Venture Capital"] * n_orgs, "year_founded": [2010] * n_orgs}, schema=S["orgs"])
+    pr_rows = []
+    for p in range(n_people):
+        taste, angel = groups[p % 4], p >= 25
+        liked, other = np.flatnonzero(round_group == taste), np.flatnonzero(round_group != taste)
+        picks = np.unique(np.r_[rng.choice(liked, 20, replace=False), rng.choice(other, 5, replace=False)])
+        org = None if angel else f"O{p % n_orgs}"
+        for r in picks:
+            pr_rows.append((f"P{p}", f"R{r}", dates[r], f"A{p}" if angel else org, org, angel, False))
+    person_rounds = pl.DataFrame(pr_rows, schema=S["person_rounds"], orient="row")
+    funds = person_rounds.drop_nulls("org_id").select("org_id", "round_id").unique()
+    extra = pl.DataFrame({"org_id": [f"O{o}" for o in range(n_orgs) for _ in range(30)],
+                          "round_id": [f"R{r}" for _ in range(n_orgs) for r in rng.choice(n_rounds, 30, replace=False)]})
+    org_rounds = (pl.concat([funds, extra]).unique().join(rounds.select("round_id", "date"), on="round_id")
+                  .with_columns(pl.lit([], dtype=pl.List(pl.String)).alias("fund_ids"), pl.lit(False).alias("is_lead"))
+                  .select(list(S["org_rounds"])).sort("org_id", "round_id"))
+    vc = [f"P{p}" for p in range(25)]
+    affiliations = pl.DataFrame({"person_id": vc, "org_id": [f"O{p % n_orgs}" for p in range(25)], "start_year": [2015] * 25,
+                                 "end_year": [None] * 25, "date_quality": ["declared"] * 25, "role": ["Partner"] * 25},
+                                schema=S["affiliations"])
+    org_years = (
+        org_rounds.join(rounds.select("round_id", "amount"), on="round_id")
+        .join(pl.DataFrame({"year": list(range(2018, 2025))}), how="cross")
+        .filter(pl.col("date").dt.year() <= pl.col("year"))
+        .group_by("org_id", "year").agg(pl.len().cast(pl.Int64).alias("n_investments"), pl.col("amount").median().alias("median_round_amount"))
+        .select(list(S["org_years"])).sort("org_id", "year")
+    )
+    counts = person_rounds.group_by("person_id").agg(pl.col("is_angel").sum().cast(pl.Int64).alias("n_angel_rounds"),
+                                                     (~pl.col("is_angel")).sum().cast(pl.Int64).alias("n_other_rounds"))
+    people = pl.DataFrame({"person_id": [f"P{p}" for p in range(n_people)]}).join(counts, on="person_id").select(list(S["people"]))
+    t = {"rounds": rounds, "companies": companies, "people": people, "orgs": orgs, "person_rounds": person_rounds,
+         "org_rounds": org_rounds, "affiliations": affiliations, "org_years": org_years}
+    schema.validate(t)
+    return t
+
+
+def _random_pipeline() -> dict:
+    from p1pipe.config import apply_override, load_pipeline_config
+
+    return apply_override(load_pipeline_config(), {
+        "windows": {"W1": {"T": 2022, "start": "2022-01-01", "end": "2023-12-31"},
+                    "W2": {"T": 2024, "start": "2024-01-01", "end": "2024-12-31"}},
+        "events": {"past_years": 3, "validation_months": [7, 8, 9, 10, 11, 12], "min_history": 1, "exclude_jan1_rounds": True},
+        "candidates": {"eval_sampler": {"n_negatives": 8, "seed": 0}, "train_sampler": {"n_negatives": 8, "hard_share": None, "seed": 0}},
+        "evaluation": {"bootstrap": 100, "seed": 0},
+    })
+
+
+#: The real configuration with windows, splits and samplers fitted to :func:`make_random_tables`.
+RANDOM_PIPELINE = _random_pipeline()

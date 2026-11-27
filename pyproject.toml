@@ -10,6 +10,8 @@ dependencies = [
     "numpy>=1.26",
     "pandas>=2.2",
     "pyarrow>=26.0.1",
+    "lightgbm>=4.7.0",
+    "scipy>=1.18.1",
 ]
 
 [dependency-groups]

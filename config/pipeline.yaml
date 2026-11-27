@@ -50,8 +50,14 @@ events:
 candidates:
   # A candidate is "hard" if it shares one of these columns (rounds or companies) with the chosen round.
   hard_definition: [industry_group, stage]
-  # Training events only: keep n_negatives per event (hard_share of them hard); null = all candidates.
-  train_sampler: {n_negatives: null, hard_share: null, seed: 0}
+  # Every model is scored on the chosen round plus n_negatives of the event's other candidates,
+  # drawn uniformly with one generator per event (the same sample for every model, whatever
+  # the batch): 499 keeps the sets equal across windows (smallest quarter: 591 candidates).
+  # null = all candidates (the full evaluation, a final check on the test).
+  eval_sampler: {n_negatives: 499, seed: 0}
+  # What trained models learn from: the same draw (hard_share of the negatives hard; null =
+  # uniform). With the values of eval_sampler, the training candidates are the evaluation ones.
+  train_sampler: {n_negatives: 499, hard_share: null, seed: 0}
 
 histories:
   # Org represented at the choice: "event" = the entity represented in the chosen round;
