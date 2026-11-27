@@ -5,7 +5,7 @@ La specifica è in `HANDOFF.md`: leggerla prima di lavorare qui. Se contraddice 
 ## Struttura
 - `DATA_OVERVIEW.md` — descrizione delle tabelle PitchBook (chiavi, righe, contenuto).
 - `data/pitchbook/` — CSV grezzi PitchBook (gitignored, mai versionati né ridistribuiti). Letti solo dall'adattatore.
-- `config/pipeline.yaml` — tutta la configurazione (taglio, finestre, filtri, campionatore, storie, feature, valutazione, fonti attive). `config/reproduce_ruolo.yaml` — override che riproduce `OLD/Ruolo_governa_strategia` (criteri di accettazione); si applica con `config.apply_override`. `config/rules.yaml` — regole di dominio copiate.
+- `config/pipeline.yaml` — tutta la configurazione (taglio, finestre, filtri, campionatore, storie, feature, valutazione, fonti attive). Varianti con `config.apply_override(pipeline, {...})`. `config/rules.yaml` — regole di dominio copiate.
 - `src/p1pipe/`, un modulo per passaggio:
 
   | Passaggio | Modulo | Funzioni principali |
@@ -17,7 +17,7 @@ La specifica è in `HANDOFF.md`: leggerla prima di lavorare qui. Se contraddice 
   | 4 storie | `histories.py` | `Histories.get/frame/batches/sizes`, `represented_org` |
   | 5 persona | `person_features.py` | `build_person_features` = `person_at_cut` → `past_rounds`, `roles`, `org_size` → `combine` |
   | 6 feature opzionali | `features/match.py` | `reference_cuts`, `check_reference`, `round_attributes`, `market_prior`, `profile`, `match_features` |
-  | 7 modelli, valutazione | `models/base.py`, `models/baselines.py`, `evaluation.py` | `ChoiceData`, `Ranker`; `run`, `evaluate`, `metrics`, `compare`, `save_run` |
+  | 7 modelli, valutazione | `models/base.py`, `models/baselines.py`, `evaluation.py` | `ChoiceData`, `Ranker`; `validate` (sviluppo), `run` (test finale), `evaluate`, `metrics`, `compare`, `save_run` |
   | 8 leakage | `checks.py` | `run_checks` = `history_checks`, `cut_checks`, `visibility_checks`, `portfolio_report` |
 
   `common/` e `adapters/pitchbook/{deals,people,team}.py` sono copiati da `the-future-is-not-a-feature`; `adapters/pitchbook/columns.py` dice quali colonne grezze si usano e perché le altre no.
@@ -40,17 +40,20 @@ La specifica è in `HANDOFF.md`: leggerla prima di lavorare qui. Se contraddice 
 - Rete di co-investitori a livello di **investitori** (`histories.network.level: investor`), mai l'investitore per cui la persona agisce; la rete di persone resta come opzione (PitchBook conosce il referente solo per ~38% delle partecipazioni).
 - Angel = `PrimaryInvestorType` in `pitchbook.angel_types` (default `["Angel (individual)"]`), oppure `Angel Group` con `pitchbook.angel_group: network` (default): il membro è angel, `entity_id` vuoto, il gruppo è un co-investitore nella rete; `org` = il gruppo è la sua organizzazione (come il vecchio esperimento). `people` conta i round da angel e no (`n_angel_rounds`, `n_other_rounds`).
 - `events.exclude_jan1_rounds: true`: i round con data riparata o al 1° gennaio non sono né eventi né candidati, restano nelle storie.
-- Niente taglio alla data della scelta (`history_cut: t` rimosso): `cut = t` rivelerebbe il giorno del round scelto e metterebbe nelle storie i candidati del trimestre già avvenuti. Default `quarter`; `T` per la riproduzione.
+- Niente taglio alla data della scelta (`history_cut: t` rimosso): `cut = t` rivelerebbe il giorno del round scelto e metterebbe nelle storie i candidati del trimestre già avvenuti. Default `quarter`; `T` = un modello addestrato una volta a inizio T.
 - `companies` senza `region` (HANDOFF la prevedeva): `HQGlobalRegion` è "Europe" per tutte le aziende; basta `country`.
+- Storie di persona, fondo e rete limitate ai `histories.history_years: 3` anni prima del taglio (2026-11-27): senza limite il fondo arrivava a 7,5 anni in mediana e la rete a 16,5. Il mercato resta `market_months: 12`. Provati sulla validazione (2026-11-27) e scartati: rete pesata per co-investitore nei profili del naive Bayes (circa −15% di MRR della rete) e mercato a 6 mesi (nessuna differenza).
+- Niente riproduzione di `ruolo_governa_strategia` (criteri di accettazione di HANDOFF): tolti dai notebook i confronti, tolto `config/reproduce_ruolo.yaml` (2026-11-27). Le opzioni che servivano a riprodurlo restano come varianti: `history_cut: T`, `events.org_follow_on: person_rounds`, `pitchbook.angel_group: org`, `histories.angel_org: entity`, `histories.org_includes_person: true`.
 
 ## Regole
 - Codice, nomi, docstring del pacchetto in inglese; nel notebook markdown, commenti e nomi delle variabili in italiano; documentazione in italiano.
+- Le scelte (impostazioni, varianti, iperparametri) si fanno sulla **validazione** (`evaluation.validate`, sezione 7 di `02_esperimenti`); il test (`evaluation.run`, sezione 9, `ESEGUI_TEST`) solo a configurazione chiusa.
 - Polars come base; pandas solo dove un modello lo richiede.
 - Niente tabelle intermedie su disco.
 - File copiati da `the-future-is-not-a-feature`: commento in testa con percorso d'origine (senza hash del commit) e adattamenti fatti.
 - Ogni informazione visibile ai modelli deve avere data < `cut`; i controlli di `checks.py` girano a ogni run (`evaluation.run`). Un controllo nuovo va in `checks.py` con il suo test.
 - Le scelte di dominio aperte stanno in configurazione e hanno un REMINDER nel notebook (angel, co-investitore abituale, fasce di ruolo).
-- `../OLD/` non si tocca; il notebook la legge solo per i confronti di riproduzione.
+- `../OLD/` non si tocca e nessun notebook la legge.
 
 ## Comandi
 - `uv sync` — ambiente. `uv run pytest` — test. `uv run jupyter lab` — notebook.

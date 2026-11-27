@@ -1,19 +1,14 @@
-"""Verification models (as ``ruolo_governa_strategia``, section 5): nothing to learn.
+"""Verification models: nothing to learn.
 
 - :class:`RandomRanker`: a uniform random score;
-- :class:`RoundSize`: the log of the round's amount (undeclared = the median of
-  the rounds before 1 January of the cut's year);
-- :class:`MarketPopularity`: the sum over the five attributes of the market's
-  log-probability (``match_market_*``);
 - :class:`NaiveBayes`: the sum over the five attributes of a source's smoothed
-  log-probability (``match_<source>_*``), averaged over its sources ("person +
-  fund" = 0.5 each, as in the old experiment). With no active source it falls back
-  to the market.
+  log-probability (``match_<source>_*``; for the market, the share of the value
+  among the rounds of the ``market_months`` before the cut), averaged over its
+  sources (four sources = 0.25 each). Only the active sources count; with none
+  active it falls back to the market.
 """
 
 from __future__ import annotations
-
-from datetime import date
 
 import numpy as np
 import polars as pl
@@ -21,7 +16,7 @@ import polars as pl
 from p1pipe.config import apply_override
 from p1pipe.features.match import ATTRIBUTES, column_name, match_features
 from p1pipe.histories import SOURCES
-from p1pipe.models.base import SCORE_COLUMNS, ChoiceData
+from p1pipe.models.base import ChoiceData
 
 
 class _NoFit:
@@ -40,41 +35,18 @@ class RandomRanker(_NoFit):
         return c.select("event_id", "round_id").with_columns(pl.Series("score", self.rng.random(c.height)))
 
 
-class RoundSize(_NoFit):
-    name = "round size"
-
-    def score(self, data: ChoiceData) -> pl.DataFrame:
-        rounds = data.tables["rounds"]
-        cy = data.events.select("event_id", pl.col("cut").dt.year().alias("_y"))
-        medians = pl.DataFrame(
-            [(y, rounds.filter(pl.col("date") < date(y, 1, 1))["amount"].median()) for y in cy["_y"].unique().to_list()],
-            schema={"_y": pl.Int32, "_median": pl.Float64}, orient="row",
-        )
-        return (
-            data.candidates.join(cy, on="event_id").join(medians, on="_y")
-            .join(rounds.select("round_id", "amount"), on="round_id")
-            .with_columns(pl.col("amount").fill_null(pl.col("_median")).log1p().alias("score"))
-            .select(SCORE_COLUMNS)
-        )
-
-
 class NaiveBayes(_NoFit):
-    """Mean over ``sources`` of the summed match columns (decay ``decay`` per year)."""
+    """Mean over ``sources`` of the summed match columns (decay ``decay`` per year;
+    the market has no decay)."""
 
     def __init__(self, sources: tuple[str, ...], decay: float = 0.0, name: str | None = None):
         self.sources, self.decay = tuple(sources), decay
         self.name = name or "NB " + " + ".join(sources) + (f", decay {decay:g}" if decay else "")
 
     def score(self, data: ChoiceData) -> pl.DataFrame:
-        sources = [s for s in self.sources if s in self.active_sources and s != "market"]
-        p = apply_override(data.pipeline, {"features": {"match": {"sources": sources, "decays": [self.decay]}}})
+        sources = [s for s in self.sources if s in self.active_sources] or ["market"]
+        with_history = [s for s in sources if s != "market"]
+        p = apply_override(data.pipeline, {"features": {"match": {"sources": with_history, "decays": [self.decay]}}})
         f = match_features(data.candidates.select("event_id", "round_id"), data.events, data.tables, p, data.histories, dtype=pl.Float64)
-        if not sources:
-            return f.select("event_id", "round_id", pl.sum_horizontal([column_name("market", a) for a in ATTRIBUTES]).alias("score"))
-        per_source = [pl.sum_horizontal([column_name(s, a, self.decay) for a in ATTRIBUTES]) for s in sources]
+        per_source = [pl.sum_horizontal([column_name(s, a, 0.0 if s == "market" else self.decay) for a in ATTRIBUTES]) for s in sources]
         return f.select("event_id", "round_id", (pl.sum_horizontal(per_source) / len(sources)).alias("score"))
-
-
-class MarketPopularity(NaiveBayes):
-    def __init__(self):
-        super().__init__(sources=(), name="market popularity")

@@ -1,7 +1,6 @@
 """Step 6 (optional, for the models that ask): how well a candidate matches each source.
 
-Every round gets five categorical attributes (as ``ruolo_governa_strategia``,
-section 3):
+Every round gets five categorical attributes:
 
 - ``sector``: the company's industry group (41 groups, "na" if unknown);
 - ``stage``: Angel, Seed, Early, Later;
@@ -14,13 +13,14 @@ section 3):
 
 The **reference date** of an event is 1 January of its cut's year: countries and
 quintiles never see a round on or after it, so never one at or after the cut
-(with ``history_cut: T`` it is 1 January of T, as in the old experiment).
+(with ``history_cut: T`` it is 1 January of T).
 
 For each event, source and attribute, the profile is the share of each value in
 the source's history, smoothed towards the market: ``(w_v + alpha * p_v) / (n +
 alpha)``, with ``w_v`` the (decayed) weight of the history rounds with value v,
 ``n`` their number and ``p_v`` the market share of v in the ``market_months``
 before the cut. A candidate's column is the log of its value's profile.
+
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ from p1pipe.histories import Histories
 ATTRIBUTES = ("sector", "stage", "country", "size", "age")
 N_COUNTRIES = 25
 AGE_BANDS = [0, 1, 2, 4, 7]  # upper bounds of bands "0".."4"; above -> "5"
-PRIOR_EPS = 1e-4  # every value gets eps * N pseudo-rounds in the market prior (as the old experiment)
+PRIOR_EPS = 1e-4  # every value gets eps * N pseudo-rounds in the market prior: no share is zero
 
 
 def _with_company(tables: dict[str, pl.DataFrame]) -> pl.DataFrame:
@@ -78,7 +78,7 @@ def round_attributes(tables: dict[str, pl.DataFrame], year: int) -> pl.DataFrame
         pl.col("industry_group").fill_null("na").alias("sector"),
         "stage",
         pl.when(pl.col("country").is_in(top)).then(pl.col("country")).otherwise(pl.lit("other")).alias("country"),
-        # quintile = how many of the four cut points are <= the amount (np.digitize, as the old experiment)
+        # quintile = how many of the four cut points are <= the amount (as np.digitize)
         pl.when(pl.col("amount").is_null()).then(pl.lit("na"))
         .otherwise(pl.sum_horizontal([pl.lit(0, dtype=pl.Int8)] + [(pl.col("amount") >= q).cast(pl.Int8) for q in qs]).cast(pl.String))
         .alias("size"),

@@ -13,6 +13,7 @@ from test_events import PIPELINE as EVENTS_PIPELINE
 PIPELINE = apply_override(EVENTS_PIPELINE, {"histories": {
     "org_at_t": "event", "org_includes_person": False, "angel_org": "none",
     "network": {"level": "person", "min_shared_rounds": 2, "window_years": 3}, "market_months": 12,
+    "history_years": None,
 }})
 
 
@@ -123,3 +124,13 @@ def test_unknown_source():
     ev = E.build_events(t, PIPELINE)
     with pytest.raises(ValueError, match="source must be"):
         Histories(ev, t, PIPELINE).frame("friends", ev["event_id"])
+
+
+def test_history_years_keeps_only_the_recent_rounds():
+    # R4's cut is 2023-04-01: with one year only rounds from 2022-04-01 on -> R3 for the person,
+    # nothing for the org (its R2 is 2022-01-01); the market is not affected
+    p = apply_override(PIPELINE, {"histories": {"history_years": 1}})
+    assert history(p, "person") == {"R3"}
+    assert history(p, "org") == set()
+    assert history(p, "market") == history(PIPELINE, "market")
+

@@ -9,8 +9,7 @@ fall (``date < cut``). It is the single place where ``history_cut`` acts:
   every split: the candidates are the rounds of that quarter, so none of them is
   in a history, and ``cut`` does not reveal the day of the choice;
 - ``history_cut: T`` -> ``cut`` = 1 January of the window's T for test events,
-  of the event's own year for train and validation events (with
-  ``past_years: 1`` that is T-1, as in ``ruolo_governa_strategia``).
+  of the event's own year for train and validation events.
 
 There is no cut at the date of the choice: ``cut`` would equal the chosen round's
 date (the rounds of that day are ~40 of ~3,000 candidates), and the rounds of the
@@ -47,7 +46,7 @@ def new_investments(tables: dict[str, pl.DataFrame], org_follow_on: str) -> pl.D
     company on an earlier date. Rounds on the same date are not follow-ons of each
     other. ``org_follow_on`` picks where the entity's investments are read from:
     ``org_rounds`` (all its participations) or ``person_rounds`` (only those made
-    through people in the data, as in ``ruolo_governa_strategia``).
+    through people in the data).
     """
     if org_follow_on not in ("org_rounds", "person_rounds"):
         raise ValueError("events.org_follow_on must be org_rounds or person_rounds")
@@ -104,13 +103,17 @@ def assign_windows(new: pl.DataFrame, pipeline: dict[str, Any]) -> pl.DataFrame:
     return out.with_columns(cut.alias("cut")).drop("_cut_T")
 
 
-def count_history(rows: pl.DataFrame, person_rounds: pl.DataFrame) -> pl.Series:
-    """For each row (``person_id``, ``cut``), how many rounds the person made with date < cut."""
+def count_history(rows: pl.DataFrame, person_rounds: pl.DataFrame, years: int | None = None) -> pl.Series:
+    """For each row (``person_id``, ``cut``), how many rounds the person made with date < cut
+    and, with ``years``, not before ``cut - years`` (the window of the person's history)."""
     keyed = rows.select("person_id", "cut").with_row_index("_row")
+    in_window = pl.col("_d") < pl.col("cut")
+    if years is not None:
+        in_window = in_window & (pl.col("_d") >= pl.col("cut").dt.offset_by(f"-{int(years)}y"))
     counts = (
         keyed.join(person_rounds.select("person_id", pl.col("date").alias("_d")), on="person_id", how="left")
         .group_by("_row")
-        .agg((pl.col("_d") < pl.col("cut")).sum().cast(pl.Int64).alias("n_history"))
+        .agg(in_window.sum().cast(pl.Int64).alias("n_history"))
     )
     return keyed.join(counts, on="_row", how="left").sort("_row")["n_history"].fill_null(0)
 
@@ -140,7 +143,8 @@ def build_events(tables: dict[str, pl.DataFrame], pipeline: dict[str, Any]) -> p
     """The events of every window and split: :func:`new_investments`,
     :func:`assign_windows`, :func:`count_history`, :func:`select_events`."""
     rows = assign_windows(new_investments(tables, pipeline["events"]["org_follow_on"]), pipeline)
-    rows = rows.with_columns(count_history(rows, tables["person_rounds"]).alias("n_history"))
+    years = pipeline["histories"]["history_years"]  # n_history counts the rounds of the person's history window
+    rows = rows.with_columns(count_history(rows, tables["person_rounds"], years).alias("n_history"))
     return select_events(rows, pipeline)
 
 
@@ -165,20 +169,11 @@ def check_events(events: pl.DataFrame, history_cut: str) -> None:
         raise ValueError(f"events: {bad}")
 
 
-def compare_event_sets(events: pl.DataFrame, reference: pl.DataFrame) -> dict[str, int]:
-    """Compare (person_id, round_id) pairs with a reference set (same column names)."""
-    a = events.select("person_id", "round_id").unique()
-    b = reference.select("person_id", "round_id").unique()
-    common = a.join(b, on=["person_id", "round_id"]).height
-    return {"pipeline": a.height, "reference": b.height, "common": common,
-            "only pipeline": a.height - common, "only reference": b.height - common}
-
-
 HISTORY_BANDS = [(0, 0, "0"), (1, 1, "1"), (2, 2, "2"), (3, 4, "3–4"), (5, 9, "5–9"), (10, None, "10+")]
 
 
 def history_band(col: str = "n_history") -> pl.Expr:
-    """The history bands of ``ruolo_governa_strategia`` (0, 1, 2, 3–4, 5–9, 10+)."""
+    """The history bands of the results: 0, 1, 2, 3–4, 5–9, 10+ past rounds."""
     expr = pl.lit(None, dtype=pl.String)
     for lo, hi, label in reversed(HISTORY_BANDS):
         cond = pl.col(col) >= lo if hi is None else pl.col(col).is_between(lo, hi)

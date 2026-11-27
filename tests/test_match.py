@@ -47,3 +47,4 @@ def test_match_columns():
 def test_check_reference():
     t = make_tables()
     check_reference(t, 2022)                               # cuts of 2022 use only R1
+

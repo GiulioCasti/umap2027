@@ -5,7 +5,7 @@ from p1pipe import events as E
 from p1pipe import evaluation as V
 from p1pipe.config import apply_override
 from p1pipe.models.base import ChoiceData, Ranker
-from p1pipe.models.baselines import MarketPopularity, NaiveBayes, RandomRanker, RoundSize
+from p1pipe.models.baselines import NaiveBayes, RandomRanker
 from test_candidates import PIPELINE as CANDIDATES_PIPELINE
 from test_candidates import tables_q2_2023
 from test_match import PIPELINE as MATCH_PIPELINE
@@ -58,8 +58,8 @@ def test_fake_model_runs_through_the_protocol():
     assert pos.filter(pl.col("event_id") == "W1|P1|R4")["position"].item() == 2.0
 
 
-@pytest.mark.parametrize("model", [RandomRanker(), RoundSize(), MarketPopularity(), NaiveBayes(("person",)),
-                                   NaiveBayes(("person", "org"), decay=0.1)])
+@pytest.mark.parametrize("model", [RandomRanker(), NaiveBayes(("person",)), NaiveBayes(("market",)),
+                                   NaiveBayes(("person", "org", "network", "market"), decay=0.1)])
 def test_baselines_score_every_candidate(model):
     d = data()
     model.fit(d[("W1", "train")], d[("W1", "val")], ("person", "org", "market"))
@@ -69,8 +69,8 @@ def test_baselines_score_every_candidate(model):
 
 def test_ablation_without_sources_falls_back_to_the_market():
     d = data()[("W1", "test")]
-    nb, market = NaiveBayes(("person",)), MarketPopularity()
-    nb.fit(None, None, ("market",))
+    nb, market = NaiveBayes(("person",)), NaiveBayes(("market",))
+    nb.fit(None, None, ("org",))
     a, b = (pl.concat([m.score(x) for x in d.batches()]).sort("event_id", "round_id") for m in (nb, market))
     assert a["score"].to_list() == b["score"].to_list()
 
@@ -83,3 +83,19 @@ def test_metrics_and_compare():
     assert d.filter(pl.col("metric") == "HR@10")["diff"].item() == pytest.approx(-2 / 3)
     with pytest.raises(ValueError, match="same events"):
         V.compare(pos, pos.head(2), PIPELINE)
+
+
+def test_all_sources_is_the_mean_of_each():
+    d = data()[("W1", "test")]
+    models = [NaiveBayes((s,)) for s in ("person", "org", "network", "market")] + [NaiveBayes(("person", "org", "network", "market"))]
+    for m in models:
+        m.fit(None, None, ("person", "org", "network", "market"))
+    scores = [pl.concat([m.score(x) for x in d.batches()]).sort("event_id", "round_id")["score"] for m in models]
+    assert (sum(scores[:4]) / 4 - scores[4]).abs().max() < 1e-9
+
+
+def test_validate_scores_the_validation_events():
+    d = data(apply_override(PIPELINE, {"events": {"validation_months": list(range(1, 13))}}))  # W2 val = all of 2023
+    assert d[("W2", "val")].events.height > 0
+    pos = V.validate(NaiveBayes(("person",)), d, "W2")
+    assert set(pos["event_id"]) == set(d[("W2", "val")].events["event_id"])

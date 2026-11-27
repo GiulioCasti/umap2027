@@ -1,4 +1,4 @@
-"""Step 7: measure any ordering (as ``ruolo_governa_strategia``, section 6).
+"""Step 7: measure any ordering.
 
 - :func:`positions`: position of the chosen round = 1 + candidates with a higher
   score + half of the ties; knows nothing about the model.
@@ -109,6 +109,30 @@ def compare(pos_a: pl.DataFrame, pos_b: pl.DataFrame, pipeline: dict[str, Any]) 
     return pl.DataFrame(rows, schema=["metric", "diff", "ci_low", "ci_high"], orient="row")
 
 
+def _checked(data: dict[tuple[str, str], ChoiceData], window: str) -> tuple[ChoiceData, ChoiceData, ChoiceData]:
+    """The window's train, val and test, after the leakage checks (run once per window, kept on ``test.checks``)."""
+    from p1pipe.checks import run_checks
+
+    train, val, test = (data[(window, s)] for s in ("train", "val", "test"))
+    if getattr(test, "checks", None) is None:
+        test.checks = run_checks([train, val, test])
+    return train, val, test
+
+
+def validate(model: Ranker, data: dict[tuple[str, str], ChoiceData], window: str,
+             active_sources: tuple[str, ...] | None = None) -> pl.DataFrame:
+    """Fit on the window's train only and score its validation events: the set on which
+    settings, variants and hyper-parameters are chosen. The test stays for :func:`run`.
+
+    The leakage checks run first, as in :func:`run`.
+
+    :return: Positions of the validation events (:func:`evaluate`).
+    """
+    train, val, _ = _checked(data, window)
+    model.fit(train, None, tuple(active_sources or train.pipeline["sources"]))
+    return evaluate(model, val)
+
+
 def run(model: Ranker, data: dict[tuple[str, str], ChoiceData], window: str,
         active_sources: tuple[str, ...] | None = None, refit: bool = True) -> pl.DataFrame:
     """Fit on the window's train (val for early stopping / settings), refit on train + val, score the test.
@@ -119,11 +143,7 @@ def run(model: Ranker, data: dict[tuple[str, str], ChoiceData], window: str,
     :param active_sources: Default ``pipeline["sources"]``: the ablations.
     :return: Positions of the test events (:func:`evaluate`).
     """
-    from p1pipe.checks import run_checks
-
-    train, val, test = (data[(window, s)] for s in ("train", "val", "test"))
-    if getattr(test, "checks", None) is None:
-        test.checks = run_checks([train, val, test])
+    train, val, test = _checked(data, window)
     active = tuple(active_sources or train.pipeline["sources"])
     model.fit(train, val, active)
     if refit:

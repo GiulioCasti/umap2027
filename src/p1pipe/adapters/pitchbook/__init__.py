@@ -410,12 +410,8 @@ def load(pipeline: dict[str, Any]) -> dict[str, pl.DataFrame]:
 
 
 def population_counts(pipeline: dict[str, Any]) -> pl.DataFrame:
-    """From the known 51,469 investor-people down to the people the pipeline keeps.
-
-    The known figures (``OLD/investors_report.ipynb``) count everyone in
-    PersonAffiliatedDealRelation on a completed VC round, dated or not, advisors
-    included.
-    """
+    """From everyone in PersonAffiliatedDealRelation on a completed VC round (dated or
+    not, advisors included) down to the people the pipeline keeps, one filter at a time."""
     cfg, rules, options = setup(pipeline)
     deals = deals_with_dates(cfg, rules, pipeline)
     vc = _vc(deals, options).rename({"DealDate": "date"})
@@ -425,27 +421,15 @@ def population_counts(pipeline: dict[str, Any]) -> pl.DataFrame:
     def n(df: pl.DataFrame) -> int:
         return df["PersonID"].n_unique()
 
-    def with_3_before_2022(df: pl.DataFrame) -> int:
-        return (
-            df.filter(pl.col("date") < pl.date(2022, 1, 1))
-            .unique(["PersonID", "DealID"])
-            .group_by("PersonID")
-            .len()
-            .filter(pl.col("len") >= 3)
-            .height
-        )
-
-    dated = rows.filter(pl.col("_declared").is_not_null())
     after_repair = rows.drop_nulls("date")
     steps = [
-        ("on completed VC rounds, any date, any entity (known: 51,469)", n(rows), None),
-        ("... with >=3 declared-date rounds before 2022 (known: 7,518)", None, with_3_before_2022(dated)),
-        ("on rounds with a declared date", n(dated), with_3_before_2022(dated)),
-        ("on rounds dated after the repair", n(after_repair), with_3_before_2022(after_repair)),
-        ("... representing an Investor, angels included (kept)", n(after_repair.filter(kept)), with_3_before_2022(after_repair.filter(kept))),
-        ("... dropped: advisors / service providers", n(after_repair.filter(~kept)), None),
+        ("on completed VC rounds, any date, any entity", n(rows)),
+        ("on rounds with a declared date", n(rows.filter(pl.col("_declared").is_not_null()))),
+        ("on rounds dated after the repair", n(after_repair)),
+        ("... representing an Investor, angels included (kept)", n(after_repair.filter(kept))),
+        ("... dropped: advisors / service providers", n(after_repair.filter(~kept))),
     ]
-    return pl.DataFrame(steps, schema=["step", "people", "people with >=3 before 2022"], orient="row")
+    return pl.DataFrame(steps, schema=["step", "people"], orient="row")
 
 
 def angel_breakdown(tables: dict[str, pl.DataFrame]) -> pl.DataFrame:

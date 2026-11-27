@@ -4,8 +4,7 @@ For an event (person, ``cut``) the four sources are:
 
 - **person**: the person's rounds;
 - **org**: the rounds of the org the person represents at the choice, without the
-  person's own rounds (``org_includes_person: true`` keeps them, as in
-  ``ruolo_governa_strategia``);
+  person's own rounds (``org_includes_person: true`` keeps them);
 - **network**: the rounds of the person's usual co-investors (at least
   ``min_shared_rounds`` of the person's rounds in common in the ``window_years``
   before the cut), without the person's own rounds. With ``network.level:
@@ -16,7 +15,9 @@ For an event (person, ``cut``) the four sources are:
 - **market**: every round in the ``market_months`` before the cut.
 
 Every round of a history has a date strictly before ``cut`` and a role
-(``is_lead``; null for the market, where there is no one to be lead).
+(``is_lead``; null for the market, where there is no one to be lead). With
+``history_years`` the person, org and network histories keep only the rounds of
+the ``history_years`` years before the cut (null = all the past).
 
 Histories are not a stored table: materialising them for every event would
 multiply millions of rows (the market alone is ~13,000 rounds per event).
@@ -51,6 +52,7 @@ class Histories:
         if opts["network"]["level"] not in ("investor", "person"):
             raise ValueError("histories.network.level must be investor or person")
         self.opts = opts
+        self.years = opts["history_years"]
         self.person_rounds = tables["person_rounds"].select("person_id", "round_id", "date", "is_lead", "entity_id")
         self.org_rounds = tables["org_rounds"].select("org_id", "round_id", "date", "is_lead")
         self.rounds = tables["rounds"].select("round_id", "date").sort("date")
@@ -74,11 +76,17 @@ class Histories:
         builder = {"person": self._person, "org": self._org, "network": self._network, "market": self._market}
         if source not in builder:
             raise ValueError(f"source must be one of {SOURCES}")
-        out = builder[source](ev).select(HISTORY_COLUMNS)
+        out = builder[source](ev)
+        if source != "market":
+            out = self._recent(out)
+        return self._not_late(out.select(HISTORY_COLUMNS), ev, source).sort("event_id", "date", "round_id")
+
+    @staticmethod
+    def _not_late(out: pl.DataFrame, ev: pl.DataFrame, source: str) -> pl.DataFrame:
         late = out.join(ev.select("event_id", "cut"), on="event_id").filter(pl.col("date") >= pl.col("cut")).height
         if late:
             raise ValueError(f"{source}: {late} history rounds not before the cut")
-        return out.sort("event_id", "date", "round_id")
+        return out
 
     def batches(self, source: str, event_ids: pl.Series | None = None):
         """:meth:`frame` for ``event_ids`` (default: all events), :data:`BATCH` events at a time."""
@@ -101,6 +109,12 @@ class Histories:
         )
 
     # ------------------------------------------------------------------ sources
+
+    def _recent(self, rows: pl.DataFrame) -> pl.DataFrame:
+        """Only the rounds of the ``history_years`` years before the cut (all with null)."""
+        if self.years is None:
+            return rows
+        return rows.filter(pl.col("date") >= pl.col("cut").dt.offset_by(f"-{int(self.years)}y"))
 
     def _person(self, ev: pl.DataFrame) -> pl.DataFrame:
         return ev.join(self.person_rounds, on="person_id").filter(pl.col("date") < pl.col("cut"))
@@ -151,7 +165,7 @@ class Histories:
             .filter(pl.col("date") < pl.col("cut"))
             .join(self._own_rounds(ev), on=["event_id", "round_id"], how="anti")
             # a round of two co-investors counts once; lead if any of them was
-            .group_by("event_id", "round_id", "date")
+            .group_by("event_id", "cut", "round_id", "date")
             .agg(pl.col("is_lead").any())
         )
 
@@ -169,7 +183,7 @@ def represented_org(events: pl.DataFrame, tables: dict[str, pl.DataFrame], pipel
     ``event`` = the org of the chosen round, ``affiliation`` = :func:`org_at_t`.
 
     With ``histories.angel_org: entity`` an angel event takes its own investor entity
-    (the angel's participations in ``org_rounds``), as ``ruolo_governa_strategia`` did.
+    (the angel's participations in ``org_rounds``).
     """
     opts = pipeline["histories"]
     org = org_at_t(events, tables["affiliations"]) if opts["org_at_t"] == "affiliation" else events["org_id"]
