@@ -1,0 +1,17 @@
+# Override reproducing OLD/Ruolo_governa_strategia/ruolo_governa_strategia.ipynb
+# (acceptance checks). Apply with p1pipe.config.apply_override(pipeline, this file).
+pitchbook:
+  angel_group: org                # groups of angels were orgs
+history_cut: T                    # everything cut at 1 January of T (T-1 for train/val)
+dates:
+  repair_steps: []                # the experiment dropped undated rounds
+events:
+  exclude_jan1_rounds: true       # ESCLUDI_1GEN = True
+  org_follow_on: person_rounds    # fund follow-on seen through the people of the fund
+  min_history: 0                  # 0 for the counts; the main test sets used 3
+  past_years: 1                   # training on T-1 only
+  validation_months: [10, 11, 12]
+histories:
+  org_includes_person: true       # the fund's history held the person's rounds too
+  angel_org: entity               # the "fund" of an angel was its own investor entity (RepresentingID)
+  market_months: 24               # market prior: rounds of the two years before T

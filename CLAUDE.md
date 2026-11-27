@@ -1,0 +1,56 @@
+# progetto/ — pipeline P1 (UMAP 2027)
+
+La specifica è in `HANDOFF.md`: leggerla prima di lavorare qui. Se contraddice altri CLAUDE.md, per questa cartella vale HANDOFF.md, salvo le deviazioni decise con Giulio elencate sotto.
+
+## Struttura
+- `DATA_OVERVIEW.md` — descrizione delle tabelle PitchBook (chiavi, righe, contenuto).
+- `data/pitchbook/` — CSV grezzi PitchBook (gitignored, mai versionati né ridistribuiti). Letti solo dall'adattatore.
+- `config/pipeline.yaml` — tutta la configurazione (taglio, finestre, filtri, campionatore, storie, feature, valutazione, fonti attive). `config/reproduce_ruolo.yaml` — override che riproduce `OLD/Ruolo_governa_strategia` (criteri di accettazione); si applica con `config.apply_override`. `config/rules.yaml` — regole di dominio copiate.
+- `src/p1pipe/`, un modulo per passaggio:
+
+  | Passaggio | Modulo | Funzioni principali |
+  |---|---|---|
+  | contratto | `schema.py` | `SCHEMA` (8 tabelle), `validate` |
+  | 1 adattatore | `adapters/<dataset>/` | `load(pipeline)`; `adapters.load_tables` sceglie il dataset da `pipeline["dataset"]`. Passaggi PitchBook: `repair_dates`, `build_rounds`, `build_companies`, `person_deal_rows` → `investor_rows` → `one_entity_per_round` → `to_person_rounds`, `build_people`, `build_org_rounds`, `build_orgs`, `build_affiliations`, `build_org_years` |
+  | 2 eventi | `events.py` | `build_events` = `new_investments` → `assign_windows` (colonna `cut`) → `count_history` → `select_events` |
+  | 3 candidati | `candidates.py` | `iter_candidates`, `build_candidates`, `sample_train` |
+  | 4 storie | `histories.py` | `Histories.get/frame/batches/sizes`, `represented_org` |
+  | 5 persona | `person_features.py` | `build_person_features` = `person_at_cut` → `past_rounds`, `roles`, `org_size` → `combine` |
+  | 6 feature opzionali | `features/match.py` | `reference_cuts`, `check_reference`, `round_attributes`, `market_prior`, `profile`, `match_features` |
+  | 7 modelli, valutazione | `models/base.py`, `models/baselines.py`, `evaluation.py` | `ChoiceData`, `Ranker`; `run`, `evaluate`, `metrics`, `compare`, `save_run` |
+  | 8 leakage | `checks.py` | `run_checks` = `history_checks`, `cut_checks`, `visibility_checks`, `portfolio_report` |
+
+  `common/` e `adapters/pitchbook/{deals,people,team}.py` sono copiati da `the-future-is-not-a-feature`; `adapters/pitchbook/columns.py` dice quali colonne grezze si usano e perché le altre no.
+- Due notebook, per **capire** e verificare la pipeline:
+  - `notebooks/01_dati.ipynb` — passaggi 1–5, dai CSV alle tabelle comuni valide per ogni modello (schema comune, eventi, candidati, storie, caratteristiche della persona);
+  - `notebooks/02_esperimenti.ipynb` — riparte dalle tabelle comuni (ricostruite con `load_tables`, `build_events`, `build_choice_data`: niente su disco) e fa i passaggi 6–8 (feature di corrispondenza, modelli e valutazione, controlli di leakage).
+
+  Ogni passaggio è **una chiamata a una funzione del pacchetto che fa un solo passaggio**, preceduta dalla spiegazione della regola e della scelta (markdown in italiano) e seguita dal risultato e da un controllo. Le funzioni composte (`load`, `build_person_rounds`, `build_events`, `build_person_features`, `run_checks`) sono solo la catena di queste, e una cella **Verifica** controlla che diano lo stesso risultato. Chi aggiunge un passaggio al pacchetto lo espone come funzione e lo aggiunge al notebook. Vanno rieseguiti per intero dopo una modifica importante (`uv run jupyter nbconvert --to notebook --execute --inplace notebooks/01_dati.ipynb`, poi `02_esperimenti.ipynb`) e le letture vanno riallineate ai numeri. `notebooks/pipeline.ipynb` è la versione precedente con il codice rifatto a mano, tenuta per riferimento.
+- `tests/` — test su dati sintetici piccoli (`synthetic.make_tables` è già nello schema comune). `results/<run>/` — solo `positions.parquet` + `config.yaml` di `save_run`.
+
+## Concetti da sapere prima di toccare il codice
+- **`cut`** (in `events`) è l'unico punto in cui agisce `history_cut`: tutto ciò che un modello vede ha data < `cut`. Con `quarter` (default), `cut` = 1° giorno del trimestre della scelta; con `T`, 1° gennaio di T (test) o dell'anno dell'evento (train/val). `score` non riceve `t` (la data della scelta darebbe via il round scelto). Le misure annuali si leggono all'anno `cut.year − 1`; paesi e quintili delle feature usano i round prima del 1° gennaio dell'anno del taglio.
+- **Dopo l'adattatore niente legge tabelle grezze.** Un nuovo dataset = un nuovo `adapters/<nome>/` con `load(pipeline)` che restituisce lo schema comune.
+- **I modelli** ricevono `ChoiceData`; `score` riceve solo `for_scoring()` (senza `round_id`/`company_id` scelti, `is_chosen`, `is_hard`). Le tabelle restano intere per i modelli a grafo, che devono rispettare `date < cut` da sé. Ablazioni = `active_sources` (da `sources:` in config). Un modello nuovo = un file con `name`, `fit`, `score`.
+- **Memoria (macchina da 10 GB).** Candidati e feature di corrispondenza un trimestre alla volta (`ChoiceData.batches`); storie di tutti gli eventi a blocchi (`Histories.batches`, la rete intera non sta in RAM). `02_esperimenti.ipynb` arriva a ~7 GB.
+
+## Deviazioni da HANDOFF decise con Giulio
+- Training = 5 anni prima di T−1, validazione = tutto l'anno T−1 (`events.past_years: 6`); dopo la scelta delle impostazioni `run` riaddestra su training + validazione. HANDOFF: solo T−1.
+- `min_history: 1`: il primo investimento di una persona nei dati non è un evento.
+- Rete di co-investitori a livello di **investitori** (`histories.network.level: investor`), mai l'investitore per cui la persona agisce; la rete di persone resta come opzione (PitchBook conosce il referente solo per ~38% delle partecipazioni).
+- Angel = `PrimaryInvestorType` in `pitchbook.angel_types` (default `["Angel (individual)"]`), oppure `Angel Group` con `pitchbook.angel_group: network` (default): il membro è angel, `entity_id` vuoto, il gruppo è un co-investitore nella rete; `org` = il gruppo è la sua organizzazione (come il vecchio esperimento). `people` conta i round da angel e no (`n_angel_rounds`, `n_other_rounds`).
+- `events.exclude_jan1_rounds: true`: i round con data riparata o al 1° gennaio non sono né eventi né candidati, restano nelle storie.
+- Niente taglio alla data della scelta (`history_cut: t` rimosso): `cut = t` rivelerebbe il giorno del round scelto e metterebbe nelle storie i candidati del trimestre già avvenuti. Default `quarter`; `T` per la riproduzione.
+- `companies` senza `region` (HANDOFF la prevedeva): `HQGlobalRegion` è "Europe" per tutte le aziende; basta `country`.
+
+## Regole
+- Codice, nomi, docstring del pacchetto in inglese; nel notebook markdown, commenti e nomi delle variabili in italiano; documentazione in italiano.
+- Polars come base; pandas solo dove un modello lo richiede.
+- Niente tabelle intermedie su disco.
+- File copiati da `the-future-is-not-a-feature`: commento in testa con percorso d'origine (senza hash del commit) e adattamenti fatti.
+- Ogni informazione visibile ai modelli deve avere data < `cut`; i controlli di `checks.py` girano a ogni run (`evaluation.run`). Un controllo nuovo va in `checks.py` con il suo test.
+- Le scelte di dominio aperte stanno in configurazione e hanno un REMINDER nel notebook (angel, co-investitore abituale, fasce di ruolo).
+- `../OLD/` non si tocca; il notebook la legge solo per i confronti di riproduzione.
+
+## Comandi
+- `uv sync` — ambiente. `uv run pytest` — test. `uv run jupyter lab` — notebook.

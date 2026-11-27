@@ -1,0 +1,140 @@
+"""Step 7: measure any ordering (as ``ruolo_governa_strategia``, section 6).
+
+- :func:`positions`: position of the chosen round = 1 + candidates with a higher
+  score + half of the ties; knows nothing about the model.
+- :func:`metrics`: HR@10, HR@100 and MRR as means over events, with the standard
+  error of a bootstrap clustered by person (people are resampled, not events).
+- :func:`compare`: paired differences between two runs on the same events, 95% CI.
+- :func:`run`: the protocol: ``fit(train, val)``, then (``refit``) ``fit(train + val,
+  None)`` with the chosen settings, then positions on the test events.
+- :func:`save_run`: positions per event and the configuration used, in ``results/``.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import polars as pl
+import yaml
+
+from p1pipe.config import PROJECT_ROOT
+from p1pipe.events import SPLITS
+from p1pipe.histories import Histories
+from p1pipe.models.base import ChoiceData, Ranker
+from p1pipe.person_features import build_person_features
+
+METRICS = {
+    "HR@10": lambda r: (r <= 10).cast(pl.Float64),
+    "HR@100": lambda r: (r <= 100).cast(pl.Float64),
+    "MRR": lambda r: 1.0 / r,
+}
+
+
+def build_choice_data(events: pl.DataFrame, tables: dict[str, pl.DataFrame], pipeline: dict[str, Any]) -> dict[tuple[str, str], ChoiceData]:
+    """``{(window, split): ChoiceData}`` for every window and split (possibly empty), sharing
+    one :class:`Histories` and one ``person_features``."""
+    H = Histories(events, tables, pipeline)
+    pf = build_person_features(events, tables, pipeline)
+    return {
+        (w, s): ChoiceData(events.filter(pl.col("window") == w, pl.col("split") == s), tables, pipeline, H, pf)
+        for w in pipeline["windows"] for s in SPLITS
+    }
+
+
+def positions(scores: pl.DataFrame, candidates: pl.DataFrame) -> pl.DataFrame:
+    """``event_id``, ``position`` of the chosen round among the event's candidates.
+
+    :raises ValueError: If a candidate is not scored exactly once or has a null score.
+    """
+    s = candidates.select("event_id", "round_id", "is_chosen").join(
+        scores.select("event_id", "round_id", "score"), on=["event_id", "round_id"], how="left"
+    )
+    if s.height != candidates.height or scores.height != candidates.height or s["score"].is_null().any():
+        raise ValueError("positions: every candidate must have exactly one non-null score")
+    chosen = s.filter(pl.col("is_chosen")).select("event_id", pl.col("score").alias("_c"))
+    return (
+        s.join(chosen, on="event_id")
+        .group_by("event_id")
+        .agg((1 + (pl.col("score") > pl.col("_c")).sum() + 0.5 * ((pl.col("score") == pl.col("_c")).sum() - 1)).cast(pl.Float64).alias("position"))
+        .sort("event_id")
+    )
+
+
+def evaluate(model: Ranker, data: ChoiceData) -> pl.DataFrame:
+    """Positions of the chosen rounds of ``data``, scoring one quarter at a time; the model
+    sees each quarter through :meth:`ChoiceData.for_scoring` (no answer).
+
+    :return: ``event_id``, ``person_id``, ``position``.
+    """
+    parts = [positions(model.score(b.for_scoring()), b.candidates) for b in data.batches()]
+    return data.events.select("event_id", "person_id").join(pl.concat(parts), on="event_id").sort("event_id")
+
+
+def _bootstrap(persons: pl.Series, x: pl.Series, B: int, seed: int) -> tuple[float, np.ndarray]:
+    """Mean over events, and ``B`` replicates resampling people (ratio of sums)."""
+    # sorted by person: group_by does not keep an order, and the replicates must not depend on it
+    g = pl.DataFrame({"p": persons, "x": x}).group_by("p").agg(pl.col("x").sum().alias("s"), pl.len().alias("n")).sort("p")
+    s, n = g["s"].to_numpy(), g["n"].to_numpy()
+    idx = np.random.default_rng(seed).integers(0, len(n), (B, len(n)))
+    return float(x.mean()), s[idx].sum(1) / n[idx].sum(1)
+
+
+def metrics(pos: pl.DataFrame, pipeline: dict[str, Any]) -> pl.DataFrame:
+    """One row per metric: ``mean``, ``se`` (cluster bootstrap by person), ``std_events``."""
+    opts = pipeline["evaluation"]
+    rows = []
+    for name, f in METRICS.items():
+        x = f(pos["position"])
+        mean, reps = _bootstrap(pos["person_id"], x, opts["bootstrap"], opts["seed"])
+        rows.append((name, mean, float(reps.std()), float(x.std())))
+    return pl.DataFrame(rows, schema=["metric", "mean", "se", "std_events"], orient="row")
+
+
+def compare(pos_a: pl.DataFrame, pos_b: pl.DataFrame, pipeline: dict[str, Any]) -> pl.DataFrame:
+    """Paired differences a − b on the same events: ``metric``, ``diff``, ``ci_low``, ``ci_high``.
+
+    :raises ValueError: If the two runs are not on the same events.
+    """
+    j = pos_a.join(pos_b.select("event_id", pl.col("position").alias("_b")), on="event_id")
+    if not (j.height == pos_a.height == pos_b.height):
+        raise ValueError("compare: the two runs are not on the same events")
+    opts = pipeline["evaluation"]
+    rows = []
+    for name, f in METRICS.items():
+        mean, reps = _bootstrap(j["person_id"], f(j["position"]) - f(j["_b"]), opts["bootstrap"], opts["seed"])
+        lo, hi = np.percentile(reps, [2.5, 97.5])
+        rows.append((name, mean, float(lo), float(hi)))
+    return pl.DataFrame(rows, schema=["metric", "diff", "ci_low", "ci_high"], orient="row")
+
+
+def run(model: Ranker, data: dict[tuple[str, str], ChoiceData], window: str,
+        active_sources: tuple[str, ...] | None = None, refit: bool = True) -> pl.DataFrame:
+    """Fit on the window's train (val for early stopping / settings), refit on train + val, score the test.
+
+    The leakage checks (:func:`p1pipe.checks.run_checks`) run first, once per window
+    and ``data``: a failed check stops the run.
+
+    :param active_sources: Default ``pipeline["sources"]``: the ablations.
+    :return: Positions of the test events (:func:`evaluate`).
+    """
+    from p1pipe.checks import run_checks
+
+    train, val, test = (data[(window, s)] for s in ("train", "val", "test"))
+    if getattr(test, "checks", None) is None:
+        test.checks = run_checks([train, val, test])
+    active = tuple(active_sources or train.pipeline["sources"])
+    model.fit(train, val, active)
+    if refit:
+        model.fit(train.subset(pl.concat([train.events, val.events])), None, active)
+    return evaluate(model, test)
+
+
+def save_run(name: str, pos: pl.DataFrame, pipeline: dict[str, Any], **info: Any) -> Path:
+    """Write ``results/<name>/positions.parquet`` and ``config.yaml`` (the pipeline used, plus ``info``)."""
+    out = PROJECT_ROOT / "results" / name
+    out.mkdir(parents=True, exist_ok=True)
+    pos.write_parquet(out / "positions.parquet")
+    (out / "config.yaml").write_text(yaml.safe_dump({"run": {"name": name, **info}, "pipeline": pipeline}, sort_keys=False, allow_unicode=True, default_flow_style=None))
+    return out

@@ -1,0 +1,125 @@
+from datetime import date
+
+import polars as pl
+import pytest
+
+from p1pipe import events as E
+from p1pipe import schema
+from p1pipe.config import apply_override
+from p1pipe.histories import Histories
+from synthetic import make_tables
+from test_events import PIPELINE as EVENTS_PIPELINE
+
+PIPELINE = apply_override(EVENTS_PIPELINE, {"histories": {
+    "org_at_t": "event", "org_includes_person": False, "angel_org": "none",
+    "network": {"level": "person", "min_shared_rounds": 2, "window_years": 3}, "market_months": 12,
+}})
+
+
+def tables_with_coinvestor():
+    """Synthetic tables plus P3, who co-invests with P1 in R1 and R3, and invests alone in
+    R9 (2022-09-01, before R4's choice) and R10 (2023-08-01, after it)."""
+    t = make_tables()
+    extra = [("R9", "C1", date(2022, 9, 1)), ("R10", "C1", date(2023, 8, 1))]
+    t["rounds"] = pl.concat([t["rounds"], pl.DataFrame(
+        {"round_id": [r[0] for r in extra], "company_id": [r[1] for r in extra], "date": [r[2] for r in extra],
+         "stage": ["Seed", "Seed"], "amount": [None, None], "date_quality": ["declared"] * 2},
+        schema_overrides={"amount": pl.Float64},
+    ).with_columns(schema.quarter_of(pl.col("date")).alias("quarter")).select(t["rounds"].columns)])
+    p3 = [("R1", date(2021, 3, 10)), ("R3", date(2022, 5, 2)), ("R9", date(2022, 9, 1)), ("R10", date(2023, 8, 1))]
+    t["person_rounds"] = pl.concat([t["person_rounds"], pl.DataFrame(
+        {"person_id": ["P3"] * 4, "round_id": [r[0] for r in p3], "date": [r[1] for r in p3], "entity_id": ["A3"] * 4,
+         "org_id": [None] * 4, "is_angel": [True] * 4, "is_lead": [False, False, True, False]},
+        schema=schema.SCHEMA["person_rounds"])])
+    # as investors: A3 (P3's angel entity) in its four rounds, O2 only in R1
+    t["org_rounds"] = pl.concat([t["org_rounds"], pl.DataFrame(
+        {"org_id": ["A3"] * 4 + ["O2"], "round_id": [r[0] for r in p3] + ["R1"], "date": [r[1] for r in p3] + [date(2021, 3, 10)],
+         "fund_ids": [[]] * 5, "is_lead": [False, False, True, False, False]},
+        schema=schema.SCHEMA["org_rounds"])])
+    return t
+
+
+def history(p, source, window="W1", split="test", round_id="R4"):
+    t = tables_with_coinvestor()
+    ev = E.build_events(t, p)
+    eid = ev.filter(pl.col("window") == window, pl.col("split") == split, pl.col("round_id") == round_id)["event_id"].item()
+    return set(Histories(ev, t, p).get(source, eid)["round_id"])
+
+
+def test_four_sources_cut_at_quarter():
+    # event: P1 in R4 (2023-06-01), representing O1; cut 2023-04-01
+    assert history(PIPELINE, "person") == {"R1", "R3"}
+    assert history(PIPELINE, "org") == {"R2"}              # O1's rounds before t, without P1's own
+    assert history(PIPELINE, "network") == {"R9"}          # P3: 2 shared rounds in 3 years; shared ones out, R10 after t
+    assert history(PIPELINE, "market") == {"R3", "R9"}     # rounds in [2022-04-01, 2023-04-01)
+
+
+def test_investor_network():
+    p = apply_override(PIPELINE, {"histories": {"network": {"level": "investor"}}})
+    # A3 shares R1 and R3 with P1 -> its R9; O1 (P1's own org) also shares both but never counts;
+    # O2 shares only R1
+    assert history(p, "network") == {"R9"}
+    p1 = apply_override(p, {"histories": {"network": {"min_shared_rounds": 1}}})
+    assert history(p1, "network") == {"R9"}                # O2 has no other round; O1 still out
+
+
+def test_angel_through_group_has_the_group_in_network():
+    # P1 invests through a group of angels O1 (adapter, angel_group: network): angel, no entity,
+    # no org -> O1 is no longer "the investor P1 acts for" and its R2 enters P1's network
+    p = apply_override(PIPELINE, {"histories": {"network": {"level": "investor"}}})
+    t = tables_with_coinvestor()
+    p1 = pl.col("person_id") == "P1"
+    t["person_rounds"] = t["person_rounds"].with_columns(
+        pl.when(p1).then(None).otherwise(pl.col("entity_id")).alias("entity_id"),
+        pl.when(p1).then(None).otherwise(pl.col("org_id")).alias("org_id"),
+        (pl.col("is_angel") | p1).alias("is_angel"),
+    )
+    ev = E.build_events(t, p)
+    eid = ev.filter(pl.col("window") == "W1", pl.col("split") == "test", pl.col("round_id") == "R4")["event_id"].item()
+    H = Histories(ev, t, p)
+    assert set(H.get("network", eid)["round_id"]) == {"R2", "R9"}
+    assert H.get("org", eid).height == 0
+
+
+def test_org_includes_person_variant():
+    p = apply_override(PIPELINE, {"histories": {"org_includes_person": True}})
+    assert history(p, "org") == {"R1", "R2", "R3"}
+
+
+def test_cut_T():
+    p = apply_override(PIPELINE, {"history_cut": "T"})      # W1 test cut: 2022-01-01
+    assert history(p, "person") == {"R1"}
+    assert history(p, "org") == set()
+    assert history(p, "network") == set()                  # only R1 shared before the cut
+    assert history(p, "market") == {"R1"}
+
+
+def test_network_threshold():
+    p = apply_override(PIPELINE, {"histories": {"network": {"min_shared_rounds": 3}}})
+    assert history(p, "network") == set()
+
+
+def test_org_from_affiliation():
+    p = apply_override(PIPELINE, {"histories": {"org_at_t": "affiliation"}})
+    t = tables_with_coinvestor()
+    h = Histories(E.build_events(t, p), t, p)
+    assert h.events.filter(pl.col("event_id") == "W1|P1|R4")["org_at_t"].item() == "O1"  # P1 at O1 since 2015
+    assert h.events.filter(pl.col("person_id") == "P2")["org_at_t"].is_null().all()
+
+
+def test_sizes_match_frames():
+    t = tables_with_coinvestor()
+    ev = E.build_events(t, PIPELINE)
+    h = Histories(ev, t, PIPELINE)
+    sizes = h.sizes()
+    for source in ("person", "org", "network", "market"):
+        n = h.frame(source, ev["event_id"]).group_by("event_id").len()
+        got = sizes.join(n, on="event_id", how="left").with_columns(pl.col("len").fill_null(0))
+        assert (got[f"n_{source}"] == got["len"]).all(), source
+
+
+def test_unknown_source():
+    t = tables_with_coinvestor()
+    ev = E.build_events(t, PIPELINE)
+    with pytest.raises(ValueError, match="source must be"):
+        Histories(ev, t, PIPELINE).frame("friends", ev["event_id"])

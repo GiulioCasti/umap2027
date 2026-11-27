@@ -1,0 +1,99 @@
+# Pipeline configuration. Every run saves a copy of this file with its results.
+dataset: pitchbook         # adapter in src/p1pipe/adapters/<dataset>/
+data_dir: data/pitchbook   # relative to progetto/
+
+pitchbook:
+  # Completed rounds of these types are the VC rounds, mapped to the schema's stages.
+  round_types:
+    "Angel (individual)": Angel
+    "Seed Round": Seed
+    "Early Stage VC": Early
+    "Later Stage VC": Later
+  # Angel round = the represented entity has one of these PrimaryInvestorType values (row by row),
+  # or is a group of angels with angel_group: network. See the reminder in notebook section 1.5.
+  angel_types: ["Angel (individual)"]
+  # Organised groups of angels (PrimaryInvestorType "Angel Group"; members usually decide one by one):
+  #   network = the member invests as an angel (no org, no represented entity) and the group is
+  #             one of their co-investors in the network history;
+  #   org     = the group is the member's org (the "fund" source), as for a VC.
+  angel_group: network
+  company_text: false        # Description + Keywords (2024-25 snapshot): off in the base version
+
+# Cut of everything a model sees (histories, portfolio, market, features):
+#   quarter = before the first day of the choice's quarter, for every split: the candidates
+#             (the rounds of that quarter) are never in a history, and the cut does not
+#             reveal the day of the choice
+#   T       = before 1 January of the window's T for test events (the same for the whole
+#             window), of the event's year for train/val (as in ruolo_governa_strategia;
+#             the acceptance checks run with an explicit override to T)
+# No cut at the date of the choice: it would give the chosen round's day away (notebook, 2.2).
+history_cut: quarter
+
+windows:
+  W1: {T: 2022, start: 2022-01-01, end: 2023-12-31}
+  W2: {T: 2024, start: 2024-01-01, end: 2025-08-31}
+
+events:
+  # Minimum past rounds of the person (before the cut). 1: a first investment in the data has
+  # no history of the person, so it says nothing about autonomy and is not an event.
+  min_history: 1
+  exclude_jan1_rounds: true      # true: rounds dated 1 January or repaired are not events (they stay in histories)
+  # Fund follow-on: the represented entity had already invested in the company,
+  # according to org_rounds (all its participations) or person_rounds (only through its people).
+  org_follow_on: org_rounds
+  # Train and val = events of the past_years years before T; val = those of year T-1 in
+  # validation_months, train = the rest. Default: val = the whole of T-1, train = the 5 years
+  # before it (2016-20 for W1, 2018-22 for W2). Handoff / old experiment: past_years 1, T-1 only.
+  past_years: 6
+  validation_months: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+
+candidates:
+  # A candidate is "hard" if it shares one of these columns (rounds or companies) with the chosen round.
+  hard_definition: [industry_group, stage]
+  # Training events only: keep n_negatives per event (hard_share of them hard); null = all candidates.
+  train_sampler: {n_negatives: null, hard_share: null, seed: 0}
+
+histories:
+  # Org represented at the choice: "event" = the entity represented in the chosen round;
+  # "affiliation" = the latest affiliation (position or fund) started in a year before the cut.
+  org_at_t: event
+  org_includes_person: false     # true = the org's history also holds the person's own rounds (ruolo_governa_strategia)
+  angel_org: none                # entity = an angel's org is its own investor entity (ruolo_governa_strategia)
+  # Usual co-investors: at least min_shared_rounds of the person's rounds in common in the
+  # window_years years before the cut. level: investor = the other investors of those rounds
+  # (never the one the person acts for, in the round, at the event or at t); person = the other
+  # people linked to them (sparse: PitchBook knows the referent for ~38% of participations).
+  network: {level: investor, min_shared_rounds: 2, window_years: 3}
+  market_months: 12              # market = every round in the months before the cut
+
+dates:
+  # Yearly measures (investor size, experience) are taken at t.year - 1 via a join by year.
+  year_rule: strict              # year of a role: strict (declared only) | lenient (full cascade)
+  repair_steps: [4]              # step 3 only in lenient; 1-2 never
+
+person_features:
+  # Seniority groups of PersonPositionRelation.PositionLevel, most senior first (ties between
+  # two positions of the same year go to the more senior). Levels listed nowhere -> "other"
+  # (generic "Executive", "Manager", C-level operations, advisors, board members).
+  role_groups:
+    partner: [Founder, Partner, Managing Partner, General Partner, Founding Partner, Senior Partner,
+              Managing General Partner, Managing Director, Senior Managing Director, Chief Executive Officer,
+              President, Chairman, Vice Chairman, Deputy Chairman, Deputy CEO, Chief Investment Officer, Owner]
+    investment: [Principal, Senior Principal, Investment Director, Director, Senior Director, Associate Director,
+                 Executive Director, Venture Partner, Investment Partner, Associate Partner, Operating Partner,
+                 Vice President, Senior Vice President, Executive Vice President, Head, Senior Investment Manager,
+                 Investment Manager, Fund Manager, Portfolio Manager, Investment Executive, Investment Officer]
+    junior: [Associate, Senior Associate, Analyst, Senior Analyst, Investment Analyst]
+
+features:
+  # Step 6, optional: log-probability of each candidate's attributes (sector, stage, country,
+  # size, age) under each source's history, smoothed towards the market (alpha); decays: one
+  # set of columns per decay rate (per year; 0 = no decay). Countries and size quintiles use
+  # only the rounds before 1 January of the cut's year.
+  match: {sources: [person, org, network], alpha: 2.0, decays: [0.0, 0.5]}
+
+evaluation:
+  bootstrap: 2000                # replicates of the bootstrap clustered by person
+  seed: 0
+
+sources: [person, org, network, market]

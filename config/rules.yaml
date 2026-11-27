@@ -1,0 +1,83 @@
+# Domain rules copied from tail-unica/the-future-is-not-a-feature, config/config.yaml
+# (section `panel:`), keeping only the blocks used by the copied functions:
+#   degree_*/field_*/name_degree_patterns -> people.classify_studies, education_by_year
+#   investor_categories -> deals.investor_participations
+#   date_repair -> deals.repair_deal_dates
+#   venture_types -> deals.companies_losing_rounds
+
+# Degree levels, in priority order: the first pattern that matches wins.
+degree_rules:
+  - ["PhD|Doctor|MD|PsyD|DPhil|DC|DDS|DPT|OD|JD", "PhD/Doctorate"]
+  - ["MBA|LLM|Master|MSc|MPhil|MPA|MFA|MEng|MAcc|Graduate", "Master's"]
+  - ["Bachelor|BSc|BEng|Laurea|BS|BFA|BCom|degree|Business Program|Undergrad", "Bachelor's"]
+  - ["Certified|Certificat|A Levels|A-Levels|Diplom|DEA|DESS|Dipl\\.-Ing|Executive Development Program|Executive Education|Executive Education program|Executive Program|First Legal State Exam|Legal Practice Course|Vordiplom", "Diploma/Certificate"]
+
+degree_hierarchy: ["Other", "Diploma/Certificate", "Bachelor's", "Master's", "PhD/Doctorate"]
+
+# Fields of study
+field_rules:
+  - ["business|management|bank|invest|financ|marketing|real estate|account|Entrepreneur|commerce|econom|actuarial science|private equity", "Economics"]
+  - ["engineer|civil|electric|mechanic|electronic|Operations Research|material|logistic|Engeneering", "Engineering"]
+  - ["statistic|machine learning|Natural Language|robot|technolog|comput|data|informatic|Artificial Intelligence|information science|information systems|data science|softwar", "IT and Computer Science"]
+  - ["law|tax|justice|forensic|legal|jurisprudence|intellectual property", "Law"]
+  - ["medic|nursing|pharmac|health|immunolog|neuroscien|genetic|physio", "Health and Medicine"]
+  - ["social science|strateg|sociology|psychology|anthropology|international relations|polit|government|geography|polic|international|foreign service|social studies|criminology|cognitive science|public affairs|urban planning|social work|human resource|leadership|foreign", "Social Sciences"]
+  - ["natural|biolog|chemistry|physic|environmental science|math|geology|life science|zoology|agriculture", "Natural Sciences"]
+  - ["humanit|literature|histor|philosoph|language|linguist|english|spanis|american|religion|classic|french|theolog|cultural studies|europe|arts|design|music|architecture|journalism|media|public relations|advertising|communic|education|early childhood|special education|administration", "Humanities and Arts"]
+
+# One panel flag per field of study.
+field_flags:
+  Is_Eco: "Economics"
+  Is_Eng: "Engineering"
+  Is_Med: "Health and Medicine"
+  Is_Hum: "Humanities and Arts"
+  Is_IT: "IT and Computer Science"
+  Is_Law: "Law"
+  Is_NS: "Natural Sciences"
+  Is_SS: "Social Sciences"
+
+# Degrees read off the person's name.
+name_degree_patterns:
+  Name_PhD: "Ph\\.?D"
+  Name_JD: " JD"
+  Name_MD: " MD"
+
+# Investor types collapsed into seven categories. Anything not listed here,
+# including a missing type, falls into "Other" and raises no flag.
+investor_categories:
+  "Venture Capital": "Venture Capital"
+  "Corporate Venture Capital": "Venture Capital"
+  "Growth/Expansion": "Venture Capital"
+  "Not-For-Profit Venture Capital": "Venture Capital"
+  "VC-Backed Company": "Venture Capital"
+  "Angel (individual)": "Angel"
+  "Angel Group": "Angel"
+  "Accelerator/Incubator": "Accelerator"
+  "Corporation": "Corporate"
+  "Corporate Development": "Corporate"
+  "PE/Buyout": "Private Equity"
+  "Family Office": "Private Equity"
+  "PE-Backed Company": "Private Equity"
+  "Holding Company": "Private Equity"
+  "Merchant Banking Firm": "Private Equity"
+  "Mezzanine": "Private Equity"
+  "Secondary Buyer": "Private Equity"
+  "Other Private Equity": "Private Equity"
+  "Special Purpose Acquisition Company (SPAC)": "Private Equity"
+  "Fundless Sponsor": "Private Equity"
+  "Government": "Public Investor"
+  "University": "Public Investor"
+  "Sovereign Wealth Fund": "Public Investor"
+  "Mutual Fund": "Public Investor"
+
+# Repairing a round that carries no date. The first two steps read the company's
+# ownership status, the third the founding year; a round with no dated round
+# beside it keeps no date and leaves the panel.
+date_repair:
+  bankruptcy_types: ["Bankruptcy: Admin/Reorg", "Bankruptcy: Liquidation", "Out of Business"]
+  out_of_business_status: "Out of Business"
+  acquisition_type: "Merger/Acquisition"
+  acquired_status: ["Acquired/Merged", "Acquired/Merged (Operating Subsidiary)"]
+  first_round_types: ["Accelerator/Incubator", "Angel (individual)", "Grant", "Capitalization", "Early Stage VC", "Seed Round", "Spin-Off"]
+
+venture_types: ["Early Stage VC", "Later Stage VC", "Seed Round"]

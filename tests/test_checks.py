@@ -1,0 +1,54 @@
+import polars as pl
+import pytest
+
+from p1pipe import checks as K
+from p1pipe import evaluation as V
+from test_models import LatestFirst, data
+
+
+def test_checks_pass_and_report_the_portfolio():
+    d = data()
+    report = {r["check"]: (r["n"], r["kind"]) for r in K.run_checks([d[("W1", s)] for s in ("train", "val", "test")]).iter_rows(named=True)}
+    assert all(n == 0 for n, kind in report.values() if kind == "error")
+    # W1 test: R4 (C2) is chosen while O1 already held C2 through R2
+    assert report["chosen company already in the fund's portfolio"] == (1, "report")
+
+
+def test_run_calls_the_checks_once():
+    d = data()
+    test = d[("W1", "test")]
+    V.run(LatestFirst(), d, "W1")
+    first = test.checks
+    V.run(LatestFirst(), d, "W1")                          # second model on the same data: not checked again
+    assert first is not None and test.checks is first
+
+
+def test_outcome_column_stops_the_run():
+    d = data()
+    test = d[("W1", "test")]
+    test.tables["companies"] = test.tables["companies"].with_columns(pl.lit("Out of Business").alias("BusinessStatus"))
+    with pytest.raises(ValueError, match="outcome or snapshot columns visible"):
+        K.run_checks([test], portfolio=False)
+
+
+def test_cut_after_t_stops_the_run():
+    d = data()
+    test = d[("W1", "test")]
+    test.events = test.events.with_columns(pl.col("t").dt.offset_by("-1d").alias("t"))
+    with pytest.raises(ValueError, match="cut after t"):
+        K.run_checks([test], portfolio=False)
+
+
+def test_cut_inside_the_quarter_stops_the_run():
+    # a cut moved into the quarter leaves candidates of that quarter dated before it
+    d = data()
+    test = d[("W1", "test")]
+    test.events = test.events.with_columns(pl.col("cut").dt.offset_by("1mo"), pl.col("t").dt.offset_by("1mo"))
+    with pytest.raises(ValueError, match="events with candidates dated before the cut"):
+        K.run_checks([test], portfolio=False)
+
+
+def test_scoring_view_hides_the_answer():
+    b = next(data()[("W1", "test")].batches()).for_scoring()
+    assert "is_chosen" not in b.candidates.columns and "round_id" not in b.events.columns
+    assert "t" not in b.events.columns                     # the chosen round's date gives it away
