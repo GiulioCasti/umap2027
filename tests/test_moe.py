@@ -6,7 +6,7 @@ from p1pipe import events as E
 from p1pipe import evaluation as V
 from p1pipe.features.event import event_features
 from p1pipe.models.base import SourceWeighted
-from p1pipe.models.moe import MixtureV1
+from p1pipe.models.moe import MoE
 from synthetic import RANDOM_PIPELINE, make_random_tables
 
 W = ["w_person", "w_org", "w_network", "w_market"]
@@ -20,7 +20,7 @@ def d():
 
 @pytest.fixture(scope="module")
 def fitted(d):
-    m = MixtureV1()
+    m = MoE()
     m.fit(d[("W1", "train")], None)
     return m
 
@@ -40,7 +40,7 @@ def test_moe_weights_sum_to_one_and_mask(d, fitted):
 
 
 def test_moe_validate_scores_every_event(d):
-    pos = V.validate(MixtureV1(), d, "W1")
+    pos = V.validate(MoE(), d, "W1")
     assert set(pos["event_id"]) == set(d[("W1", "val")].events["event_id"]) and pos["position"].min() >= 1
 
 
@@ -65,7 +65,7 @@ def test_moe_responsibilities_sum_to_one(d, fitted):
 
 
 def test_moe_single_source(d):
-    m = MixtureV1()
+    m = MoE()
     m.fit(d[("W1", "train")], None, ("person",))
     w = m.source_weights(d[("W1", "val")])
     assert (w["w_person"] == 1).all() and (w.select("w_org", "w_network", "w_market").to_numpy() == 0).all()
@@ -78,7 +78,7 @@ def test_moe_unseen_category(d, fitted):
 
 
 def test_moe_refit_resets(d):
-    m = MixtureV1()
+    m = MoE()
     m.fit(d[("W1", "train")], None, ("person", "market"))
     m.fit(d[("W1", "train")], None)
     assert set(m.beta) == {"person", "org", "network", "market"} and m.sources == ("person", "org", "network", "market")
@@ -95,12 +95,12 @@ def test_moe_score_ignores_labels(d, fitted):
 def test_moe_needs_training_events(d):
     empty = d[("W1", "train")].subset(d[("W1", "train")].events.head(0))
     with pytest.raises(ValueError, match="no training events"):
-        MixtureV1().fit(empty, None)
+        MoE().fit(empty, None)
 
 
 @pytest.mark.parametrize("active", [("org",), ("org", "network")])
 def test_moe_event_without_available_source(d, active):
-    m = MixtureV1()
+    m = MoE()
     m.fit(d[("W1", "train")], None, active)               # angels have no org: with ("org",) no source is left
     val = d[("W1", "val")]
     w = m.source_weights(val)
@@ -116,3 +116,35 @@ def test_betas_ignore_masked_events():
     L = np.array([[[10.0, 1.0, 0.0]], [[0.0, 5.0, 9.0]]])   # ll = beta*C - L
     assert fit_betas(C, L, np.array([[True], [True]]), betas) == [1]       # summed: [-9, -4, -5] -> beta 1
     assert fit_betas(C, L, np.array([[True], [False]]), betas) == [2]      # event 1 masked: only event 0 counts -> beta 2
+
+
+def test_moe_theta_nonnegative(fitted):
+    assert all((np.asarray(t) >= 0).all() for t in fitted.theta.values())
+
+
+def test_moe_attribute_weights(fitted):
+    a = fitted.attribute_weights()
+    assert set(a.columns) == {"source", "column", "theta"}
+    per_source = a.group_by("source").len()
+    assert dict(per_source.iter_rows()) == {"person": 10, "org": 10, "network": 10, "market": 5}   # decays 0 and 0.5; market none
+
+
+def test_moe_large_penalty_stays_at_start(d):
+    m = MoE(l2_theta=1e9)
+    m.fit(d[("W1", "train")], None)
+    for s, t in m.theta.items():
+        assert np.allclose(t, m.theta_start[s], atol=1e-4)
+
+
+def test_moe_improves_on_start(fitted):
+    assert fitted.loglik >= fitted.loglik_start - 1e-6
+
+
+def test_moe_gradient(d):
+    from scipy.optimize import check_grad
+    m = MoE(keep_objective=True)          # keeps the training arrays: tests only
+    m.fit(d[("W1", "train")], None)
+    f, x0 = m._objective, m._x
+    x = x0 + np.random.default_rng(0).uniform(0, 0.1, len(x0))
+    err = check_grad(lambda z: f(z)[0], lambda z: f(z)[1], x)
+    assert err / np.linalg.norm(f(x)[1]) < 1e-4

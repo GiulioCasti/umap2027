@@ -159,9 +159,10 @@ def run(model: Ranker, data: dict[tuple[str, str], ChoiceData], window: str,
     return evaluate(model, test)
 
 
-def save_run(name: str, pos: pl.DataFrame, pipeline: dict[str, Any], **info: Any) -> Path:
-    """Write ``results/<name>/positions.parquet`` and ``config.yaml`` (the pipeline used, plus ``info``)."""
-    out = PROJECT_ROOT / "results" / name
+def save_run(name: str, pos: pl.DataFrame, pipeline: dict[str, Any], root: Path | None = None, **info: Any) -> Path:
+    """Write ``<root>/<name>/positions.parquet`` and ``config.yaml`` (the pipeline used, plus ``info``);
+    ``root`` defaults to ``results/``."""
+    out = (PROJECT_ROOT / "results" if root is None else Path(root)) / name
     out.mkdir(parents=True, exist_ok=True)
     pos.write_parquet(out / "positions.parquet")
     (out / "config.yaml").write_text(yaml.safe_dump({"run": {"name": name, **info}, "pipeline": pipeline}, sort_keys=False, allow_unicode=True, default_flow_style=None))
