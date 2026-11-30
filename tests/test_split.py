@@ -2,10 +2,10 @@ import numpy as np
 import polars as pl
 import pytest
 
-from p1pipe import events as E
-from p1pipe import evaluation as V
-from p1pipe.models.moe import MoE
-from p1pipe.models.split import SplitByAngel
+from pipeline import events as E
+from pipeline import evaluation as V
+from pipeline.models.moe import MoE
+from pipeline.models.split import SplitByAngel
 from synthetic import RANDOM_PIPELINE, make_random_tables
 
 

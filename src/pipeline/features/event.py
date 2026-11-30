@@ -1,7 +1,7 @@
 """Step 6 (optional): what a model may know about the event's person, one row per event.
 
-The sizes of the person, org and network histories (:meth:`p1pipe.histories.Histories.sizes`)
-and the person's features at the cut (:mod:`p1pipe.person_features`): all dated before ``cut``.
+The sizes of the person, org and network histories (:meth:`pipeline.histories.Histories.sizes`)
+and the person's features at the cut (:mod:`pipeline.person_features`): all dated before ``cut``.
 Missing values stay missing (null); a model decides how to read them.
 """
 
@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import polars as pl
 
-from p1pipe.models.base import ChoiceData
+from pipeline.models.base import ChoiceData
 
 EVENT_NUMERIC = ["n_person", "n_org", "n_network", "n_past_rounds", "years_since_last", "org_size", "org_median_round_amount"]
 EVENT_CATEGORICAL = ["investor_type", "role_group"]

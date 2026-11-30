@@ -19,11 +19,11 @@ import numpy as np
 import polars as pl
 import yaml
 
-from p1pipe.config import PROJECT_ROOT
-from p1pipe.events import SPLITS
-from p1pipe.histories import Histories
-from p1pipe.models.base import ChoiceData, Ranker
-from p1pipe.person_features import build_person_features
+from pipeline.config import PROJECT_ROOT
+from pipeline.events import SPLITS
+from pipeline.histories import Histories
+from pipeline.models.base import ChoiceData, Ranker
+from pipeline.person_features import build_person_features
 
 METRICS = {
     "HR@10": lambda r: (r <= 10).cast(pl.Float64),
@@ -36,7 +36,7 @@ def build_choice_data(events: pl.DataFrame, tables: dict[str, pl.DataFrame], pip
                       person_features: pl.DataFrame | None = None) -> dict[tuple[str, str], ChoiceData]:
     """``{(window, split): ChoiceData}`` for every window and split (possibly empty), sharing
     one :class:`Histories` and one ``person_features`` (built here if not given, e.g. by
-    :func:`p1pipe.store.load_common`)."""
+    :func:`pipeline.store.load_common`)."""
     H = Histories(events, tables, pipeline)
     pf = person_features if person_features is not None else build_person_features(events, tables, pipeline)
     return {
@@ -121,7 +121,7 @@ def compare(pos_a: pl.DataFrame, pos_b: pl.DataFrame, pipeline: dict[str, Any]) 
 
 def _checked(data: dict[tuple[str, str], ChoiceData], window: str) -> tuple[ChoiceData, ChoiceData, ChoiceData]:
     """The window's train, val and test, after the leakage checks (run once per window, kept on ``test.checks``)."""
-    from p1pipe.checks import run_checks
+    from pipeline.checks import run_checks
 
     train, val, test = (data[(window, s)] for s in ("train", "val", "test"))
     if getattr(test, "checks", None) is None:
@@ -147,7 +147,7 @@ def run(model: Ranker, data: dict[tuple[str, str], ChoiceData], window: str,
         active_sources: tuple[str, ...] | None = None, refit: bool = True) -> pl.DataFrame:
     """Fit on the window's train (val for early stopping / settings), refit on train + val, score the test.
 
-    The leakage checks (:func:`p1pipe.checks.run_checks`) run first, once per window
+    The leakage checks (:func:`pipeline.checks.run_checks`) run first, once per window
     and ``data``: a failed check stops the run.
 
     :param active_sources: Default ``pipeline["sources"]``: the ablations.

@@ -2,9 +2,9 @@ from datetime import date
 
 import polars as pl
 
-from p1pipe import events as E
-from p1pipe import schema
-from p1pipe.config import apply_override
+from pipeline import events as E
+from pipeline import schema
+from pipeline.config import apply_override
 
 S = schema.SCHEMA
 CUT = date(2022, 1, 1)

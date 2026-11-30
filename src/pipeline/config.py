@@ -1,6 +1,6 @@
 # Copied from tail-unica/the-future-is-not-a-feature, src/panel/config.py
-# Adapted for the P1 pipeline (UMAP 2027): PanelConfig without interim_dir; PanelRules reduced to the blocks of config/rules.yaml; YAML loaders added.
-"""Configuration of the P1 pipeline.
+# Adapted for this pipeline: PanelConfig without interim_dir; PanelRules reduced to the blocks of config/rules.yaml; YAML loaders added.
+"""Configuration of the pipeline.
 
 Two files under ``config/``: ``pipeline.yaml`` (cuts, windows, filters, sampling,
 active sources) and ``rules.yaml`` (domain rules copied from the panel project).
@@ -20,7 +20,7 @@ import yaml
 class PanelConfig:
     """Where the pipeline reads the raw tables from.
 
-    The processed tables go to ``data/processed/`` (:mod:`p1pipe.store`), never next to the raw files.
+    The processed tables go to ``data/processed/`` (:mod:`pipeline.store`), never next to the raw files.
 
     :param raw_dir: Directory of the raw PitchBook CSVs.
     """

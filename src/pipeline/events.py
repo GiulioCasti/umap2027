@@ -25,7 +25,7 @@ from typing import Any
 
 import polars as pl
 
-from p1pipe.histories import represented_org
+from pipeline.histories import represented_org
 
 S, D, I, B = pl.String, pl.Date, pl.Int64, pl.Boolean
 
@@ -179,7 +179,7 @@ def movers(events: pl.DataFrame, tables: dict[str, pl.DataFrame], pipeline: dict
     """Which events are a person's first choice for an org they never invested with: for
     analysis only (not a column of ``events``, which the models see).
 
-    A mover is not an angel, has an org at the cut (:func:`p1pipe.histories.represented_org`), no round with
+    A mover is not an angel, has an org at the cut (:func:`pipeline.histories.represented_org`), no round with
     it before the cut, and a round with another org inside the person's history window
     (``histories.history_years`` years before the cut; null = all the past).
 

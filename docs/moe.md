@@ -27,7 +27,7 @@ P(c) = Σ_s w_s(x) · P_s(c),  P_s(c) = softmax sui candidati dell'evento di Σ_
 `models/moe.py`, classe `MoE` (al posto di `MixtureV1`) con `fit`, `score`, `source_weights`, `responsibilities` (stesse colonne del v1), più `attribute_weights() -> pl.DataFrame` (fonte, attributo, decay, θ). Il gate, la maschera e la stima delle temperature iniziali (`fit_betas`) restano funzioni del modulo.
 
 ## Notebook
-In `03_modelli` la sezione 3 diventa "MoE": griglia di `l2_theta` su W1, W2 con il migliore, confronti appaiati con casuale, NB persona, NB tutte e LightGBM; la tabella dei θ; pesi del gate per tipo di investitore e fascia; mover e stayer. Riepilogo e test (§4) con il MoE. Le uscite della sezione 3 si cancellano (erano del v1); le altre restano.
+In `02_modelli`, sezione 4 "MoE": griglia di `l2_theta` su W1, W2 con il migliore, confronti appaiati con casuale, NB persona, NB tutte e LightGBM; la tabella dei θ; pesi del gate per tipo di investitore e fascia; mover e stayer. Riepilogo e test (§5) con il MoE.
 
 ## Esperimenti per il server
 `src/p1pipe/experiments.py` (le funzioni) e `scripts/run_experiments.py` (la riga di comando), senza notebook:

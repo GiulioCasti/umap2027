@@ -1,5 +1,5 @@
 # Pipeline configuration. Every run saves a copy of this file with its results.
-dataset: pitchbook         # adapter in src/p1pipe/adapters/<dataset>/
+dataset: pitchbook         # adapter in src/pipeline/adapters/<dataset>/
 data_dir: data/pitchbook   # relative to progetto/
 
 pitchbook:
@@ -20,7 +20,7 @@ pitchbook:
   company_text: false        # Description + Keywords (2024-25 snapshot): off in the base version
 
 # Everything a model sees (histories, portfolio, market, features) is dated before the
-# event's cut = the first day of the choice's quarter (src/p1pipe/events.py, notebook 2.2).
+# event's cut = the first day of the choice's quarter (src/pipeline/events.py, notebook 2.2).
 
 windows:
   W1: {T: 2022, start: 2022-01-01, end: 2023-12-31}
@@ -33,7 +33,7 @@ events:
   exclude_jan1_rounds: true      # true: rounds dated 1 January or repaired are not events (they stay in histories)
   # Train and val = events of the past_years years before T; val = those of year T-1 in
   # validation_months, train = the rest. Default: val = the whole of T-1, train = the 5 years
-  # before it (2016-20 for W1, 2018-22 for W2). Handoff: past_years 1, T-1 only.
+  # before it (2016-20 for W1, 2018-22 for W2).
   past_years: 6
   validation_months: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
 

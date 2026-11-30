@@ -4,8 +4,8 @@ from datetime import date
 
 import polars as pl
 
-from p1pipe.adapters.pitchbook import one_entity_per_round
-from p1pipe.config import PanelConfig
+from pipeline.adapters.pitchbook import one_entity_per_round
+from pipeline.config import PanelConfig
 
 D0, D1, D = date(2020, 3, 1), date(2021, 1, 10), date(2022, 6, 1)
 ROUNDS = pl.DataFrame({"round_id": ["Rx", "R0", "R", "R2"], "date": [D0, D1, D, D]})

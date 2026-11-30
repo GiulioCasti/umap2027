@@ -5,18 +5,18 @@ Three stages, all on the common 500 candidates per event:
 - :func:`run_validation`: on each window's validation set, the reference models (random, naive
   Bayes of each source and of all), the grid of LightGBM (trees x leaves) and of the MoE
   (``l2_theta``). The best settings of each family are those with the highest validation MRR of
-  the first window (W1), as in ``03_modelli``; they are written to ``best.yaml``.
+  the first window (W1), as in ``02_modelli``; they are written to ``best.yaml``.
 - :func:`run_ablations`: LightGBM and the MoE with the best settings, without one source at a
   time (``active_sources``), on the validation sets.
-- :func:`run_test`: only at closed configuration. :func:`p1pipe.evaluation.run` (leakage checks,
+- :func:`run_test`: only at closed configuration. :func:`pipeline.evaluation.run` (leakage checks,
   refit on train + validation, test positions) of every model with the best settings, and the
   same fitted models on all the candidates of the quarter (``eval_sampler.n_negatives: null``),
   to check that sampling does not change the order of the models.
 
-Every run is saved with :func:`p1pipe.evaluation.save_run` (positions and configuration) and each
+Every run is saved with :func:`pipeline.evaluation.save_run` (positions and configuration) and each
 stage writes ``summary_<stage>.csv``. ``models`` (groups of :data:`MODEL_GROUPS`) runs only some
 models: their rows replace the old ones in the summaries, the others stay, and ``best.yaml`` keeps
-the settings of the families not run. The common tables come from :func:`p1pipe.store.load_common` (built from the raw files the
+the settings of the families not run. The common tables come from :func:`pipeline.store.load_common` (built from the raw files the
 first time, then read from ``data/processed/``).
 """
 
@@ -30,12 +30,12 @@ from typing import Any, Callable
 import polars as pl
 import yaml
 
-from p1pipe import evaluation as V
-from p1pipe.config import apply_override
-from p1pipe.models.base import ChoiceData
-from p1pipe.models.baselines import NaiveBayes, RandomRanker
-from p1pipe.models.lgbm import LambdaRank
-from p1pipe.models.moe import MoE
+from pipeline import evaluation as V
+from pipeline.config import apply_override
+from pipeline.models.base import ChoiceData
+from pipeline.models.baselines import NaiveBayes, RandomRanker
+from pipeline.models.lgbm import LambdaRank
+from pipeline.models.moe import MoE
 
 DEFAULT_GRIDS: dict[str, Any] = {
     "lgbm_trees": (50, 100, 200, 500, 1000), "lgbm_leaves": (15, 31, 63), "lgbm_min_data_in_leaf": 50,

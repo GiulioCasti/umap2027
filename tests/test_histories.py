@@ -3,10 +3,10 @@ from datetime import date
 import polars as pl
 import pytest
 
-from p1pipe import events as E
-from p1pipe import schema
-from p1pipe.config import apply_override
-from p1pipe.histories import Histories
+from pipeline import events as E
+from pipeline import schema
+from pipeline.config import apply_override
+from pipeline.histories import Histories
 from synthetic import make_tables
 from test_events import PIPELINE as EVENTS_PIPELINE
 

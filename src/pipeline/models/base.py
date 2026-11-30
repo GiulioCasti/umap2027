@@ -1,4 +1,4 @@
-"""What every model receives and implements (the interface of the handoff, in Polars).
+"""What every model receives and implements.
 
 A model gets :class:`ChoiceData` objects and never reads a raw table. Candidates
 are built **one quarter at a time** (:meth:`ChoiceData.batches`): all the test
@@ -18,8 +18,8 @@ from typing import Any, Protocol, runtime_checkable
 
 import polars as pl
 
-from p1pipe import candidates as C
-from p1pipe.histories import SOURCES, Histories
+from pipeline import candidates as C
+from pipeline.histories import SOURCES, Histories
 
 SCORE_COLUMNS = ["event_id", "round_id", "score"]
 #: What a model must not see when it scores: the answer and what is defined from it.
@@ -31,11 +31,11 @@ LABEL_COLUMNS = {"events": ["round_id", "company_id", "t"], "candidates": ["is_c
 class ChoiceData:
     """A set of events with what a model may look at.
 
-    :param events: Rows of :func:`p1pipe.events.build_events`.
+    :param events: Rows of :func:`pipeline.events.build_events`.
     :param tables: The common schema (a graph model can read it directly).
     :param pipeline: The configuration.
     :param histories: :class:`Histories` built on a superset of ``events``.
-    :param person_features: Output of :func:`p1pipe.person_features.build_person_features`
+    :param person_features: Output of :func:`pipeline.person_features.build_person_features`
         for a superset of ``events``.
     :param candidates: The candidates, if already built (else built on demand).
     """

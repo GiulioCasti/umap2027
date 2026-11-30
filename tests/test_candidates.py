@@ -3,10 +3,10 @@ from datetime import date
 import polars as pl
 import pytest
 
-from p1pipe import candidates as C
-from p1pipe import events as E
-from p1pipe import schema
-from p1pipe.config import apply_override
+from pipeline import candidates as C
+from pipeline import events as E
+from pipeline import schema
+from pipeline.config import apply_override
 from synthetic import make_tables
 from test_events import PIPELINE as EVENTS_PIPELINE
 
@@ -121,7 +121,7 @@ def test_train_equals_eval_with_same_settings():
 
 
 def test_batches_apply_eval_sampler():
-    from p1pipe import evaluation as V
+    from pipeline import evaluation as V
     t = tables_q2_2023()
     p = apply_override(PIPELINE, {"candidates": {"eval_sampler": {"n_negatives": 1}},
                                   "histories": {"org_at_t": "event", "org_includes_person": False,
@@ -134,7 +134,7 @@ def test_batches_apply_eval_sampler():
 
 
 def test_train_sample_is_drawn_from_all_candidates():
-    from p1pipe import evaluation as V
+    from pipeline import evaluation as V
     t = tables_q2_2023()
     p = apply_override(PIPELINE, {"candidates": {"eval_sampler": {"n_negatives": 1}, "train_sampler": {"n_negatives": None}},
                                   "histories": {"org_at_t": "event", "org_includes_person": False,
@@ -148,7 +148,7 @@ def test_train_sample_is_drawn_from_all_candidates():
 
 
 def test_scoring_view_batches_without_labels():
-    from p1pipe import evaluation as V
+    from pipeline import evaluation as V
     t = tables_q2_2023()
     p = apply_override(PIPELINE, {"candidates": {"eval_sampler": {"n_negatives": 1}},
                                   "histories": {"org_at_t": "event", "org_includes_person": False,

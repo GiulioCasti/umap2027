@@ -13,8 +13,8 @@ from typing import Any, Callable
 
 import polars as pl
 
-from p1pipe.histories import SOURCES
-from p1pipe.models.base import ChoiceData
+from pipeline.histories import SOURCES
+from pipeline.models.base import ChoiceData
 
 
 class SplitByAngel:

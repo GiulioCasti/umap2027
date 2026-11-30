@@ -5,7 +5,7 @@ Everything is computed from information dated before ``cut``:
 - ``investor_type``: "Angel" for an angel event, else the category of the org;
 - ``n_past_rounds`` and ``years_since_last``: the person's rounds with date < cut;
 - ``role_group``: the group of the declared level (``affiliations.role``) of the
-  person's position at the org represented at the cut (:func:`p1pipe.histories.represented_org`), among the
+  person's position at the org represented at the cut (:func:`pipeline.histories.represented_org`), among the
   positions started in a year before the cut's year and not ended before it
   (``IsCurrent`` is never read); grouped by ``person_features.role_groups``.
   ``role_group`` is ``unknown`` when there is an org but no datable position (the
@@ -25,8 +25,8 @@ from typing import Any
 
 import polars as pl
 
-from p1pipe.events import with_investor_type
-from p1pipe.histories import represented_org
+from pipeline.events import with_investor_type
+from pipeline.histories import represented_org
 
 S, I, F = pl.String, pl.Int64, pl.Float64
 
@@ -78,7 +78,7 @@ def org_size(ev: pl.DataFrame, org_years: pl.DataFrame) -> pl.DataFrame:
 
 def person_at_cut(events: pl.DataFrame, tables: dict[str, pl.DataFrame], pipeline: dict[str, Any]) -> pl.DataFrame:
     """``event_id``, ``person_id``, ``cut``, ``investor_type`` and ``org_at_t``
-    (:func:`p1pipe.histories.represented_org`, the same org as the histories)."""
+    (:func:`pipeline.histories.represented_org`, the same org as the histories)."""
     return with_investor_type(events, tables["orgs"]).select(
         "event_id", "person_id", "cut", "investor_type"
     ).with_columns(represented_org(events, tables, pipeline).alias("org_at_t"))

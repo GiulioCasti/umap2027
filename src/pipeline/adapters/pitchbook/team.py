@@ -1,5 +1,5 @@
 # Copied from tail-unica/the-future-is-not-a-feature, src/panel/team.py
-# Adapted for the P1 pipeline (UMAP 2027): rows are (person, year) instead of
+# Adapted for this pipeline: rows are (person, year) instead of
 # (company, year, person); the degrees read off the name come from
 # name_degree_flags (in the panel they came from people.person_attributes);
 # aggregate_team and join_skeleton removed; experience_at added.
@@ -14,7 +14,7 @@ Which year to pass is the caller's choice and is where leakage can enter: the
 counts of a year include every role started in that year, so for an event at time
 ``t`` the safe year is the last complete one, ``t.year - 1``.
 
-Usage, from the outputs of :mod:`p1pipe.adapters.pitchbook.people`::
+Usage, from the outputs of :mod:`pipeline.adapters.pitchbook.people`::
 
     experience = people.experience_events(cfg, persons)
     education = people.education_by_year(people.classify_studies(cfg, rules), persons, rules)
@@ -27,10 +27,10 @@ from __future__ import annotations
 
 import polars as pl
 
-from p1pipe.adapters.pitchbook.people import ROLE_GROUPS
-from p1pipe.common.expressions import MISSING_TOKENS, nullify
-from p1pipe.common.io import read_raw
-from p1pipe.config import PanelConfig, PanelRules
+from pipeline.adapters.pitchbook.people import ROLE_GROUPS
+from pipeline.common.expressions import MISSING_TOKENS, nullify
+from pipeline.common.io import read_raw
+from pipeline.config import PanelConfig, PanelRules
 
 #: Mean and standard deviation of each role group, the parameters the experience
 #: index is standardised with.
@@ -117,8 +117,8 @@ def attach_person_attributes(
     override the table after the join, not before.
 
     :param rows: One row per (person, year), with ``PersonID`` and ``year_col``.
-    :param experience: Output of :func:`p1pipe.adapters.pitchbook.people.experience_events`.
-    :param education: Output of :func:`p1pipe.adapters.pitchbook.people.education_by_year`.
+    :param experience: Output of :func:`pipeline.adapters.pitchbook.people.experience_events`.
+    :param education: Output of :func:`pipeline.adapters.pitchbook.people.education_by_year`.
     :param name_flags: Output of :func:`name_degree_flags`.
     :param rules: Domain rules; the names of the name-degree flags are read.
     :param timed: Whether to read the attributes of the row's own year.

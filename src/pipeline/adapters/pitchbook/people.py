@@ -1,5 +1,5 @@
 # Copied from tail-unica/the-future-is-not-a-feature, src/panel/people.py
-# Adapted for the P1 pipeline (UMAP 2027): board/team functions of the panel removed; kept experience_events, education and their checks;
+# Adapted for this pipeline: board/team functions of the panel removed; kept experience_events, education and their checks;
 # fund_affiliations and role_events extracted from experience_events, year_rule (lenient = original cascade, strict = declared dates only) added.
 """PitchBook adapter: the people, their roles and their education, year by year.
 
@@ -16,9 +16,9 @@ from __future__ import annotations
 
 import polars as pl
 
-from p1pipe.config import PanelConfig, PanelRules
-from p1pipe.common.expressions import MISSING_TOKENS, first_match, nullify, parse_date
-from p1pipe.common.io import read_raw, to_num
+from pipeline.config import PanelConfig, PanelRules
+from pipeline.common.expressions import MISSING_TOKENS, first_match, nullify, parse_date
+from pipeline.common.io import read_raw, to_num
 
 
 #: The three groups of roles the experience index is built on, and the source

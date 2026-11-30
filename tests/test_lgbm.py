@@ -1,11 +1,11 @@
 import polars as pl
 import pytest
 
-from p1pipe import events as E
-from p1pipe import evaluation as V
-from p1pipe.features.event import EVENT_CATEGORICAL, event_features
-from p1pipe.models.baselines import NaiveBayes, RandomRanker, source_scores
-from p1pipe.models.lgbm import LambdaRank
+from pipeline import events as E
+from pipeline import evaluation as V
+from pipeline.features.event import EVENT_CATEGORICAL, event_features
+from pipeline.models.baselines import NaiveBayes, RandomRanker, source_scores
+from pipeline.models.lgbm import LambdaRank
 from synthetic import RANDOM_PIPELINE, make_random_tables
 
 

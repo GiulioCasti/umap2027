@@ -37,7 +37,7 @@ BATCH = 5000  # events per call when going through all of them: the network of a
 class Histories:
     """The histories of the four sources for a set of events.
 
-    :param events: Output of :func:`p1pipe.events.build_events` (any subset).
+    :param events: Output of :func:`pipeline.events.build_events` (any subset).
     :param tables: The common schema.
     :param pipeline: The configuration; ``histories:`` is read.
     """

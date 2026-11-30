@@ -1,4 +1,4 @@
-"""MoE: a mixture of naive-Bayes-like experts with a learned gate (the model P1 reads).
+"""MoE: a mixture of naive-Bayes-like experts with a learned gate (its gate weights are the answer to the research question).
 
 For an event with features x and a candidate c:
 
@@ -18,7 +18,7 @@ For an event with features x and a candidate c:
   the three history sizes, ``years_since_last``, log1p(``org_size``) with a missing indicator
   (missing -> 0), one-hot ``investor_type`` and ``role_group`` (training categories; unseen
   -> all zero); numeric columns standardised on the training set.
-- **Start** (the former MoE v1): each expert is its naive Bayes at a temperature ``beta_s``
+- **Start**: each expert is its naive Bayes at a temperature ``beta_s``
   (the grid value of ``betas`` that best explains the training choices with expert s alone,
   on the events where s has a history: :func:`fit_betas`), so ``theta`` starts at ``beta_s``
   on the columns without decay and 0 elsewhere; the gate starts at its optimum for those
@@ -41,11 +41,11 @@ import numpy as np
 import polars as pl
 from scipy.optimize import minimize
 
-from p1pipe.config import apply_override
-from p1pipe.features.event import event_features
-from p1pipe.features.match import ATTRIBUTES, column_name, match_features
-from p1pipe.histories import SOURCES
-from p1pipe.models.base import ChoiceData
+from pipeline.config import apply_override
+from pipeline.features.event import event_features
+from pipeline.features.match import ATTRIBUTES, column_name, match_features
+from pipeline.histories import SOURCES
+from pipeline.models.base import ChoiceData
 
 CATEGORICAL = ["investor_type", "role_group"]
 
@@ -223,7 +223,7 @@ class MoE:
             self._last_loglik = float(total.sum())
             return float(loss), np.r_[grad_theta, grad_gate]
 
-        # the gate at its optimum for the starting experts (the former MoE v1), then everything together
+        # the gate at its optimum for the starting experts (naive Bayes at their temperatures), then everything together
         x = np.r_[theta0, np.zeros(n_gate)]
         if n_gate:
             res = minimize(lambda z: (lambda v, gr: (v, gr[n_theta:]))(*objective(np.r_[theta0, z], fixed_theta=True)),

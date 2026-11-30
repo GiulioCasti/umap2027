@@ -4,8 +4,8 @@ from pathlib import Path
 
 import polars as pl
 
-from p1pipe.adapters.pitchbook import people as pp
-from p1pipe.config import PanelConfig
+from pipeline.adapters.pitchbook import people as pp
+from pipeline.config import PanelConfig
 
 # Every step of the cascade: declared date, founding year (company wins over
 # investor on a shared id), first known year, year zero; fund affiliations with

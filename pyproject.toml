@@ -1,7 +1,7 @@
 [project]
-name = "p1pipe"
+name = "pipeline"
 version = "0.1.0"
-description = "Choice-event pipeline for P1 (UMAP 2027): person autonomy from fund and co-investor network"
+description = "Choice-event pipeline on PitchBook data: how autonomous an investor is from their fund and co-investor network"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
@@ -22,7 +22,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/p1pipe"]
+packages = ["src/pipeline"]
 
 [tool.pytest.ini_options]
 pythonpath = ["tests"]

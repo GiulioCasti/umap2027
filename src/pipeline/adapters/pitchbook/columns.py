@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import polars as pl
 
-from p1pipe.config import PanelConfig
+from pipeline.config import PanelConfig
 
 TECHNICAL = ("row id and snapshot date", r"RowID|LastUpdated", "technical columns of the extraction")
 NAMES = "denormalised names, readable copies of what the ids already link"
@@ -71,7 +71,7 @@ DISCARDED: dict[str, list[tuple[str, str, str]]] = {
         ("IPO details", r"TickerSymbol|Exchange|FilIngRange.*|NumberOfShares|MarketCapEndOfFirstTradIngDay|Price.*DaysAfterOfferIng|Price1DayAfterOfferIng",
          "concern listings, not VC rounds; prices after the offering are later than the round"),
         ("investor lists", r"Investors|NewInvestors|FollowOnInvestors",
-         "who took part is read, with ids, from DealInvestorRelation; new/follow-on is rebuilt from the dates (handoff: never NewInvestors/FollowOnInvestors)"),
+         "who took part is read, with ids, from DealInvestorRelation; new/follow-on is rebuilt from the dates (never NewInvestors/FollowOnInvestors, which are 2024-25 snapshots)"),
         ("financials and multiples", r"ImpliedEV.*|Revenue.*|GrossProfit|NetIncome|EBITDA.*|TotalDebt|FiscalYear|Debt_.*|DealSize_.*|Valuation_.*",
          "company financials and valuation multiples at the deal: mostly for buyouts and largely missing for VC rounds"),
         TECHNICAL,
@@ -96,7 +96,7 @@ DISCARDED: dict[str, list[tuple[str, str, str]]] = {
          f"{NAMES}, or contact details"),
         ("description and secondary types", r"Description|OtherInvestorTypes", "free text (snapshot); the primary type is kept"),
         ("status today", r"InvestorStatus", "current status of the investor: a snapshot"),
-        ("declared preferences", r"Preferred.*|OtherInvestmentPreferences", "2024-25 snapshot; off in the base version (handoff), to enable only by configuration"),
+        ("declared preferences", r"Preferred.*|OtherInvestmentPreferences", "2024-25 snapshot; off in the base version, to enable only by configuration"),
         ("activity and size as of today", r"AUM|DryPowder|Median.*|MostLikelyFundraisIng|MinFundSize|MaxFundSize|Total.*|LastInvestment.*|LastFinancingDebt.*|LastClosedFund.*",
          "snapshot measures: the size of an investor is rebuilt year by year from the dated rounds (investor_participations, timed)"),
         TECHNICAL,

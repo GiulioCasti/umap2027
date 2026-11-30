@@ -33,11 +33,11 @@ def main(argv: list[str] | None = None) -> None:
     args = ap.parse_args(argv)
 
     warnings.filterwarnings("ignore", message="Sortedness of columns cannot be checked")
-    from p1pipe import evaluation as V
-    from p1pipe import experiments as X
-    from p1pipe import schema
-    from p1pipe import store
-    from p1pipe.config import load_pipeline_config
+    from pipeline import evaluation as V
+    from pipeline import experiments as X
+    from pipeline import schema
+    from pipeline import store
+    from pipeline.config import load_pipeline_config
 
     start = time.time()
     grids = {**X.DEFAULT_GRIDS, **({"lgbm_trees": (200,), "lgbm_leaves": (31,), "moe_l2_theta": (1.0,)} if args.quick else {})}

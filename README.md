@@ -1,6 +1,6 @@
-# p1pipe
+# pipeline
 
-Pipeline che trasforma i dati PitchBook in eventi di scelta (persona, candidati del trimestre, storie per fonte) per i modelli del paper UMAP 2027 (domanda P1). Specifica: `HANDOFF.md`.
+Pipeline che trasforma i dati PitchBook in eventi di scelta (persona, candidati del trimestre, storie per fonte) per i modelli del paper UMAP 2027. Specifica: `HANDOFF.md`.
 
 ```
 uv sync

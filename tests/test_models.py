@@ -1,11 +1,11 @@
 import polars as pl
 import pytest
 
-from p1pipe import events as E
-from p1pipe import evaluation as V
-from p1pipe.config import apply_override
-from p1pipe.models.base import ChoiceData, Ranker
-from p1pipe.models.baselines import NaiveBayes, RandomRanker
+from pipeline import events as E
+from pipeline import evaluation as V
+from pipeline.config import apply_override
+from pipeline.models.base import ChoiceData, Ranker
+from pipeline.models.baselines import NaiveBayes, RandomRanker
 from test_candidates import PIPELINE as CANDIDATES_PIPELINE
 from test_candidates import tables_q2_2023
 from test_match import PIPELINE as MATCH_PIPELINE

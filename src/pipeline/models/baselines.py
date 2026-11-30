@@ -13,10 +13,10 @@ from __future__ import annotations
 import numpy as np
 import polars as pl
 
-from p1pipe.config import apply_override
-from p1pipe.features.match import ATTRIBUTES, column_name, match_features
-from p1pipe.histories import SOURCES
-from p1pipe.models.base import ChoiceData
+from pipeline.config import apply_override
+from pipeline.features.match import ATTRIBUTES, column_name, match_features
+from pipeline.histories import SOURCES
+from pipeline.models.base import ChoiceData
 
 
 class _NoFit:

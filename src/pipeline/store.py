@@ -19,17 +19,17 @@ from typing import Any
 import polars as pl
 import yaml
 
-from p1pipe import schema
-from p1pipe.adapters import load_tables
-from p1pipe.config import PROJECT_ROOT
-from p1pipe.events import build_events
-from p1pipe.person_features import build_person_features
+from pipeline import schema
+from pipeline.adapters import load_tables
+from pipeline.config import PROJECT_ROOT
+from pipeline.events import build_events
+from pipeline.person_features import build_person_features
 
 #: Where the processed data go (inside ``data/``, which git ignores).
 PROCESSED_DIR = PROJECT_ROOT / "data" / "processed"
 #: The configuration sections the saved tables depend on.
 KEY_SECTIONS = ("dataset", "data_dir", "pitchbook", "dates", "windows", "events", "histories", "person_features")
-#: The code that builds them (files or folders under ``src/p1pipe/``).
+#: The code that builds them (files or folders under ``src/pipeline/``).
 KEY_CODE = ("adapters", "common", "config.py", "schema.py", "events.py", "histories.py", "person_features.py")
 _SRC = Path(__file__).resolve().parent
 

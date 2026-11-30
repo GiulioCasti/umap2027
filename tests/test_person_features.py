@@ -3,9 +3,9 @@ from datetime import date
 import polars as pl
 import pytest
 
-from p1pipe import events as E
-from p1pipe.config import apply_override
-from p1pipe.person_features import build_person_features, check_person_features
+from pipeline import events as E
+from pipeline.config import apply_override
+from pipeline.person_features import build_person_features, check_person_features
 from synthetic import make_tables
 from test_histories import PIPELINE as HISTORIES_PIPELINE
 

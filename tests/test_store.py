@@ -1,6 +1,6 @@
 
-from p1pipe import store
-from p1pipe.config import apply_override
+from pipeline import store
+from pipeline.config import apply_override
 from synthetic import make_tables
 from test_person_features import PIPELINE
 

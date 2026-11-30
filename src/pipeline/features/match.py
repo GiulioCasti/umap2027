@@ -30,7 +30,7 @@ from typing import Any
 import numpy as np
 import polars as pl
 
-from p1pipe.histories import Histories
+from pipeline.histories import Histories
 
 ATTRIBUTES = ("sector", "stage", "country", "size", "age")
 N_COUNTRIES = 25

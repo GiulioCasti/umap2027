@@ -1,8 +1,8 @@
-"""Step 8: the leakage checks, run on every run (:func:`p1pipe.evaluation.run` calls them).
+"""Step 8: the leakage checks, run on every run (:func:`pipeline.evaluation.run` calls them).
 
 Each check returns a count. A count on an **error** check stops the run with a
-ValueError; a **report** check is only reported (the handoff asks to report the
-companies already in the fund's portfolio, which is not an error).
+ValueError; a **report** check is only reported (companies already in the fund's
+portfolio: worth knowing, not an error).
 
 - histories: no round of person, org or network dated at or after the cut (the
   market is built on ``[cut - months, cut)`` and its bounds are checked);
@@ -23,13 +23,13 @@ import re
 
 import polars as pl
 
-from p1pipe import candidates as C
-from p1pipe.features.match import check_reference
-from p1pipe.histories import BATCH
-from p1pipe.models.base import LABEL_COLUMNS, ChoiceData
-from p1pipe.person_features import build_person_features
+from pipeline import candidates as C
+from pipeline.features.match import check_reference
+from pipeline.histories import BATCH
+from pipeline.models.base import LABEL_COLUMNS, ChoiceData
+from pipeline.person_features import build_person_features
 
-#: Column names that are outcomes or 2024-25 snapshots: never visible to a model (handoff).
+#: Column names that are outcomes or 2024-25 snapshots: never visible to a model.
 OUTCOME_PATTERN = re.compile(
     r"IsCurrent|BusinessStatus|FinancingStatus|TotalRaised|RaisedToDate|LastFinancing|LastKnownValuation|"
     r"NewInvestors|FollowOnInvestors|ActiveInvestors|FormerInvestors|Employees|InvestorStatus|FundStatus|"

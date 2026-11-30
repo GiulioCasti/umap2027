@@ -6,9 +6,9 @@ import polars as pl
 import pytest
 import yaml
 
-from p1pipe import events as E
-from p1pipe import evaluation as V
-from p1pipe import experiments as X
+from pipeline import events as E
+from pipeline import evaluation as V
+from pipeline import experiments as X
 from synthetic import RANDOM_PIPELINE, make_random_tables
 
 GRIDS = {"lgbm_trees": (10,), "lgbm_leaves": (7,), "lgbm_min_data_in_leaf": 1, "moe_l2_theta": (1.0,)}

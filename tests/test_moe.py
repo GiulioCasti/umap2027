@@ -2,11 +2,11 @@ import numpy as np
 import polars as pl
 import pytest
 
-from p1pipe import events as E
-from p1pipe import evaluation as V
-from p1pipe.features.event import event_features
-from p1pipe.models.base import SourceWeighted
-from p1pipe.models.moe import MoE
+from pipeline import events as E
+from pipeline import evaluation as V
+from pipeline.features.event import event_features
+from pipeline.models.base import SourceWeighted
+from pipeline.models.moe import MoE
 from synthetic import RANDOM_PIPELINE, make_random_tables
 
 W = ["w_person", "w_org", "w_network", "w_market"]
@@ -109,7 +109,7 @@ def test_moe_event_without_available_source(d, active):
 
 
 def test_betas_ignore_masked_events():
-    from p1pipe.models.moe import fit_betas
+    from pipeline.models.moe import fit_betas
     betas = np.array([0.5, 1.0, 2.0])
     # one source, two events; log-likelihood beta*C - L: event 0 -> [-9.5, 0, 2], event 1 -> [0.5, -4, -7]
     C = np.array([[1.0], [1.0]])

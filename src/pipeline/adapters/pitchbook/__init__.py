@@ -1,4 +1,4 @@
-"""PitchBook adapter (step 1): the raw CSVs -> the common schema of :mod:`p1pipe.schema`.
+"""PitchBook adapter (step 1): the raw CSVs -> the common schema of :mod:`pipeline.schema`.
 
 The only module, with its submodules, that knows the PitchBook tables. Options
 live under ``pitchbook:`` in ``config/pipeline.yaml``.
@@ -10,12 +10,12 @@ from typing import Any
 
 import polars as pl
 
-from p1pipe import schema
-from p1pipe.adapters.pitchbook import deals as _deals
-from p1pipe.adapters.pitchbook import people as _people
-from p1pipe.common.expressions import MISSING_TOKENS, nullify, parse_date
-from p1pipe.common.io import read_raw
-from p1pipe.config import PanelConfig, PanelRules, load_rules, panel_config
+from pipeline import schema
+from pipeline.adapters.pitchbook import deals as _deals
+from pipeline.adapters.pitchbook import people as _people
+from pipeline.common.expressions import MISSING_TOKENS, nullify, parse_date
+from pipeline.common.io import read_raw
+from pipeline.config import PanelConfig, PanelRules, load_rules, panel_config
 
 def _read(cfg: PanelConfig, table: str, columns: list[str]) -> pl.DataFrame:
     return nullify(read_raw(cfg, table, columns), MISSING_TOKENS)
@@ -382,8 +382,8 @@ def build_org_years(cfg: PanelConfig, rules: PanelRules, orgs: pl.DataFrame) -> 
 def load(pipeline: dict[str, Any]) -> dict[str, pl.DataFrame]:
     """Build and validate the common schema from the PitchBook CSVs.
 
-    :param pipeline: Output of :func:`p1pipe.config.load_pipeline_config`.
-    :return: ``{table: frame}`` as :data:`p1pipe.schema.SCHEMA`, plus two diagnostic
+    :param pipeline: Output of :func:`pipeline.config.load_pipeline_config`.
+    :return: ``{table: frame}`` as :data:`pipeline.schema.SCHEMA`, plus two diagnostic
         frames prefixed with ``_``: ``_companies_losing_rounds`` and ``_report``.
     """
     cfg, rules, options = setup(pipeline)

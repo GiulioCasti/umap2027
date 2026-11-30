@@ -1,5 +1,5 @@
 # Copied from tail-unica/the-future-is-not-a-feature, src/panel/io.py
-# Adapted for the P1 pipeline (UMAP 2027): COMPANY_DATE_COLUMNS removed.
+# Adapted for this pipeline: COMPANY_DATE_COLUMNS removed.
 """Readers for the raw PitchBook CSVs.
 
 Everything is read as String and cast deliberately. Type inference is not used
@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import polars as pl
 
-from p1pipe.config import PanelConfig
+from pipeline.config import PanelConfig
 
 
 def scan_raw(cfg: PanelConfig, table: str, columns: list[str]) -> pl.LazyFrame:

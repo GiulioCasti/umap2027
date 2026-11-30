@@ -5,7 +5,7 @@ from datetime import date, timedelta
 import numpy as np
 import polars as pl
 
-from p1pipe import schema
+from pipeline import schema
 
 
 def make_tables() -> dict[str, pl.DataFrame]:
@@ -136,7 +136,7 @@ def make_random_tables(seed: int = 0) -> dict[str, pl.DataFrame]:
 
 
 def _random_pipeline() -> dict:
-    from p1pipe.config import apply_override, load_pipeline_config
+    from pipeline.config import apply_override, load_pipeline_config
 
     return apply_override(load_pipeline_config(), {
         "windows": {"W1": {"T": 2022, "start": "2022-01-01", "end": "2023-12-31"},

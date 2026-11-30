@@ -2,7 +2,7 @@
 
 Every candidate is a row with the match columns of the active sources (step 6, with the
 decays of ``features.match``; the market columns when the market is active) and the
-event's features (:func:`p1pipe.features.event.event_features`; the history sizes of the
+event's features (:func:`pipeline.features.event.event_features`; the history sizes of the
 active sources only). One query group per event, label = chosen. It learns from the
 training candidates of ``candidates.train_sampler`` (499 uniform negatives), a quarter at
 a time, and has no early stopping: ``n_estimators`` and the other settings are chosen on
@@ -16,11 +16,11 @@ import lightgbm as lgb
 import numpy as np
 import polars as pl
 
-from p1pipe.config import apply_override
-from p1pipe.features.event import EVENT_CATEGORICAL, EVENT_NUMERIC, event_features
-from p1pipe.features.match import match_features
-from p1pipe.histories import SOURCES
-from p1pipe.models.base import ChoiceData
+from pipeline.config import apply_override
+from pipeline.features.event import EVENT_CATEGORICAL, EVENT_NUMERIC, event_features
+from pipeline.features.match import match_features
+from pipeline.histories import SOURCES
+from pipeline.models.base import ChoiceData
 
 
 class LambdaRank:

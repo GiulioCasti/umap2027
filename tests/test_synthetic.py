@@ -1,9 +1,9 @@
 import polars as pl
 
-from p1pipe import events as E
-from p1pipe import evaluation as V
-from p1pipe import schema
-from p1pipe.checks import run_checks
+from pipeline import events as E
+from pipeline import evaluation as V
+from pipeline import schema
+from pipeline.checks import run_checks
 from synthetic import RANDOM_PIPELINE, make_random_tables
 
 

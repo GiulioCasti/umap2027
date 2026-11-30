@@ -1,5 +1,5 @@
 # Copied from tail-unica/the-future-is-not-a-feature, src/panel/deals.py
-# Adapted for the P1 pipeline (UMAP 2027): panel aggregations removed; read_deals reads Company directly; repair steps as a parameter; companies_losing_rounds works on DealDate.
+# Adapted for this pipeline: panel aggregations removed; read_deals reads Company directly; repair steps as a parameter; companies_losing_rounds works on DealDate.
 """PitchBook adapter: the funding rounds, and who put the money in.
 
 Reads the rounds, repairs the dates that can be repaired without looking at an
@@ -13,11 +13,11 @@ from collections.abc import Collection
 
 import polars as pl
 
-from p1pipe.config import PanelConfig, PanelRules
-from p1pipe.common.expressions import MISSING_TOKENS, nullify, parse_date
-from p1pipe.common.io import read_raw, to_num
+from pipeline.config import PanelConfig, PanelRules
+from pipeline.common.expressions import MISSING_TOKENS, nullify, parse_date
+from pipeline.common.io import read_raw, to_num
 
-#: The deal columns read for the P1 pipeline.
+#: The deal columns read for this pipeline.
 DEAL_COLUMNS = [
     "CompanyID",
     "DealID",
@@ -29,7 +29,7 @@ DEAL_COLUMNS = [
 ]
 
 #: Company columns the repair of the dates needs. ``OwnershipStatus`` and its date
-#: are read only by steps 1-2 of :func:`repair_deal_dates`, which the P1 pipeline
+#: are read only by steps 1-2 of :func:`repair_deal_dates`, which this pipeline
 #: keeps off, and the repair drops them in any case.
 COMPANY_REPAIR_COLUMNS = ["CompanyID", "YearFounded", "OwnershipStatus", "OwnershipStatusDate"]
 
@@ -163,7 +163,7 @@ def repair_deal_dates(
     company's last year are not used, so a round with no dated round beside it
     keeps no date.
 
-    P1 pipeline: only the steps in ``steps`` run. Step 4 always; step 3 only in the
+    This pipeline: only the steps in ``steps`` run. Step 4 always; step 3 only in the
     lenient variant; steps 1-2 never, because they take the date of an outcome
     (bankruptcy, acquisition). The optional founding-year filter sits between the
     second step and the third, as in the panel project.

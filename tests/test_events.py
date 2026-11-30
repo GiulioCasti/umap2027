@@ -3,8 +3,8 @@ from datetime import date
 import polars as pl
 import pytest
 
-from p1pipe import events as E
-from p1pipe.config import apply_override
+from pipeline import events as E
+from pipeline.config import apply_override
 from synthetic import make_tables
 
 PIPELINE = {

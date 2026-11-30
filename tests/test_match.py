@@ -3,9 +3,9 @@ import math
 import polars as pl
 import pytest
 
-from p1pipe import events as E
-from p1pipe.config import apply_override
-from p1pipe.features.match import PRIOR_EPS, check_reference, match_features, round_attributes
+from pipeline import events as E
+from pipeline.config import apply_override
+from pipeline.features.match import PRIOR_EPS, check_reference, match_features, round_attributes
 from synthetic import make_tables
 from test_histories import PIPELINE as HISTORIES_PIPELINE
 

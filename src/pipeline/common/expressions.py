@@ -1,5 +1,5 @@
 # Copied from tail-unica/the-future-is-not-a-feature, src/panel/expressions.py
-# Adapted for the P1 pipeline (UMAP 2027): copied whole, unchanged.
+# Adapted for this pipeline: copied whole, unchanged.
 """Expressions with the missing-value semantics the panel needs.
 
 polars is deliberate about missing values, and so is this pipeline, but they do

@@ -1,8 +1,8 @@
 import polars as pl
 import pytest
 
-from p1pipe import checks as K
-from p1pipe import evaluation as V
+from pipeline import checks as K
+from pipeline import evaluation as V
 from test_models import LatestFirst, data
 
 

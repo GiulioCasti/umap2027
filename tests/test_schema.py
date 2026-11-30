@@ -1,7 +1,7 @@
 import polars as pl
 import pytest
 
-from p1pipe import schema
+from pipeline import schema
 from synthetic import make_tables
 
 
