@@ -28,20 +28,14 @@ def test_features_at_quarter():
     assert f["investor_type"] == "Venture Capital"
     assert f["n_past_rounds"] == 2
     assert f["years_since_last"] == pytest.approx((date(2023, 4, 1) - date(2022, 5, 2)).days / 365.25)
-    assert (f["role"], f["role_group"]) == ("Principal", "investment")
+    assert f["role_group"] == "investment"
     assert f["org_size"] == 14
-
-
-def test_features_cut_T():
-    # W1 test cut 2022-01-01: one past round, O1 measured at 2021
-    f = features(apply_override(PIPELINE, {"history_cut": "T"}))
-    assert f["n_past_rounds"] == 1 and f["org_size"] == 10
 
 
 def test_angel_has_no_org_measures():
     f = features(PIPELINE, round_id="R2")                   # P2 as angel, 2022-01-01: W1 test
     assert f["investor_type"] == "Angel (individual)"
-    assert f["role"] is None and f["org_size"] is None and f["n_past_rounds"] == 0
+    assert f["org_size"] is None and f["n_past_rounds"] == 0
     assert f["role_group"] is None                          # no org: no role group at all
 
 
@@ -53,11 +47,11 @@ def test_org_without_datable_role_is_unknown():
     ev = E.build_events(t, p)
     f = build_person_features(ev, t, p).join(ev.select("event_id", "round_id", "split", "window"), on="event_id")
     row = f.filter(pl.col("window") == "W1", pl.col("split") == "test", pl.col("round_id") == "R4").row(0, named=True)
-    assert (row["role"], row["role_group"]) == (None, "unknown")
+    assert row["role_group"] == "unknown"
 
 
 def test_check_rejects_late_information():
     bad = pl.DataFrame({"event_id": ["e"], "cut": [date(2023, 6, 1)], "_last": [date(2023, 6, 1)],
-                        "start_year": [2023], "_org_year": [2023], "role": ["Partner"], "role_group": ["partner"], "org_at_t": ["O1"]})
+                        "start_year": [2023], "_org_year": [2023], "role_group": ["partner"], "org_at_t": ["O1"]})
     with pytest.raises(ValueError, match="last round not before.*role started.*org measures"):
         check_person_features(bad)

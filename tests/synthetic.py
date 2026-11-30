@@ -9,17 +9,17 @@ from p1pipe import schema
 
 
 def make_tables() -> dict[str, pl.DataFrame]:
-    """Two companies, four rounds, one VC partner (P1, fund O1) and one angel (P2).
+    """Three companies, four rounds, one VC partner (P1, fund O1) and one angel (P2).
 
-    R1 (C1, 2021) P1 for O1 -> new; R2 (C2, 1 Jan 2022) P2 as angel, O1 also in it
+    R1 (C1, 2021) P1 for O1 -> new; R2 (C9, 1 Jan 2022) P2 as angel, O1 also in it
     (org_rounds only); R3 (C1, 2022) P1 again -> person follow-on; R4 (C2, 2023) P1
-    for O1 -> fund follow-on according to org_rounds, new according to person_rounds.
+    for O1 -> new. C9 has the same attributes as C2.
     """
     S = schema.SCHEMA
     rounds = pl.DataFrame(
         {
             "round_id": ["R1", "R2", "R3", "R4"],
-            "company_id": ["C1", "C2", "C1", "C2"],
+            "company_id": ["C1", "C9", "C1", "C2"],
             "date": [date(2021, 3, 10), date(2022, 1, 1), date(2022, 5, 2), date(2023, 6, 1)],
             "stage": ["Seed", "Angel", "Early", "Seed"],
             "amount": [1.5, None, 4.0, 2.0],
@@ -28,9 +28,9 @@ def make_tables() -> dict[str, pl.DataFrame]:
     ).with_columns(schema.quarter_of(pl.col("date")).alias("quarter")).select(list(S["rounds"]))
     companies = pl.DataFrame(
         {
-            "company_id": ["C1", "C2"], "sector": ["IT", "B2C"], "industry_group": ["Software", "Retail"],
-            "industry_code": ["SaaS", "Shops"], "verticals": [["FinTech"], []], "country": ["Italy", "France"],
-            "year_founded": [2019, None],
+            "company_id": ["C1", "C2", "C9"], "sector": ["IT", "B2C", "B2C"], "industry_group": ["Software", "Retail", "Retail"],
+            "industry_code": ["SaaS", "Shops", "Shops"], "verticals": [["FinTech"], [], []], "country": ["Italy", "France", "France"],
+            "year_founded": [2019, None, None],
         },
         schema=S["companies"],
     )

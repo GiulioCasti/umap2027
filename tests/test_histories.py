@@ -11,8 +11,8 @@ from synthetic import make_tables
 from test_events import PIPELINE as EVENTS_PIPELINE
 
 PIPELINE = apply_override(EVENTS_PIPELINE, {"histories": {
-    "org_at_t": "event", "org_includes_person": False, "angel_org": "none",
-    "network": {"level": "person", "min_shared_rounds": 2, "window_years": 3}, "market_months": 12,
+    "org_at_t": "event", "org_includes_person": False,
+    "network": {"min_shared_rounds": 2, "window_years": 3}, "market_months": 12,
     "history_years": None,
 }})
 
@@ -51,23 +51,21 @@ def test_four_sources_cut_at_quarter():
     # event: P1 in R4 (2023-06-01), representing O1; cut 2023-04-01
     assert history(PIPELINE, "person") == {"R1", "R3"}
     assert history(PIPELINE, "org") == {"R2"}              # O1's rounds before t, without P1's own
-    assert history(PIPELINE, "network") == {"R9"}          # P3: 2 shared rounds in 3 years; shared ones out, R10 after t
+    assert history(PIPELINE, "network") == {"R9"}          # A3: 2 shared rounds in 3 years; shared ones out, R10 after t
     assert history(PIPELINE, "market") == {"R3", "R9"}     # rounds in [2022-04-01, 2023-04-01)
 
 
 def test_investor_network():
-    p = apply_override(PIPELINE, {"histories": {"network": {"level": "investor"}}})
     # A3 shares R1 and R3 with P1 -> its R9; O1 (P1's own org) also shares both but never counts;
     # O2 shares only R1
-    assert history(p, "network") == {"R9"}
-    p1 = apply_override(p, {"histories": {"network": {"min_shared_rounds": 1}}})
+    p1 = apply_override(PIPELINE, {"histories": {"network": {"min_shared_rounds": 1}}})
     assert history(p1, "network") == {"R9"}                # O2 has no other round; O1 still out
 
 
 def test_angel_through_group_has_the_group_in_network():
     # P1 invests through a group of angels O1 (adapter, angel_group: network): angel, no entity,
     # no org -> O1 is no longer "the investor P1 acts for" and its R2 enters P1's network
-    p = apply_override(PIPELINE, {"histories": {"network": {"level": "investor"}}})
+    p = PIPELINE
     t = tables_with_coinvestor()
     p1 = pl.col("person_id") == "P1"
     t["person_rounds"] = t["person_rounds"].with_columns(
@@ -85,14 +83,6 @@ def test_angel_through_group_has_the_group_in_network():
 def test_org_includes_person_variant():
     p = apply_override(PIPELINE, {"histories": {"org_includes_person": True}})
     assert history(p, "org") == {"R1", "R2", "R3"}
-
-
-def test_cut_T():
-    p = apply_override(PIPELINE, {"history_cut": "T"})      # W1 test cut: 2022-01-01
-    assert history(p, "person") == {"R1"}
-    assert history(p, "org") == set()
-    assert history(p, "network") == set()                  # only R1 shared before the cut
-    assert history(p, "market") == {"R1"}
 
 
 def test_network_threshold():

@@ -8,7 +8,7 @@ from p1pipe.config import apply_override
 
 S = schema.SCHEMA
 CUT = date(2022, 1, 1)
-PIPELINE = {"histories": {"org_at_t": "event", "angel_org": "none", "history_years": 3}}
+PIPELINE = {"histories": {"org_at_t": "event", "history_years": 3}}
 
 # P1: two rounds with O1, one as angel, one with O2 after the cut. P3: one round with O2 in 2016.
 PERSON_ROUNDS = [
@@ -85,9 +85,13 @@ def test_movers_ignores_future():
     assert rows(E.movers(events(), tables(pr), PIPELINE)) == rows(E.movers(events(), tables(), PIPELINE))
 
 
-def test_movers_angel_never_mover_with_angel_org_entity():
-    p = apply_override(PIPELINE, {"histories": {"angel_org": "entity"}})  # an angel's org is its own entity "A"
-    assert rows(E.movers(events(), tables(), p))["E4"] == (False, None, None)  # P1 has rounds with O1 in the window
+def test_movers_angel_never_mover_with_an_affiliation():
+    # with org_at_t: affiliation the angel event E4 gets P1's org O2 (no round with it before the cut,
+    # rounds with O1 in the window): it would be a mover, but an angel never is
+    p = apply_override(PIPELINE, {"histories": {"org_at_t": "affiliation"}})
+    t = tables()
+    t["affiliations"] = pl.DataFrame([("P1", "O2", 2015, None, "declared", "Partner")], schema=S["affiliations"], orient="row")
+    assert rows(E.movers(events(), t, p))["E4"] == (False, None, None)
 
 
 def test_movers_stayer_outside_window():

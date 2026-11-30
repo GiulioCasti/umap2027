@@ -12,8 +12,7 @@ Every round gets five categorical attributes:
   if unknown.
 
 The **reference date** of an event is 1 January of its cut's year: countries and
-quintiles never see a round on or after it, so never one at or after the cut
-(with ``history_cut: T`` it is 1 January of T).
+quintiles never see a round on or after it, so never one at or after the cut.
 
 For each event, source and attribute, the profile is the share of each value in
 the source's history, smoothed towards the market: ``(w_v + alpha * p_v) / (n +

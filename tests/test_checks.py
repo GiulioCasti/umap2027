@@ -10,8 +10,8 @@ def test_checks_pass_and_report_the_portfolio():
     d = data()
     report = {r["check"]: (r["n"], r["kind"]) for r in K.run_checks([d[("W1", s)] for s in ("train", "val", "test")]).iter_rows(named=True)}
     assert all(n == 0 for n, kind in report.values() if kind == "error")
-    # W1 test: R4 (C2) is chosen while O1 already held C2 through R2
-    assert report["chosen company already in the fund's portfolio"] == (1, "report")
+    # the fund follow-on rule (org_rounds) already keeps out every company the fund held
+    assert report["chosen company already in the fund's portfolio"] == (0, "report")
 
 
 def test_run_calls_the_checks_once():

@@ -4,8 +4,8 @@ Everything is computed from information dated before ``cut``:
 
 - ``investor_type``: "Angel" for an angel event, else the category of the org;
 - ``n_past_rounds`` and ``years_since_last``: the person's rounds with date < cut;
-- ``role`` / ``role_group``: the declared level of the person's position at the org
-  represented at the cut (:func:`p1pipe.histories.represented_org`), among the
+- ``role_group``: the group of the declared level (``affiliations.role``) of the
+  person's position at the org represented at the cut (:func:`p1pipe.histories.represented_org`), among the
   positions started in a year before the cut's year and not ended before it
   (``IsCurrent`` is never read); grouped by ``person_features.role_groups``.
   ``role_group`` is ``unknown`` when there is an org but no datable position (the
@@ -32,7 +32,7 @@ S, I, F = pl.String, pl.Int64, pl.Float64
 
 FEATURES_SCHEMA: dict[str, pl.DataType] = {
     "event_id": S, "investor_type": S, "n_past_rounds": I, "years_since_last": F,
-    "org_at_t": S, "role": S, "role_group": S, "org_size": I, "org_median_round_amount": F,
+    "org_at_t": S, "role_group": S, "org_size": I, "org_median_round_amount": F,
 }
 
 
@@ -43,8 +43,9 @@ def role_group(role: pl.Expr, groups: dict[str, list[str]]) -> pl.Expr:
 
 
 def roles(ev: pl.DataFrame, affiliations: pl.DataFrame, groups: dict[str, list[str]]) -> pl.DataFrame:
-    """Role at ``org_at_t``: the latest position started before the cut's year and not
-    ended before it; ties go to the most senior group (order of ``groups``), then by name."""
+    """Role at ``org_at_t`` (``role`` and its ``role_group``): the latest position started before
+    the cut's year and not ended before it; ties go to the most senior group (order of ``groups``),
+    then by name. Only ``role_group`` goes into the features."""
     rank = {g: i for i, g in enumerate(groups)}
     return (
         ev.select("event_id", "person_id", "org_at_t", "cut")
@@ -107,7 +108,7 @@ def combine(ev: pl.DataFrame, past: pl.DataFrame, role_rows: pl.DataFrame, sizes
             pl.col("n_past_rounds").fill_null(0),
             ((pl.col("cut") - pl.col("_last")).dt.total_days() / 365.25).alias("years_since_last"),
             # an org but no datable position: a group of its own, not a missing value
-            pl.when(pl.col("org_at_t").is_not_null() & pl.col("role").is_null()).then(pl.lit("unknown"))
+            pl.when(pl.col("org_at_t").is_not_null() & pl.col("role_group").is_null()).then(pl.lit("unknown"))
             .otherwise(pl.col("role_group")).alias("role_group"),
         )
     )
@@ -138,9 +139,7 @@ def check_person_features(features: pl.DataFrame) -> None:
         "last round not before the cut": features.filter(pl.col("_last") >= pl.col("cut")).height,
         "role started in the cut's year or later": features.filter(pl.col("start_year") >= year).height,
         "org measures of the cut's year or later": features.filter(pl.col("_org_year") >= year).height,
-        "role group without a role": features.filter(
-            pl.col("role").is_null() & pl.col("role_group").is_not_null() & (pl.col("role_group") != "unknown")).height,
-        "unknown role group without an org": features.filter((pl.col("role_group") == "unknown") & pl.col("org_at_t").is_null()).height,
+        "role group without an org": features.filter(pl.col("role_group").is_not_null() & pl.col("org_at_t").is_null()).height,
     }
     errors += [f"{k} ({v} rows)" for k, v in checks.items() if v]
     if errors:

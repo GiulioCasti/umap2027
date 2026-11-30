@@ -7,11 +7,10 @@ For an event (person, ``cut``) the four sources are:
   person's own rounds (``org_includes_person: true`` keeps them);
 - **network**: the rounds of the person's usual co-investors (at least
   ``min_shared_rounds`` of the person's rounds in common in the ``window_years``
-  before the cut), without the person's own rounds. With ``network.level:
-  investor`` (default) the co-investors are the other investors in the person's
-  rounds, never the entity the person represented there, at the event, or at t;
-  with ``person`` they are the other people linked to those rounds (sparse in
-  PitchBook: the referent is known for ~38% of participations);
+  before the cut), without the person's own rounds. The co-investors are the other
+  investors in the person's rounds, never the entity the person represented there,
+  at the event, or at t (not the other people of those rounds: PitchBook knows the
+  referent for only ~38% of participations);
 - **market**: every round in the ``market_months`` before the cut.
 
 Every round of a history has a date strictly before ``cut`` and a role
@@ -47,10 +46,6 @@ class Histories:
         opts = pipeline["histories"]
         if opts["org_at_t"] not in ("event", "affiliation"):
             raise ValueError("histories.org_at_t must be event or affiliation")
-        if opts["angel_org"] not in ("none", "entity"):
-            raise ValueError("histories.angel_org must be none or entity")
-        if opts["network"]["level"] not in ("investor", "person"):
-            raise ValueError("histories.network.level must be investor or person")
         self.opts = opts
         self.years = opts["history_years"]
         self.person_rounds = tables["person_rounds"].select("person_id", "round_id", "date", "is_lead", "entity_id")
@@ -141,19 +136,14 @@ class Histories:
             .filter(pl.col("date") < pl.col("cut"), pl.col("date") >= pl.col("cut").dt.offset_by(f"-{net['window_years']}y"))
             .select("event_id", "cut", "person_id", "entity_id", "org_at_t", "round_id", "_round_entity")
         )
-        if net["level"] == "person":
-            others = self.person_rounds.select("round_id", pl.col("person_id").alias("other_id"))
-            rounds_of = self.person_rounds.rename({"person_id": "other_id"})
-            not_self = pl.col("other_id") != pl.col("person_id")
-        else:
-            others = self.org_rounds.select("round_id", pl.col("org_id").alias("other_id"))
-            rounds_of = self.org_rounds.rename({"org_id": "other_id"})
-            # never the investor the person acts for: in that round, at the event, at t
-            not_self = (
-                pl.col("other_id").ne_missing(pl.col("_round_entity"))
-                & pl.col("other_id").ne_missing(pl.col("entity_id"))
-                & pl.col("other_id").ne_missing(pl.col("org_at_t"))
-            )
+        others = self.org_rounds.select("round_id", pl.col("org_id").alias("other_id"))
+        rounds_of = self.org_rounds.rename({"org_id": "other_id"})
+        # never the investor the person acts for: in that round, at the event, at t
+        not_self = (
+            pl.col("other_id").ne_missing(pl.col("_round_entity"))
+            & pl.col("other_id").ne_missing(pl.col("entity_id"))
+            & pl.col("other_id").ne_missing(pl.col("org_at_t"))
+        )
         coinvestors = (
             shared.join(others, on="round_id")
             .filter(not_self)
@@ -182,15 +172,10 @@ class Histories:
 def represented_org(events: pl.DataFrame, tables: dict[str, pl.DataFrame], pipeline: dict[str, Any]) -> pl.Series:
     """The org each event's person represents at the cut, as ``histories.org_at_t`` says:
     ``event`` = the org of the chosen round, ``affiliation`` = :func:`org_at_t`.
-
-    With ``histories.angel_org: entity`` an angel event takes its own investor entity
-    (the angel's participations in ``org_rounds``).
     """
-    opts = pipeline["histories"]
-    org = org_at_t(events, tables["affiliations"]) if opts["org_at_t"] == "affiliation" else events["org_id"]
-    if opts["angel_org"] == "entity":
-        org = events.select(pl.when(pl.col("is_angel")).then(pl.col("entity_id")).otherwise(org))["entity_id"].alias("org_id")
-    return org
+    if pipeline["histories"]["org_at_t"] == "affiliation":
+        return org_at_t(events, tables["affiliations"])
+    return events["org_id"]
 
 
 def org_at_t(events: pl.DataFrame, affiliations: pl.DataFrame) -> pl.Series:

@@ -19,15 +19,8 @@ pitchbook:
   angel_group: network
   company_text: false        # Description + Keywords (2024-25 snapshot): off in the base version
 
-# Cut of everything a model sees (histories, portfolio, market, features):
-#   quarter = before the first day of the choice's quarter, for every split: the candidates
-#             (the rounds of that quarter) are never in a history, and the cut does not
-#             reveal the day of the choice
-#   T       = before 1 January of the window's T for test events (the same for the whole
-#             window), of the event's year for train/val: a model trained once at the
-#             start of T and used for the whole window
-# No cut at the date of the choice: it would give the chosen round's day away (notebook, 2.2).
-history_cut: quarter
+# Everything a model sees (histories, portfolio, market, features) is dated before the
+# event's cut = the first day of the choice's quarter (src/p1pipe/events.py, notebook 2.2).
 
 windows:
   W1: {T: 2022, start: 2022-01-01, end: 2023-12-31}
@@ -38,9 +31,6 @@ events:
   # no history of the person, so it says nothing about autonomy and is not an event.
   min_history: 1
   exclude_jan1_rounds: true      # true: rounds dated 1 January or repaired are not events (they stay in histories)
-  # Fund follow-on: the represented entity had already invested in the company,
-  # according to org_rounds (all its participations) or person_rounds (only through its people).
-  org_follow_on: org_rounds
   # Train and val = events of the past_years years before T; val = those of year T-1 in
   # validation_months, train = the rest. Default: val = the whole of T-1, train = the 5 years
   # before it (2016-20 for W1, 2018-22 for W2). Handoff: past_years 1, T-1 only.
@@ -64,12 +54,10 @@ histories:
   # "affiliation" = the latest affiliation (position or fund) started in a year before the cut.
   org_at_t: event
   org_includes_person: false     # true = the org's history also holds the person's own rounds
-  angel_org: none                # entity = an angel's org is its own investor entity
   # Usual co-investors: at least min_shared_rounds of the person's rounds in common in the
-  # window_years years before the cut. level: investor = the other investors of those rounds
-  # (never the one the person acts for, in the round, at the event or at t); person = the other
-  # people linked to them (sparse: PitchBook knows the referent for ~38% of participations).
-  network: {level: investor, min_shared_rounds: 2, window_years: 3}
+  # window_years years before the cut: the other investors of those rounds (never the one the
+  # person acts for, in the round, at the event or at t).
+  network: {min_shared_rounds: 2, window_years: 3}
   market_months: 12              # market = every round in the months before the cut
   # Person, org and network histories: only the rounds of the history_years years before the
   # cut (null = all the past). Without it the org history reaches back 7.5 years in median and

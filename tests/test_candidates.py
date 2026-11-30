@@ -55,15 +55,6 @@ def test_exclusions_and_hard():
     assert cands(t, PIPELINE, "R8") == {"R8": (True, False), "R6": (False, False), "R7": (False, False)}
 
 
-def test_portfolio_follows_the_cut():
-    # With history_cut T the portfolio is cut at 1 Jan 2022 (W1 test): C1 (R1, 2021) is still held,
-    # so R5 stays out; for W2 train (cut 1 Jan 2023) too.
-    t = tables_q2_2023()
-    p = apply_override(PIPELINE, {"history_cut": "T"})
-    assert "R5" not in cands(t, p, "R4")
-    assert "R5" not in cands(t, p, "R4", window="W2", split="train")
-
-
 def test_jan1_rounds_not_candidates():
     t = tables_q2_2023()
     t["rounds"] = t["rounds"].with_columns(
@@ -133,8 +124,8 @@ def test_batches_apply_eval_sampler():
     from p1pipe import evaluation as V
     t = tables_q2_2023()
     p = apply_override(PIPELINE, {"candidates": {"eval_sampler": {"n_negatives": 1}},
-                                  "histories": {"org_at_t": "event", "org_includes_person": False, "angel_org": "none",
-                                                "network": {"level": "investor", "min_shared_rounds": 2, "window_years": 3},
+                                  "histories": {"org_at_t": "event", "org_includes_person": False,
+                                                "network": {"min_shared_rounds": 2, "window_years": 3},
                                                 "market_months": 12, "history_years": 3},
                                   "person_features": {"role_groups": {"partner": ["Partner"]}}})
     d = V.build_choice_data(E.build_events(t, p), t, p)[("W1", "test")]
@@ -146,8 +137,8 @@ def test_train_sample_is_drawn_from_all_candidates():
     from p1pipe import evaluation as V
     t = tables_q2_2023()
     p = apply_override(PIPELINE, {"candidates": {"eval_sampler": {"n_negatives": 1}, "train_sampler": {"n_negatives": None}},
-                                  "histories": {"org_at_t": "event", "org_includes_person": False, "angel_org": "none",
-                                                "network": {"level": "investor", "min_shared_rounds": 2, "window_years": 3},
+                                  "histories": {"org_at_t": "event", "org_includes_person": False,
+                                                "network": {"min_shared_rounds": 2, "window_years": 3},
                                                 "market_months": 12, "history_years": 3},
                                   "person_features": {"role_groups": {"partner": ["Partner"]}}})
     d = V.build_choice_data(E.build_events(t, p), t, p)[("W1", "test")]
@@ -160,8 +151,8 @@ def test_scoring_view_batches_without_labels():
     from p1pipe import evaluation as V
     t = tables_q2_2023()
     p = apply_override(PIPELINE, {"candidates": {"eval_sampler": {"n_negatives": 1}},
-                                  "histories": {"org_at_t": "event", "org_includes_person": False, "angel_org": "none",
-                                                "network": {"level": "investor", "min_shared_rounds": 2, "window_years": 3},
+                                  "histories": {"org_at_t": "event", "org_includes_person": False,
+                                                "network": {"min_shared_rounds": 2, "window_years": 3},
                                                 "market_months": 12, "history_years": 3},
                                   "person_features": {"role_groups": {"partner": ["Partner"]}}})
     view = V.build_choice_data(E.build_events(t, p), t, p)[("W1", "test")].for_scoring()

@@ -3,13 +3,9 @@
 An event is a **new** investment of a person in a company: neither the person nor
 the entity they represent had invested in that company before the round's date.
 Every event carries ``cut``, the date before which everything a model sees must
-fall (``date < cut``). It is the single place where ``history_cut`` acts:
-
-- ``history_cut: quarter`` -> ``cut`` = the first day of the choice's quarter, for
-  every split: the candidates are the rounds of that quarter, so none of them is
-  in a history, and ``cut`` does not reveal the day of the choice;
-- ``history_cut: T`` -> ``cut`` = 1 January of the window's T for test events,
-  of the event's own year for train and validation events.
+fall (``date < cut``): the first day of the choice's quarter, for every split. The
+candidates are the rounds of that quarter, so none of them is in a history, and
+``cut`` does not reveal the day of the choice.
 
 There is no cut at the date of the choice: ``cut`` would equal the chosen round's
 date (the rounds of that day are ~40 of ~3,000 candidates), and the rounds of the
@@ -44,26 +40,20 @@ def _to_date(value: Any) -> date:
     return value if isinstance(value, date) else date.fromisoformat(str(value))
 
 
-def new_investments(tables: dict[str, pl.DataFrame], org_follow_on: str) -> pl.DataFrame:
+def new_investments(tables: dict[str, pl.DataFrame]) -> pl.DataFrame:
     """Person-round rows that are not follow-ons, with company, quarter and date quality.
 
     Follow-on: the person, or the entity they represent, invested in the same
     company on an earlier date. Rounds on the same date are not follow-ons of each
-    other. ``org_follow_on`` picks where the entity's investments are read from:
-    ``org_rounds`` (all its participations) or ``person_rounds`` (only those made
-    through people in the data).
+    other. The entity's investments are all its participations (``org_rounds``),
+    not only those made through people in the data.
     """
-    if org_follow_on not in ("org_rounds", "person_rounds"):
-        raise ValueError("events.org_follow_on must be org_rounds or person_rounds")
     company = tables["rounds"].select("round_id", "company_id", "quarter", "date_quality")
     pr = tables["person_rounds"].join(company, on="round_id")
     first_person = pr.group_by("person_id", "company_id").agg(pl.col("date").min().alias("_first_person"))
-    if org_follow_on == "org_rounds":
-        entity_rounds = tables["org_rounds"].join(company, on="round_id").select(
-            pl.col("org_id").alias("entity_id"), "company_id", "date"
-        )
-    else:
-        entity_rounds = pr.select("entity_id", "company_id", "date")
+    entity_rounds = tables["org_rounds"].join(company, on="round_id").select(
+        pl.col("org_id").alias("entity_id"), "company_id", "date"
+    )
     first_entity = entity_rounds.group_by("entity_id", "company_id").agg(pl.col("date").min().alias("_first_entity"))
     return (
         pr.join(first_person, on=["person_id", "company_id"])
@@ -83,9 +73,6 @@ def assign_windows(new: pl.DataFrame, pipeline: dict[str, Any]) -> pl.DataFrame:
     A row can belong to two windows (2023 is W1 test and W2 train): ``event_id``
     starts with the window, so the two are different events.
     """
-    cut_mode = pipeline["history_cut"]
-    if cut_mode not in ("quarter", "T"):
-        raise ValueError("history_cut must be 'quarter' or 'T'")
     val_months = list(pipeline["events"]["validation_months"])
     years = int(pipeline["events"]["past_years"])
     if years < 1:
@@ -93,19 +80,14 @@ def assign_windows(new: pl.DataFrame, pipeline: dict[str, Any]) -> pl.DataFrame:
     parts = []
     for name, w in pipeline["windows"].items():
         T, start, end = int(w["T"]), _to_date(w["start"]), _to_date(w["end"])
-        test = new.filter(pl.col("date").is_between(start, end)).with_columns(
-            pl.lit("test").alias("split"), pl.lit(date(T, 1, 1)).alias("_cut_T")
-        )
+        test = new.filter(pl.col("date").is_between(start, end)).with_columns(pl.lit("test").alias("split"))
         year = pl.col("date").dt.year()
         before = new.filter(year.is_between(T - years, T - 1)).with_columns(
             pl.when((year == T - 1) & pl.col("date").dt.month().is_in(val_months))
             .then(pl.lit("val")).otherwise(pl.lit("train")).alias("split"),
-            pl.date(year, 1, 1).alias("_cut_T"),
         )
         parts.append(pl.concat([test, before]).with_columns(pl.lit(name).alias("window")))
-    out = pl.concat(parts)
-    cut = pl.col("date").dt.truncate("1q") if cut_mode == "quarter" else pl.col("_cut_T")
-    return out.with_columns(cut.alias("cut")).drop("_cut_T")
+    return pl.concat(parts).with_columns(pl.col("date").dt.truncate("1q").alias("cut"))
 
 
 def count_history(rows: pl.DataFrame, person_rounds: pl.DataFrame, years: int | None = None) -> pl.Series:
@@ -140,21 +122,21 @@ def select_events(rows: pl.DataFrame, pipeline: dict[str, Any]) -> pl.DataFrame:
         "window", "split", "person_id", "round_id", "company_id",
         pl.col("date").alias("t"), "cut", "quarter", "entity_id", "org_id", "is_angel", "n_history",
     ).sort("window", "split", "t", "event_id")
-    check_events(ev, pipeline["history_cut"])
+    check_events(ev)
     return ev
 
 
 def build_events(tables: dict[str, pl.DataFrame], pipeline: dict[str, Any]) -> pl.DataFrame:
     """The events of every window and split: :func:`new_investments`,
     :func:`assign_windows`, :func:`count_history`, :func:`select_events`."""
-    rows = assign_windows(new_investments(tables, pipeline["events"]["org_follow_on"]), pipeline)
+    rows = assign_windows(new_investments(tables), pipeline)
     years = pipeline["histories"]["history_years"]  # n_history counts the rounds of the person's history window
     rows = rows.with_columns(count_history(rows, tables["person_rounds"], years).alias("n_history"))
     return select_events(rows, pipeline)
 
 
-def check_events(events: pl.DataFrame, history_cut: str) -> None:
-    """Types, unique ids, known splits, and the cut never after the choice.
+def check_events(events: pl.DataFrame) -> None:
+    """Types, unique ids, known splits, and the cut at the start of the choice's quarter.
 
     :raises ValueError: On any violation.
     """
@@ -165,8 +147,7 @@ def check_events(events: pl.DataFrame, history_cut: str) -> None:
         "duplicated event_id": events["event_id"].is_duplicated().sum(),
         "unknown split": (~events["split"].is_in(SPLITS)).sum(),
         "cut after t": (events["cut"] > events["t"]).sum(),
-        "cut not the start of the quarter with history_cut quarter":
-            (events["cut"] != events["t"].dt.truncate("1q")).sum() if history_cut == "quarter" else 0,
+        "cut not the start of the quarter": (events["cut"] != events["t"].dt.truncate("1q")).sum(),
         "angel event with an org_id": events.filter(pl.col("is_angel") & pl.col("org_id").is_not_null()).height,
     }
     bad = {k: v for k, v in checks.items() if v}
@@ -210,7 +191,7 @@ def movers(events: pl.DataFrame, tables: dict[str, pl.DataFrame], pipeline: dict
     years = pipeline["histories"]["history_years"]
     keyed = events.select("event_id", "person_id", "cut", "is_angel").with_columns(
         represented_org(events, tables, pipeline).alias("_org")
-    ).with_columns(  # an angel is never a mover, even when angel_org: entity gives it an org
+    ).with_columns(  # an angel is never a mover, even when org_at_t: affiliation gives it an org
         pl.when(~pl.col("is_angel")).then(pl.col("_org")).alias("_org")
     ).drop("is_angel").with_row_index("_row")
     start = pl.col("cut").dt.offset_by(f"-{int(years)}y") if years is not None else pl.lit(None, dtype=pl.Date)

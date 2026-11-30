@@ -8,12 +8,11 @@ from p1pipe.config import apply_override
 from synthetic import make_tables
 
 PIPELINE = {
-    "history_cut": "quarter",
     "windows": {
         "W1": {"T": 2022, "start": "2022-01-01", "end": "2023-12-31"},
         "W2": {"T": 2024, "start": "2024-01-01", "end": "2025-08-31"},
     },
-    "events": {"min_history": 0, "exclude_jan1_rounds": False, "org_follow_on": "person_rounds", "past_years": 1, "validation_months": [10, 11, 12]},
+    "events": {"min_history": 0, "exclude_jan1_rounds": False, "past_years": 1, "validation_months": [10, 11, 12]},
     "histories": {"history_years": None},
 }
 
@@ -34,17 +33,11 @@ def test_cut_quarter_person_follow_on():
     assert ev["event_id"].is_unique().all()
 
 
-def test_org_rounds_follow_on_drops_fund_follow_on():
-    p = apply_override(PIPELINE, {"events": {"org_follow_on": "org_rounds"}})
-    assert {k[2] for k in rows(E.build_events(make_tables(), p))} == {"R1", "R2"}  # O1 was in C2 with R2
-
-
-def test_cut_T():
-    p = apply_override(PIPELINE, {"history_cut": "T"})
-    got = rows(E.build_events(make_tables(), p))
-    assert got[("W1", "test", "R4")] == (date(2022, 1, 1), 1)   # only R1 before 1 Jan 2022
-    assert got[("W2", "train", "R4")] == (date(2023, 1, 1), 2)  # train cut at 1 Jan of T-1
-    assert got[("W1", "train", "R1")] == (date(2021, 1, 1), 0)
+def test_fund_follow_on_from_org_rounds():
+    # O1 already in C2 (without P1, in org_rounds only) before R4: P1's R4 for O1 is a follow-on
+    t = make_tables()
+    t["rounds"] = t["rounds"].with_columns(pl.col("company_id").replace("C9", "C2"))
+    assert {k[2] for k in rows(E.build_events(t, PIPELINE))} == {"R1", "R2"}
 
 
 def test_filters():
@@ -55,15 +48,15 @@ def test_filters():
 def test_check_events_catches_cut_after_t():
     ev = E.build_events(make_tables(), PIPELINE).with_columns(pl.col("t").dt.offset_by("-1d"))
     with pytest.raises(ValueError, match="cut after t"):
-        E.check_events(ev, "T")
+        E.check_events(ev)
 
 
 def test_past_years():
     # W2 (T = 2024) with two training years: 2022 and 2023
-    p = apply_override(PIPELINE, {"events": {"past_years": 2}, "history_cut": "T"})
+    p = apply_override(PIPELINE, {"events": {"past_years": 2}})
     got = rows(E.build_events(make_tables(), p))
-    assert got[("W2", "train", "R2")] == (date(2022, 1, 1), 0)  # cut at 1 Jan of the event's year
-    assert got[("W2", "train", "R4")] == (date(2023, 1, 1), 2)
+    assert got[("W2", "train", "R2")] == (date(2022, 1, 1), 0)
+    assert got[("W2", "train", "R4")] == (date(2023, 4, 1), 2)
     assert ("W1", "train", "R1") in got                         # 2020-21 for W1
 
 
