@@ -20,8 +20,7 @@ import yaml
 class PanelConfig:
     """Where the pipeline reads the raw tables from.
 
-    Nothing is written next to the data: the pipeline keeps no intermediate tables
-    on disk, only the results of the runs with their configuration.
+    The processed tables go to ``data/processed/`` (:mod:`p1pipe.store`), never next to the raw files.
 
     :param raw_dir: Directory of the raw PitchBook CSVs.
     """

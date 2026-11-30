@@ -16,7 +16,8 @@ Three stages, all on the common 500 candidates per event:
 Every run is saved with :func:`p1pipe.evaluation.save_run` (positions and configuration) and each
 stage writes ``summary_<stage>.csv``. ``models`` (groups of :data:`MODEL_GROUPS`) runs only some
 models: their rows replace the old ones in the summaries, the others stay, and ``best.yaml`` keeps
-the settings of the families not run. The data are rebuilt from the raw files at every launch.
+the settings of the families not run. The common tables come from :func:`p1pipe.store.load_common` (built from the raw files the
+first time, then read from ``data/processed/``).
 """
 
 from __future__ import annotations

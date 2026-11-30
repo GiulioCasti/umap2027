@@ -5,6 +5,7 @@ La specifica è in `HANDOFF.md`: leggerla prima di lavorare qui. Se contraddice 
 ## Struttura
 - `DATA_OVERVIEW.md` — descrizione delle tabelle PitchBook (chiavi, righe, contenuto).
 - `data/pitchbook/` — CSV grezzi PitchBook (gitignored, mai versionati né ridistribuiti). Letti solo dall'adattatore.
+- `data/processed/<key>/` — le tabelle comuni salvate da `store.load_common` (parquet, gitignored come i CSV).
 - `config/pipeline.yaml` — tutta la configurazione (taglio, finestre, filtri, campionatore, storie, feature, valutazione, fonti attive). Varianti con `config.apply_override(pipeline, {...})`. `config/rules.yaml` — regole di dominio copiate.
 - `src/p1pipe/`, un modulo per passaggio:
 
@@ -20,11 +21,12 @@ La specifica è in `HANDOFF.md`: leggerla prima di lavorare qui. Se contraddice 
   | 7 modelli, valutazione | `models/base.py`, `models/baselines.py`, `models/lgbm.py`, `models/moe.py`, `models/split.py`, `evaluation.py` | `ChoiceData`, `Ranker`; `NaiveBayes`, `source_scores`; `LambdaRank` (LightGBM, il tetto tabellare); `MoE` (esperti con un peso ≥ 0 per colonna di corrispondenza, partenza dagli esperti NB con le temperature di `fit_betas`, gate; `source_weights`, `responsibilities`, `attribute_weights`); `SplitByAngel` (una copia del modello per gli angel, senza `org`, e una per gli altri: controllo di robustezza dei pesi); `validate` (sviluppo), `run` (test finale), `evaluate`, `metrics`, `compare`, `bootstrap_mean`, `save_run` |
   | esperimenti | `experiments.py`, `scripts/run_experiments.py` | `run_validation` (griglie, `best.yaml`), `run_ablations` (senza una fonte alla volta), `run_test` (solo con `--test`, anche su tutti i candidati); uscite in `results/` |
   | 8 leakage | `checks.py` | `run_checks` = `history_checks`, `cut_checks`, `visibility_checks`, `portfolio_report` |
+  | salvataggio | `store.py` | `load_common` (schema comune, eventi, caratteristiche della persona in parquet in `data/processed/<key>/`, costruiti la prima volta e poi riletti), `key` |
 
   `common/` e `adapters/pitchbook/{deals,people,team}.py` sono copiati da `the-future-is-not-a-feature`; `adapters/pitchbook/columns.py` dice quali colonne grezze si usano e perché le altre no.
 - Tre notebook, per **capire** e verificare la pipeline e per i modelli:
   - `notebooks/01_dati.ipynb` — passaggi 1–5, dai CSV alle tabelle comuni valide per ogni modello (schema comune, eventi, candidati, storie, caratteristiche della persona);
-  - `notebooks/02_esperimenti.ipynb` — riparte dalle tabelle comuni (ricostruite con `load_tables`, `build_events`, `build_choice_data`: niente su disco) e fa i passaggi 6–8 (feature di corrispondenza, modelli e valutazione, controlli di leakage).
+  - `notebooks/02_esperimenti.ipynb` — riparte dalle tabelle comuni (`store.load_common`, poi `build_choice_data`) e fa i passaggi 6–8 (feature di corrispondenza, modelli e valutazione, controlli di leakage).
   - `notebooks/03_modelli.ipynb` — riparte anch'esso dalle tabelle comuni (kernel pulito: 02 arriva a ~7 GB) e prova LightGBM LambdaRank e MoE: griglie sulla validazione, confronti appaiati, pesi del gate per tipo di investitore, fascia e mover; test sotto `ESEGUI_TEST`, con il controllo a valutazione completa.
 
   Ogni passaggio è **una chiamata a una funzione del pacchetto che fa un solo passaggio**, preceduta dalla spiegazione della regola e della scelta (markdown in italiano) e seguita dal risultato e da un controllo. Le funzioni composte (`load`, `build_person_rounds`, `build_events`, `build_person_features`, `run_checks`) sono solo la catena di queste, e una cella **Verifica** controlla che diano lo stesso risultato. Chi aggiunge un passaggio al pacchetto lo espone come funzione e lo aggiunge al notebook. Vanno rieseguiti per intero dopo una modifica importante (`uv run jupyter nbconvert --to notebook --execute --inplace notebooks/01_dati.ipynb`, poi `02_esperimenti.ipynb`) e le letture vanno riallineate ai numeri.
@@ -53,7 +55,7 @@ La specifica è in `HANDOFF.md`: leggerla prima di lavorare qui. Se contraddice 
 - Codice, nomi, docstring del pacchetto in inglese; nel notebook markdown, commenti e nomi delle variabili in italiano; documentazione in italiano.
 - Le scelte (impostazioni, varianti, iperparametri) si fanno sulla **validazione** (`evaluation.validate`, sezione 7 di `02_esperimenti`); il test (`evaluation.run`, sezione 9, `ESEGUI_TEST`) solo a configurazione chiusa.
 - Polars come base; pandas solo dove un modello lo richiede.
-- Niente tabelle intermedie su disco.
+- Su disco solo le tabelle comuni di `store.load_common` (`data/processed/`, mai in git, chiave = configurazione + regole + codice che le costruisce) e i risultati in `results/`. Candidati, storie e feature di corrispondenza si ricostruiscono. Chi aggiunge codice che cambia quelle tabelle lo aggiunge a `store.KEY_CODE` (o la sua sezione di configurazione a `KEY_SECTIONS`).
 - File copiati da `the-future-is-not-a-feature`: commento in testa con percorso d'origine (senza hash del commit) e adattamenti fatti.
 - Ogni informazione visibile ai modelli deve avere data < `cut`; i controlli di `checks.py` girano a ogni run (`evaluation.run`). Un controllo nuovo va in `checks.py` con il suo test.
 - Le scelte di dominio aperte stanno in configurazione e hanno un REMINDER nel notebook (angel, co-investitore abituale, fasce di ruolo).
@@ -61,4 +63,4 @@ La specifica è in `HANDOFF.md`: leggerla prima di lavorare qui. Se contraddice 
 
 ## Comandi
 - `uv sync` — ambiente. `uv run pytest` — test. `uv run jupyter lab` — notebook.
-- `uv run python scripts/run_experiments.py --stage all [--test] [--windows W1 W2] [--out results] [--quick]` — tutti gli esperimenti senza notebook (per il server: serve `data/pitchbook/` copiata a mano, mai in git). `--stage val` scrive `best.yaml`, `ablations` lo rilegge; `--test` solo a configurazione chiusa; `--quick` = griglie di un valore, per provare che tutto giri.
+- `uv run python scripts/run_experiments.py --stage all [--test] [--windows W1 W2] [--out results] [--quick]` — tutti gli esperimenti senza notebook (per il server: basta `data/processed/<key>/` copiata a mano, ~10 MB, con lo stesso codice e la stessa configurazione; senza, serve `data/pitchbook/`; mai in git). `--stage val` scrive `best.yaml`, `ablations` lo rilegge; `--test` solo a configurazione chiusa; `--quick` = griglie di un valore, per provare che tutto giri.

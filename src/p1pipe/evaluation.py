@@ -32,11 +32,13 @@ METRICS = {
 }
 
 
-def build_choice_data(events: pl.DataFrame, tables: dict[str, pl.DataFrame], pipeline: dict[str, Any]) -> dict[tuple[str, str], ChoiceData]:
+def build_choice_data(events: pl.DataFrame, tables: dict[str, pl.DataFrame], pipeline: dict[str, Any],
+                      person_features: pl.DataFrame | None = None) -> dict[tuple[str, str], ChoiceData]:
     """``{(window, split): ChoiceData}`` for every window and split (possibly empty), sharing
-    one :class:`Histories` and one ``person_features``."""
+    one :class:`Histories` and one ``person_features`` (built here if not given, e.g. by
+    :func:`p1pipe.store.load_common`)."""
     H = Histories(events, tables, pipeline)
-    pf = build_person_features(events, tables, pipeline)
+    pf = person_features if person_features is not None else build_person_features(events, tables, pipeline)
     return {
         (w, s): ChoiceData(events.filter(pl.col("window") == w, pl.col("split") == s), tables, pipeline, H, pf)
         for w in pipeline["windows"] for s in SPLITS

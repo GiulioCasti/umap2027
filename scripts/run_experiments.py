@@ -34,18 +34,18 @@ def main(argv: list[str] | None = None) -> None:
 
     warnings.filterwarnings("ignore", message="Sortedness of columns cannot be checked")
     from p1pipe import evaluation as V
-    from p1pipe import events as E
     from p1pipe import experiments as X
     from p1pipe import schema
-    from p1pipe.adapters import load_tables
+    from p1pipe import store
     from p1pipe.config import load_pipeline_config
 
     start = time.time()
     grids = {**X.DEFAULT_GRIDS, **({"lgbm_trees": (200,), "lgbm_leaves": (31,), "moe_l2_theta": (1.0,)} if args.quick else {})}
     out, windows, models = Path(args.out), tuple(args.windows), tuple(args.models)
     pipeline = load_pipeline_config()
-    tables = {n: t for n, t in load_tables(pipeline).items() if n in schema.SCHEMA}
-    data = V.build_choice_data(E.build_events(tables, pipeline), tables, pipeline)
+    tables, events, person_features = store.load_common(pipeline)   # from data/processed/, built the first time
+    tables = {n: t for n, t in tables.items() if n in schema.SCHEMA}
+    data = V.build_choice_data(events, tables, pipeline, person_features)
     print(f"[{time.time() - start:7.0f} s] data ready", flush=True)
 
     best = None
