@@ -1,0 +1,51 @@
+import numpy as np
+import polars as pl
+import pytest
+
+from p1pipe import events as E
+from p1pipe import evaluation as V
+from p1pipe.models.moe import MoE
+from p1pipe.models.split import SplitByAngel
+from synthetic import RANDOM_PIPELINE, make_random_tables
+
+
+@pytest.fixture(scope="module")
+def d():
+    t = make_random_tables()
+    return V.build_choice_data(E.build_events(t, RANDOM_PIPELINE), t, RANDOM_PIPELINE)
+
+
+@pytest.fixture(scope="module")
+def fitted(d):
+    m = SplitByAngel(MoE)
+    m.fit(d[("W1", "train")], None)
+    return m
+
+
+def test_split_trains_one_model_per_group(fitted, d):
+    train = d[("W1", "train")].events
+    assert set(fitted.models) == {True, False}
+    assert fitted.models[True].sources == ("person", "network", "market")      # angels have no org
+    assert fitted.models[False].sources == ("person", "org", "network", "market")
+    assert fitted.n_train == {True: train["is_angel"].sum(), False: (~train["is_angel"]).sum()}
+
+
+def test_split_scores_each_event_with_its_model(fitted, d):
+    b = next(d[("W1", "val")].batches()).for_scoring()
+    s = fitted.score(b).sort("event_id", "round_id")
+    assert s.height == b.candidates.height
+    for is_angel, m in fitted.models.items():
+        part = b.subset(b.events.filter(pl.col("is_angel") == is_angel))
+        if part.events.height:
+            mine = s.join(part.candidates.select("event_id", "round_id"), on=["event_id", "round_id"]).sort("event_id", "round_id")
+            assert np.allclose(mine["score"], m.score(part).sort("event_id", "round_id")["score"])
+
+
+def test_split_validate_and_weights(fitted, d):
+    pos = V.validate(SplitByAngel(MoE), d, "W1")
+    assert set(pos["event_id"]) == set(d[("W1", "val")].events["event_id"])
+    w = fitted.source_weights(d[("W1", "val")])
+    assert w.height == d[("W1", "val")].events.height
+    assert (w.select(pl.sum_horizontal("w_person", "w_org", "w_network", "w_market")).to_series() - 1).abs().max() < 1e-9
+    r = fitted.responsibilities(d[("W1", "val")])
+    assert r.height == w.height
