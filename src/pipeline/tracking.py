@@ -1,5 +1,5 @@
-"""Weights & Biases record of the experiments: every model run of ``scripts/run.py`` and of
-``02_modelli`` becomes a W&B run (``--no-wandb`` / ``USE_WANDB = False`` to switch it off).
+"""Weights & Biases record of the experiments: every model run of ``scripts/run.py`` (the runs of its
+sweeps) and of ``02_modelli`` becomes a W&B run (``--no-wandb`` / ``USE_WANDB = False`` to switch it off).
 
 The variants and the runs of every machine sit in one project, filterable by configuration.
 Each W&B run carries:
@@ -104,6 +104,62 @@ class WandbTracker:
             "overrides": list(overrides or []),
         }
 
+    def start(
+        self,
+        stage: str,
+        window: str,
+        name: str,
+        settings: dict[str, Any] | None,
+        pipeline: dict[str, Any],
+        run: Any = None,
+    ):
+        """Open the W&B run of model run ``name``, or complete ``run`` (the one a sweep opened for this agent:
+        a sweep's runs are grouped by the sweep, so only name, tags and configuration are set)."""
+        family = name.split()[0]
+        config = {
+            "stage": stage,
+            "window": window,
+            "model": name,
+            "family": family,
+            "settings": settings or {},
+            **self.common,
+            "pipeline": pipeline,
+        }
+        title = f"{self.variant} {stage} {window} {name}"
+        tags = [self.variant, stage, window, family, self.common["origin"], self.common["host"]]
+        if run is not None:
+            run.name, run.tags = title, tuple(tags)
+            run.config.update(config, allow_val_change=True)
+            return run
+        (PROJECT_ROOT / "log").mkdir(exist_ok=True)
+        return wandb.init(
+            project=self.project,
+            entity=self.entity,
+            mode=self.mode,
+            dir=PROJECT_ROOT / "log",
+            group=self.variant,
+            job_type=stage,
+            name=title,
+            tags=tags,
+            config=config,
+        )
+
+    def record(
+        self,
+        run: Any,
+        pos: pl.DataFrame,
+        pipeline: dict[str, Any],
+        model: Any = None,
+        data: ChoiceData | None = None,
+        extra: dict[str, float] | None = None,
+    ) -> None:
+        """Log on ``run`` the metrics of ``pos`` (also as summary) plus ``extra``, and for a MoE ``model`` its
+        tables on ``data``."""
+        values = {**metrics(pos, pipeline), **(extra or {})}
+        tables = moe_tables(model, data) if data is not None else {}
+        run.log({**values, **{n: wandb.Table(dataframe=t.to_pandas()) for n, t in tables.items()}})
+        run.summary.update(values)
+
     def log_run(
         self,
         stage: str,
@@ -116,31 +172,7 @@ class WandbTracker:
         data: ChoiceData | None = None,
         extra: dict[str, float] | None = None,
     ) -> None:
-        """One W&B run for the positions ``pos`` of model ``name``: identity and configuration, the metrics
-        (also as summary) plus ``extra``, and for a MoE ``model`` its tables on ``data``."""
-        values = {**metrics(pos, pipeline), **(extra or {})}
-        tables = moe_tables(model, data) if data is not None else {}
-        family = name.split()[0]
-        (PROJECT_ROOT / "log").mkdir(exist_ok=True)
-        run = wandb.init(
-            project=self.project,
-            entity=self.entity,
-            mode=self.mode,
-            dir=PROJECT_ROOT / "log",
-            group=self.variant,
-            job_type=stage,
-            name=f"{self.variant} {stage} {window} {name}",
-            tags=[self.variant, stage, window, family, self.common["origin"], self.common["host"]],
-            config={
-                "stage": stage,
-                "window": window,
-                "model": name,
-                "family": family,
-                "settings": settings or {},
-                **self.common,
-                "pipeline": pipeline,
-            },
-        )
-        run.log({**values, **{n: wandb.Table(dataframe=t.to_pandas()) for n, t in tables.items()}})
-        run.summary.update(values)
+        """One W&B run for the positions ``pos`` of model ``name``: :meth:`start`, :meth:`record`, finish."""
+        run = self.start(stage, window, name, settings, pipeline)
+        self.record(run, pos, pipeline, model, data, extra)
         run.finish()

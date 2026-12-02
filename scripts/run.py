@@ -1,20 +1,24 @@
 """The pipeline from the command line: the same functions as the notebooks, without the narration.
 
-    uv run python scripts/run.py tables                       # common tables -> data/processed/<key>/
-    uv run python scripts/run.py val                          # grids on validation -> results/val/ (best.yaml)
-    uv run python scripts/run.py ablations                    # best models without one source -> results/ablations/
-    uv run python scripts/run.py all                          # tables, val, ablations
-    uv run python scripts/run.py test                         # the test: only at closed configuration
-    uv run python scripts/run.py val --models MoE --windows W1
-    uv run python scripts/run.py val --quick                  # one-value grids (models.<family>.quick)
-    uv run python scripts/run.py val --override features.match.prior=market --out results/variants/market
-    uv run python scripts/run.py val --no-wandb               # without Weights & Biases
+    uv run python scripts/run.py tables                         # common tables -> data/processed/<key>/
+    uv run python scripts/run.py experiments                    # W&B sweep: random, LightGBM, MoE with their
+                                                                #   params, every window, ablations -> results/val/
+    uv run python scripts/run.py experiments --stage test       # the same on the test (closed configuration only)
+    uv run python scripts/run.py search --model LightGBM        # W&B sweep: hyperparameter search on one window
+    uv run python scripts/run.py experiments --sweep-id ID      # another machine joins the same sweep
+    uv run python scripts/run.py experiments --no-wandb         # the same runs, locally, one after the other
 
-A variant is the configuration with --override key.sub=value (values read as YAML) or
---override-file file.yaml; its results go to its own --out. Every command also writes what it
-prints to log/<command>_<date>_<time>.log. Every model run also goes to Weights & Biases (unless
---no-wandb), in the group of its variant (--variant, by default the name of the --out folder; "main"
-for results/); entity and project from .env (see .env.example), wandb login once per machine.
+The lists of runs are in experiments.py, the windows, the search window and method in the sweeps
+section of config/pipeline.yaml. Every W&B run is one model run; results/ keeps the positions and
+summary.csv of the runs made on this machine. A search does not change the configuration: copy the
+best point (printed at the end, from this machine's runs, and in the W&B sweep) into
+models.<family>.params.
+
+A variant is the configuration with --override key.sub=value (values read as YAML) or --override-file
+file.yaml; its results go to its own --out and its sweeps are named after --variant (default: the
+name of the --out folder, "main" for results/). Every agent of a sweep must run the same code and
+configuration (checked). Entity and project from .env (see .env.example); wandb login once per
+machine. Every command also writes what it prints to log/<command>_<date>_<time>.log.
 
 The raw PitchBook files must be in data/pitchbook/ (never versioned) unless data/processed/<key>/
 already holds the common tables.
@@ -31,8 +35,7 @@ from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-COMMANDS = ("tables", "val", "ablations", "all", "test")
-MODELS = ("random", "LightGBM", "MoE")
+COMMANDS = ("tables", "search", "experiments")
 
 
 class _Tee:
@@ -53,24 +56,20 @@ class _Tee:
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("command", choices=COMMANDS)
-    ap.add_argument("--windows", nargs="+", default=["W1", "W2"], help="windows (the first one chooses the settings)")
-    ap.add_argument(
-        "--models", nargs="+", default=list(MODELS), choices=MODELS, help="which models to run (default: all)"
-    )
+    ap.add_argument("--model", choices=("LightGBM", "MoE"), help="search: the family whose grid is searched")
+    ap.add_argument("--stage", choices=("val", "test"), default="val", help="experiments: val (default) or test")
+    ap.add_argument("--sweep-id", help="join this W&B sweep instead of creating one (another machine)")
+    ap.add_argument("--count", type=int, help="at most this many runs on this machine")
+    ap.add_argument("--no-wandb", action="store_true", help="run the list locally, without W&B")
     ap.add_argument("--out", default="results", help="output folder (default: results)")
-    ap.add_argument("--quick", action="store_true", help="the quick grids, to check that everything runs")
-    ap.add_argument(
-        "--override",
-        nargs="+",
-        default=[],
-        metavar="KEY=VALUE",
-        help="configuration variant, e.g. seeds.models=1 models.MoE.grid.l2_theta=[1.0]",
-    )
+    ap.add_argument("--variant", help="name of the variant (default: the --out folder name, main for results)")
+    ap.add_argument("--override", nargs="+", default=[], metavar="KEY=VALUE", help="configuration variant")
     ap.add_argument("--override-file", help="configuration variant from a YAML file")
     ap.add_argument("--no-log", action="store_true", help="do not write log/<command>_<time>.log")
-    ap.add_argument("--no-wandb", action="store_true", help="do not send the model runs to Weights & Biases")
-    ap.add_argument("--variant", help="W&B group of the runs (default: the --out folder name, main for results)")
-    return ap.parse_args(argv)
+    args = ap.parse_args(argv)
+    if args.command == "search" and not args.model:
+        ap.error("search needs --model")
+    return args
 
 
 def variant_name(args: argparse.Namespace) -> str:
@@ -94,14 +93,6 @@ def run(args: argparse.Namespace) -> None:
         pipeline = apply_override(pipeline, args.override_file)
     if args.override:
         pipeline = apply_override(pipeline, parse_override(args.override))
-    out, windows, models = Path(args.out), tuple(args.windows), tuple(args.models)
-    tracker = None
-    if not args.no_wandb and args.command != "tables":
-        from pipeline.tracking import WandbTracker
-
-        overrides = args.override + ([f"file={args.override_file}"] if args.override_file else [])
-        tracker = WandbTracker(pipeline, variant_name(args), overrides, origin="cli")
-
     tables, events, person_features = store.load_common(pipeline)  # read from data/processed/, built the first time
     print(f"[{time.time() - start:7.0f} s] common tables: {store.PROCESSED_DIR / store.key(pipeline)}", flush=True)
     if args.command == "tables":
@@ -111,13 +102,42 @@ def run(args: argparse.Namespace) -> None:
         return
     tables = {n: t for n, t in tables.items() if n in schema.SCHEMA}
     data = V.build_choice_data(events, tables, pipeline, person_features)
-    print(f"[{time.time() - start:7.0f} s] data ready", flush=True)
-    if args.command in ("val", "all"):
-        X.run_validation(data, pipeline, windows, out, models, args.quick, tracker)
-    if args.command in ("ablations", "all"):
-        X.run_ablations(data, pipeline, X.load_best(out), windows, out, models, tracker)
-    if args.command == "test":
-        X.run_test(data, tables, pipeline, X.load_best(out), windows, out, models, tracker)
+    variant, out = variant_name(args), Path(args.out)
+    runs = X.search_runs(pipeline, args.model) if args.command == "search" else X.experiment_runs(pipeline, args.stage)
+    print(f"[{time.time() - start:7.0f} s] data ready, {len(runs)} runs", flush=True)
+
+    if args.no_wandb:
+        for r in runs[: args.count]:
+            X.execute(r, data, tables, pipeline, out)
+    else:
+        import wandb
+
+        from pipeline.tracking import WandbTracker
+
+        overrides = args.override + ([f"file={args.override_file}"] if args.override_file else [])
+        tracker = WandbTracker(pipeline, variant, overrides, origin="cli")
+        if args.sweep_id:
+            sweep_id = args.sweep_id
+        else:
+            sweep = (
+                X.search_sweep(pipeline, args.model, variant)
+                if args.command == "search"
+                else X.experiment_sweep(pipeline, args.stage, variant)
+            )
+            sweep_id = wandb.sweep(sweep, project=tracker.project, entity=tracker.entity)
+            print(f"sweep {sweep_id}: other machines join with --sweep-id {sweep_id}", flush=True)
+
+        def agent_run() -> None:
+            with wandb.init(dir=ROOT / "log") as w:
+                r = X.run_from_sweep(dict(w.config), pipeline)
+                tracker.start(r["stage"], r["window"], X.name(r), r["settings"], pipeline, run=w)
+                X.execute(
+                    r, data, tables, pipeline, out, log=lambda pos, m, d, e: tracker.record(w, pos, pipeline, m, d, e)
+                )
+
+        wandb.agent(sweep_id, function=agent_run, project=tracker.project, entity=tracker.entity, count=args.count)
+    if args.command == "search" and (out / "search" / "summary.csv").exists():
+        print(f"best on this machine, to copy into models.{args.model}.params:", X.best(out, args.model), flush=True)
     print(f"[{time.time() - start:7.0f} s] done", flush=True)
 
 

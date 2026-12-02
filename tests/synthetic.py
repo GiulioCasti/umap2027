@@ -268,11 +268,14 @@ def _random_pipeline() -> dict:
             "evaluation": {"bootstrap": 100},
             "models": {
                 "LightGBM": {
-                    "params": {"min_data_in_leaf": 1},
-                    "grid": {"n_estimators": [10], "num_leaves": [7]},
-                    "quick": {"n_estimators": [5], "num_leaves": [3]},
+                    "params": {"n_estimators": 10, "num_leaves": 7, "min_data_in_leaf": 1},
+                    "grid": {"n_estimators": [5, 10], "num_leaves": [7]},
                 },
-                "MoE": {"grid": {"l2_theta": [1.0]}, "quick": {"l2_theta": [10.0]}},
+                "MoE": {"params": {"l2_theta": 1.0}, "grid": {"l2_theta": [1.0, 10.0]}},
+            },
+            "sweeps": {
+                "search": {"window": "W1", "method": "grid"},
+                "experiments": {"windows": ["W1"], "ablations": True},
             },
         },
     )

@@ -127,18 +127,23 @@ features:
 sources: [person, org, network, market]   # active sources (ablations drop one at a time)
 
 models:
-  # The models of the experiments (src/pipeline/experiments.py, scripts/pipeline.py, notebook
-  # 02_modelli). params = fixed settings; grid = the values tried on validation, every
-  # combination, overriding params (the first window chooses: results/val/best.yaml);
-  # quick = the grid of --quick, to check that everything runs.
+  # The models of the experiments (src/pipeline/experiments.py, scripts/run.py, notebook 02_modelli).
+  # params = the settings every experiment uses: the chosen ones (after a search, copy the best point
+  # here); grid = the values the hyperparameter search tries (scripts/run.py search).
   LightGBM:
     params: {n_estimators: 500, num_leaves: 15, learning_rate: 0.05, min_data_in_leaf: 50, encoding: native}
     grid: {n_estimators: [50, 100, 200, 500, 1000], num_leaves: [15, 31, 63]}
-    quick: {n_estimators: [200], num_leaves: [31]}
   MoE:
     params: {l2: 1.0, l2_theta: 0.1, encoding: onehot}   # l2 = gate penalty, l2_theta = experts' pull to the start
     grid: {l2_theta: [0.1, 1.0, 10.0]}
-    quick: {l2_theta: [1.0]}
+
+sweeps:
+  # Hyperparameter search (scripts/run.py search --model LightGBM|MoE): models.<family>.grid on the
+  # validation of one window only; W&B picks the points (method: grid, random or bayes).
+  search: {window: W1, method: grid}
+  # Experiments (scripts/run.py experiments [--stage test]): random, LightGBM and MoE with their params,
+  # on these windows; with ablations, LightGBM and MoE also without one source at a time.
+  experiments: {windows: [W1, W2], ablations: true}
 
 evaluation:
   bootstrap: 2000                # replicates of the bootstrap clustered by person

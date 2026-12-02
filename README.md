@@ -100,25 +100,36 @@ anche su un server.
 | Passaggio | Notebook | Comando | Tempo, memoria |
 |---|---|---|---|
 | CSV → tabelle comuni | `01_dati.ipynb` (fino alla fine, salva le tabelle) | `scripts/run.py tables` | ~10 s, 2 GB |
-| griglie sulla validazione | `02_modelli.ipynb`, sezioni 1–3 | `scripts/run.py val` | ~2,5 h per la griglia completa, qualche GB |
-| ablazioni (senza una fonte alla volta) | — | `scripts/run.py ablations` | |
-| test, a configurazione chiusa | `02_modelli.ipynb`, sezione 4 (`ESEGUI_TEST`) | `scripts/run.py test` | |
+| esperimenti sulla validazione: casuale, LightGBM, MoE con le impostazioni scelte, W1 e W2, ablazioni | `02_modelli.ipynb`, sezioni 1–3 (senza ablazioni) | `scripts/run.py experiments` | ~2 h con le ablazioni, qualche GB |
+| ricerca degli iperparametri, solo sulla validazione di W1 | — | `scripts/run.py search --model LightGBM` (o `MoE`) | ~1,5 h LightGBM, ~20 min MoE |
+| test, a configurazione chiusa | `02_modelli.ipynb`, sezione 4 (`ESEGUI_TEST`) | `scripts/run.py experiments --stage test` | |
+
+Esperimenti e ricerca sono **sweep di Weights & Biases**: la lista delle run sta in
+`pipeline/experiments.py`, finestre e metodo nella sezione `sweeps` della configurazione. Lo
+sweep si crea al primo lancio, che stampa il suo id; altre macchine (il server, il portatile)
+prendono run dallo stesso sweep con `--sweep-id`, a patto di avere lo stesso codice e la stessa
+configurazione (si controlla). Con `--no-wandb` la stessa lista gira in locale, una run dopo
+l'altra.
 
 ```bash
 uv run python scripts/run.py tables
-uv run python scripts/run.py val                       # tutti i modelli, W1 e W2 -> results/val/
-uv run python scripts/run.py val --models MoE --windows W1
-uv run python scripts/run.py val --quick               # griglie di un valore: prova che tutto giri
-uv run python scripts/run.py all                       # tables, val, ablations
-uv run python scripts/run.py test                      # solo quando la configurazione è decisa
+uv run python scripts/run.py experiments                       # sweep: crea e lavora -> results/val/
+uv run python scripts/run.py experiments --sweep-id <id>       # un'altra macchina sullo stesso sweep
+uv run python scripts/run.py experiments --no-wandb --count 3  # in locale, le prime 3 run (prova)
+uv run python scripts/run.py search --model MoE                # ricerca: alla fine stampa il punto migliore
+uv run python scripts/run.py experiments --stage test          # solo quando la configurazione è decisa
 ```
 
+La ricerca non cambia la configurazione: il punto migliore (stampato alla fine e visibile nello
+sweep) si copia a mano in `models.<famiglia>.params`, e gli esperimenti usano quello.
+
 **Varianti.** Ogni impostazione si cambia senza toccare il file, con `--override` (valori letti
-come YAML) o con un file YAML (`--override-file`). Una variante va nella sua cartella:
+come YAML) o con un file YAML (`--override-file`). Una variante va nella sua cartella, e i suoi
+sweep prendono il suo nome:
 
 ```bash
-uv run python scripts/run.py val --override features.match.prior=market --out results/variants/market
-uv run python scripts/run.py val --models LightGBM --override seeds.models=1 --out results/variants/seed1
+uv run python scripts/run.py experiments --override features.match.prior=market --out results/variants/market
+uv run python scripts/run.py experiments --override seeds.models=1 --out results/variants/seed1
 ```
 
 Ogni comando scrive anche quello che stampa in `log/<comando>_<data>_<ora>.log`.
@@ -145,11 +156,13 @@ evento restano solo in `results/`, che rimane il riferimento: i confronti appaia
 
 ## Configurazione
 
-`config/pipeline.yaml` ha una sezione per passaggio, nell'ordine della pipeline. Le ultime tre
+`config/pipeline.yaml` ha una sezione per passaggio, nell'ordine della pipeline. Le ultime
 governano gli esperimenti:
 
-- `models`: per ogni modello i parametri fissi (`params`), la griglia della validazione (`grid`,
-  tutte le combinazioni) e quella di `--quick`; i valori di `params` sono quelli scelti;
+- `models`: per ogni modello le impostazioni scelte (`params`, usate da esperimenti e notebook) e i
+  valori della ricerca degli iperparametri (`grid`);
+- `sweeps`: la finestra e il metodo della ricerca (`grid`, `random`, `bayes`), le finestre degli
+  esperimenti e se fare le ablazioni;
 - `evaluation`: le repliche del bootstrap;
 - `seeds`: un seme per i candidati (stesso campione per tutti i modelli), uno per i modelli
   (punteggio casuale, LightGBM), uno per il bootstrap.
@@ -163,11 +176,11 @@ tabelle (pochi secondi).
 results/
 ├── val/
 │   ├── summary.csv          # una riga per (finestra, modello): HR@k, NDCG@10, MRR, AUC con errore standard
-│   ├── best.yaml            # le impostazioni scelte su W1, lette da ablations e test
-│   └── W1/<run>/, W2/<run>/ # positions.parquet (posizione del round scelto per evento) + config.yaml
-├── ablations/               # stessa forma
+│   └── W1/<run>/, W2/<run>/ # positions.parquet (posizione del round scelto per evento) + config.yaml;
+│                            #   <run> = random, LightGBM, MoE, LightGBM_without_org, ...
+├── search/                  # stessa forma: un punto della griglia per run, su W1
 ├── test/                    # stessa forma, con la valutazione su 500 e su tutti i candidati
-└── variants/<nome>/         # le varianti, ciascuna con la sua val/ (e ablations/, test/)
+└── variants/<nome>/         # le varianti, ciascuna con la sua val/ (e search/, test/)
 ```
 
 `config.yaml` di ogni run contiene la configurazione completa che l'ha prodotto. Due run si

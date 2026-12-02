@@ -170,8 +170,11 @@ solo i round prima del 1° gennaio dell'anno del taglio. Formula, kernel, distri
   `groups`, `metrics_by_group`, `compare_by_group`) dividono le stesse posizioni, senza modelli
   nuovi.
 - **Validazione e test.** Ogni scelta si fa sulla validazione (`evaluation.validate`); il test
-  (`evaluation.run`) solo a configurazione chiusa. Le impostazioni migliori sono quelle con
-  l'MRR di validazione più alto su W1. Ablazioni = `active_sources` (senza una fonte alla volta).
+  (`evaluation.run`) solo a configurazione chiusa. Gli iperparametri si cercano solo sulla
+  validazione di W1 (`scripts/run.py search`, sweep W&B) e il punto migliore va in
+  `models.<famiglia>.params`; gli esperimenti (`scripts/run.py experiments`, sweep W&B) usano
+  quelle impostazioni su tutte le finestre, con le ablazioni (`active_sources`: senza una fonte
+  alla volta).
 
 ### 8. Controlli di leakage (`checks.py`)
 

@@ -1,40 +1,36 @@
-"""The experiments of every model, without a notebook (``scripts/run.py``).
+"""The experiments of every model, without a notebook (``scripts/run.py``), as lists of runs.
 
-Three stages, all on the common 500 candidates per event. The models, their fixed settings
-and their grids come from the ``models`` section of the configuration, the seeds from
-``seeds`` (:func:`make_model`, :func:`references`, :func:`grid`):
+A **run** is one model fitted and scored once: ``stage``, ``window``, ``model`` (``random``,
+``LightGBM``, ``MoE``), its ``settings`` and the source left out (``without``: ``none`` or a
+source). Two lists, from the ``sweeps`` section of the configuration:
 
-- :func:`run_validation`: on each window's validation set, the random score and every combination of the grid of LightGBM and of the MoE.
-  The best settings of each family are those with the highest validation MRR of the first
-  window (W1), as in ``02_modelli``; they are written to ``<out>/val/best.yaml``.
-- :func:`run_ablations`: LightGBM and the MoE with the best settings, without one source at a
-  time (``active_sources``), on the validation sets.
-- :func:`run_test`: only at closed configuration. :func:`pipeline.evaluation.run` (leakage checks,
-  refit on train + validation, test positions) of every model with the best settings, and the
-  same fitted models on all the candidates of the quarter (``eval_sampler.n_negatives: null``),
-  to check that sampling does not change the order of the models.
+- :func:`search_runs` (stage ``search``): the hyperparameter search of one family, every
+  combination of ``models.<family>.grid``, on the validation of ``sweeps.search.window`` only.
+- :func:`experiment_runs` (stage ``val`` or ``test``): the random score, LightGBM and the MoE
+  with ``models.<family>.params`` (the chosen settings: after a search, copy the best point
+  there), on every window of ``sweeps.experiments.windows``, with all sources and, with
+  ``sweeps.experiments.ablations``, without one source at a time. ``test`` only at closed
+  configuration: :func:`pipeline.evaluation.run` (refit on train + validation) and the same
+  fitted model on all the candidates of the quarter, to check that sampling does not change
+  the order of the models.
 
-With a ``tracker`` (:class:`pipeline.tracking.WandbTracker`, what ``scripts/run.py`` passes unless
-``--no-wandb``) every model run is also sent to W&B.
-
-Outputs of a stage in ``<out>/<stage>/``: ``summary.csv`` and one folder per run,
-``<window>/<run>/`` (:func:`pipeline.evaluation.save_run`: positions and configuration).
-``models`` (groups of :data:`MODEL_GROUPS`) runs only some models: their rows replace the old
-ones in the summaries, the others stay, and ``best.yaml`` keeps the settings of the families
-not run.
+:func:`execute` does one run: fit, positions, :func:`pipeline.evaluation.save_run` in
+``<out>/<stage>/<window>/<run>/`` and its row in ``<out>/<stage>/summary.csv``. A list runs as a
+Weights & Biases sweep (:func:`search_sweep`, :func:`experiment_sweep`: one W&B run per run,
+any number of machines on the same sweep) or locally, one after the other.
 """
 
 from __future__ import annotations
 
-import ast
+import hashlib
 import itertools
+import json
 import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import polars as pl
-import yaml
 
 from pipeline import evaluation as V
 from pipeline.config import apply_override
@@ -46,19 +42,7 @@ from pipeline.tracking import metrics
 
 #: The families with settings to choose (``models.<family>.grid``).
 FAMILIES = ("LightGBM", "MoE")
-#: What ``models`` can name: the random score and the two model families.
-MODEL_GROUPS = ("random", *FAMILIES)
-
-
-def _group(name: str) -> str:
-    """The group of a model name: ``random``, ``LightGBM`` or ``MoE``."""
-    return next(g for g in MODEL_GROUPS if name == g or name.startswith(g + " "))
-
-
-def _check_models(models: tuple[str, ...]) -> None:
-    unknown = set(models) - set(MODEL_GROUPS)
-    if unknown:
-        raise ValueError(f"unknown models {sorted(unknown)}: choose among {MODEL_GROUPS}")
+STAGES = ("search", "val", "test")
 
 
 def references(pipeline: dict[str, Any]) -> dict[str, Callable[[], Any]]:
@@ -68,8 +52,10 @@ def references(pipeline: dict[str, Any]) -> dict[str, Callable[[], Any]]:
 
 
 def make_model(family: str, settings: dict[str, Any], pipeline: dict[str, Any]) -> Any:
-    """LightGBM or MoE with ``models.<family>.params`` updated by ``settings`` (a grid point, or the
-    entry of ``best.yaml``); LightGBM gets ``seeds.models``."""
+    """``random``, or LightGBM / MoE with ``models.<family>.params`` updated by ``settings`` (a grid
+    point); LightGBM gets ``seeds.models``."""
+    if family == "random":
+        return references(pipeline)["random"]()
     params = {**pipeline["models"][family]["params"], **settings}
     if family == "LightGBM":
         return LambdaRank(seed=pipeline["seeds"]["models"], name=family, **params)
@@ -78,9 +64,9 @@ def make_model(family: str, settings: dict[str, Any], pipeline: dict[str, Any]) 
     raise ValueError(f"unknown model family {family}")
 
 
-def grid(family: str, pipeline: dict[str, Any], quick: bool = False) -> list[dict[str, Any]]:
-    """Every combination of ``models.<family>.grid`` (``quick``: of ``models.<family>.quick``)."""
-    g = pipeline["models"][family]["quick" if quick else "grid"]
+def grid(family: str, pipeline: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every combination of ``models.<family>.grid``."""
+    g = pipeline["models"][family]["grid"]
     return [dict(zip(g, values, strict=True)) for values in itertools.product(*g.values())]
 
 
@@ -89,174 +75,165 @@ def run_name(family: str, settings: dict[str, Any]) -> str:
     return " ".join([family, *(f"{k}={v:g}" if isinstance(v, float) else f"{k}={v}" for k, v in settings.items())])
 
 
-def load_best(out: Path | str) -> dict[str, Any]:
-    """The settings chosen on validation, ``<out>/val/best.yaml``.
-
-    :raises FileNotFoundError: If the validation has not been run in ``out``.
-    """
-    path = Path(out) / "val" / "best.yaml"
-    if not path.exists():
-        raise FileNotFoundError(f"{path} not found: run the validation first")
-    return yaml.safe_load(path.read_text())
+# ---------------------------------------------------------------- the lists of runs
 
 
-def _row(window: str, model: str, pos: pl.DataFrame, pipeline: dict[str, Any], **extra: Any) -> dict[str, Any]:
+def _run(stage: str, window: str, model: str, settings: dict[str, Any] | None = None, without: str = "none") -> dict:
+    return {"stage": stage, "window": window, "model": model, "settings": settings or {}, "without": without}
+
+
+def name(run: dict[str, Any]) -> str:
+    """The run's name: ``random``, ``MoE``, ``MoE without org``, ``LightGBM n_estimators=500 num_leaves=15``."""
+    base = run_name(run["model"], run["settings"]) if run["stage"] == "search" else run["model"]
+    return base if run["without"] == "none" else f"{base} without {run['without']}"
+
+
+def search_runs(pipeline: dict[str, Any], family: str) -> list[dict[str, Any]]:
+    """Every point of ``models.<family>.grid`` on the validation of ``sweeps.search.window``."""
+    window = pipeline["sweeps"]["search"]["window"]
+    return [_run("search", window, family, s) for s in grid(family, pipeline)]
+
+
+def experiment_runs(pipeline: dict[str, Any], stage: str = "val") -> list[dict[str, Any]]:
+    """random, LightGBM and MoE with their ``params`` on every window of ``sweeps.experiments``; with
+    ``ablations``, LightGBM and MoE also without each source of ``sources``."""
+    opts = pipeline["sweeps"]["experiments"]
+    left_out = ["none", *(pipeline["sources"] if opts["ablations"] else [])]
+    return [
+        _run(stage, w, m, without=x)
+        for w in opts["windows"]
+        for m in ("random", *FAMILIES)
+        for x in (["none"] if m == "random" else left_out)
+    ]
+
+
+# ---------------------------------------------------------------- one run
+
+
+def _row(run: dict[str, Any], pos: pl.DataFrame, pipeline: dict[str, Any], **extra: Any) -> dict[str, Any]:
     m = {r["metric"]: r for r in V.metrics(pos, pipeline).iter_rows(named=True)}
     return {
-        "window": window,
-        "model": model,
+        "window": run["window"],
+        "model": name(run),
         "events": pos.height,
         **{f"{k} {q}": m[k][q] for k in V.METRICS for q in ("mean", "se")},
+        "settings": json.dumps(run["settings"]),
         **extra,
     }
 
 
-def _write_summary(summary: pl.DataFrame, path: Path, keys: list[str]) -> pl.DataFrame:
-    """Write ``summary`` to ``path``, keeping the rows already there for other ``keys`` (a run of some
-    models only does not erase the others); returns what was written."""
+def _write_summary(rows: list[dict[str, Any]], path: Path) -> None:
+    """Add ``rows`` to ``path``, replacing the rows already there with the same window, model and evaluation."""
+    new = pl.DataFrame(rows)
+    keys = [k for k in ("window", "model", "evaluation") if k in new.columns]
     if path.exists():
         old = pl.read_csv(path, infer_schema_length=None)
-        if set(old.columns) == set(summary.columns):
-            kept = old.join(summary.select(keys).cast({k: old.schema[k] for k in keys}), on=keys, how="anti")
-            summary = pl.concat([kept.select(summary.columns).cast(summary.schema, strict=False), summary])
+        if set(old.columns) == set(new.columns):
+            kept = old.join(new.select(keys).cast({k: old.schema[k] for k in keys}), on=keys, how="anti")
+            new = pl.concat([kept.select(new.columns).cast(new.schema, strict=False), new])
     path.parent.mkdir(parents=True, exist_ok=True)
-    summary.write_csv(path)
-    return summary
+    new.write_csv(path)
 
 
-def _slug(name: str) -> str:
-    return name.replace(" ", "_")
-
-
-def _log(msg: str, start: float) -> None:
-    print(f"[{time.time() - start:7.0f} s] {msg}", flush=True)
-
-
-def run_validation(
-    data: dict[tuple[str, str], ChoiceData],
-    pipeline: dict[str, Any],
-    windows: tuple[str, ...] = ("W1", "W2"),
-    out: Path | str = "results",
-    models: tuple[str, ...] = MODEL_GROUPS,
-    quick: bool = False,
-    tracker: Any | None = None,
-) -> tuple[pl.DataFrame, dict[str, Any]]:
-    """Validation of the ``models`` (groups of :data:`MODEL_GROUPS`) at every grid point; ``best`` = the
-    settings with the highest MRR on ``windows[0]``, merged into the ``best.yaml`` already in
-    ``<out>/val`` (the families not run keep their settings)."""
-    _check_models(models)
-    root, start, rows = Path(out) / "val", time.time(), []
-    runs = {
-        **{n: (None, None, f) for n, f in references(pipeline).items()},
-        **{run_name(f, s): (f, s, None) for f in FAMILIES for s in grid(f, pipeline, quick)},
-    }
-    runs = {n: r for n, r in runs.items() if _group(n) in models}
-    for w in windows:
-        for name, (family, settings, factory) in runs.items():
-            model = factory() if factory else make_model(family, settings, pipeline)
-            t0 = time.time()
-            pos = V.validate(model, data, w)
-            seconds = time.time() - t0
-            V.save_run(_slug(name), pos, pipeline, root=root / w, stage="val", model=name, window=w, settings=settings)
-            rows.append(_row(w, name, pos, pipeline, family=family or "reference", settings=str(settings or {})))
-            _log(f"val {w} {name}: MRR {rows[-1]['MRR mean']:.4f}", start)
-            if tracker:
-                extra = {"seconds": seconds}
-                tracker.log_run("val", w, name, settings, pos, pipeline, model, data[(w, "val")], extra)
-    # the best over every run of the summary (also those of earlier launches with other models or grids)
-    summary = _write_summary(pl.DataFrame(rows), root / "summary.csv", ["window", "model"])
-    first = summary.filter(pl.col("window") == windows[0])
-    path = root / "best.yaml"
-    best = yaml.safe_load(path.read_text()) if path.exists() else {}
-    for family in [f for f in FAMILIES if f in models]:
-        top = first.filter(pl.col("family") == family).sort("MRR mean", descending=True).row(0, named=True)
-        best[family] = ast.literal_eval(top["settings"])
-    path.write_text(yaml.safe_dump(best, sort_keys=False))
-    return summary, best
-
-
-def run_ablations(
-    data: dict[tuple[str, str], ChoiceData],
-    pipeline: dict[str, Any],
-    best: dict[str, Any],
-    windows: tuple[str, ...] = ("W1", "W2"),
-    out: Path | str = "results",
-    models: tuple[str, ...] = MODEL_GROUPS,
-    tracker: Any | None = None,
-) -> pl.DataFrame:
-    """LightGBM and MoE (those in ``models``) with the ``best`` settings, with all sources and without one
-    source at a time."""
-    _check_models(models)
-    root, start, rows = Path(out) / "ablations", time.time(), []
-    sources = tuple(pipeline["sources"])
-    for w in windows:
-        for family, settings in [(f, v) for f, v in best.items() if f in models]:
-            for without in ("none", *sources):
-                active = tuple(s for s in sources if s != without)
-                model, t0 = make_model(family, settings, pipeline), time.time()
-                pos = V.validate(model, data, w, active)
-                seconds = time.time() - t0
-                V.save_run(
-                    f"{family}_without_{without}",
-                    pos,
-                    pipeline,
-                    root=root / w,
-                    stage="ablations",
-                    model=family,
-                    window=w,
-                    settings=settings,
-                    active_sources=list(active),
-                )
-                rows.append(_row(w, family, pos, pipeline, without=without))
-                _log(f"ablation {w} {family} without {without}: MRR {rows[-1]['MRR mean']:.4f}", start)
-                if tracker:
-                    name, extra = f"{family} without {without}", {"seconds": seconds}
-                    tracker.log_run("ablations", w, name, settings, pos, pipeline, model, data[(w, "val")], extra)
-    summary = pl.DataFrame(rows)
-    _write_summary(summary, root / "summary.csv", ["window", "model", "without"])
-    return summary
-
-
-def run_test(
+def execute(
+    run: dict[str, Any],
     data: dict[tuple[str, str], ChoiceData],
     tables: dict[str, pl.DataFrame],
     pipeline: dict[str, Any],
-    best: dict[str, Any],
-    windows: tuple[str, ...] = ("W1", "W2"),
     out: Path | str = "results",
-    models: tuple[str, ...] = MODEL_GROUPS,
-    tracker: Any | None = None,
-) -> pl.DataFrame:
-    """The test, at closed configuration: the ``models`` on 500 candidates and, the same fitted model, on all of them."""
-    _check_models(models)
-    root, start, rows = Path(out) / "test", time.time(), []
-    full = apply_override(pipeline, {"candidates": {"eval_sampler": {"n_negatives": None}}})
-    factories = {**references(pipeline), **{f: (lambda f=f: make_model(f, best[f], pipeline)) for f in best}}
-    factories = {n: f for n, f in factories.items() if _group(n) in models}
-    for w in windows:
-        test = data[(w, "test")]
-        test_full = ChoiceData(test.events, tables, full, test.histories, test.person_features)
-        for name, factory in factories.items():
-            model, t0 = factory(), time.time()
-            pos = V.run(model, data, w)
-            seconds = time.time() - t0
-            pos_full = V.evaluate(model, test_full)
-            V.save_run(
-                _slug(name),
-                pos,
-                pipeline,
-                root=root / w,
-                stage="test",
-                model=name,
-                window=w,
-                settings=best.get(name, {}),
-            )
-            rows.append(_row(w, name, pos, pipeline, evaluation="500 candidates"))
-            rows.append(_row(w, name, pos_full, pipeline, evaluation="all candidates"))
-            _log(f"test {w} {name}: MRR {rows[-2]['MRR mean']:.4f} (500), {rows[-1]['MRR mean']:.4f} (all)", start)
-            if tracker:
-                extra = {**metrics(pos_full, pipeline, "all candidates/"), "seconds": seconds}
-                tracker.log_run("test", w, name, best.get(name, {}), pos, pipeline, model, test, extra)
-    summary = pl.DataFrame(rows)
-    _write_summary(summary, root / "summary.csv", ["window", "model", "evaluation"])
-    return summary
+    log: Callable[..., None] | None = None,
+) -> list[dict[str, Any]]:
+    """Fit and score one run, save its positions and its summary rows; ``log(pos, model, data, extra)`` (a
+    W&B run) receives the result. Returns the summary rows (two for ``test``: 500 and all candidates)."""
+    stage, window = run["stage"], run["window"]
+    model = make_model(run["model"], run["settings"], pipeline)
+    active = tuple(s for s in pipeline["sources"] if s != run["without"])
+    start = time.time()
+    if stage == "test":
+        pos = V.run(model, data, window, active)
+    else:
+        pos = V.validate(model, data, window, active)
+    extra = {"seconds": time.time() - start}
+    V.save_run(
+        name(run).replace(" ", "_"), pos, pipeline, root=Path(out) / stage / window, stage=stage, model=name(run),
+        window=window, settings=run["settings"], active_sources=list(active),
+    )  # fmt: skip
+    rows = [_row(run, pos, pipeline, evaluation="500 candidates")]
+    scored = data[(window, "test" if stage == "test" else "val")]
+    if stage == "test":  # the same fitted model on all the candidates of the quarter
+        full = apply_override(pipeline, {"candidates": {"eval_sampler": {"n_negatives": None}}})
+        pos_full = V.evaluate(model, ChoiceData(scored.events, tables, full, scored.histories, scored.person_features))
+        rows.append(_row(run, pos_full, pipeline, evaluation="all candidates"))
+        extra |= metrics(pos_full, pipeline, "all candidates/")
+    _write_summary(rows, Path(out) / stage / "summary.csv")
+    if log:
+        log(pos, model, scored, extra)
+    print(f"{stage} {window} {name(run)}: MRR {rows[0]['MRR mean']:.4f} ({extra['seconds']:.0f} s)", flush=True)
+    return rows
+
+
+def best(out: Path | str, family: str, stage: str = "search") -> dict[str, Any]:
+    """The settings of ``family`` with the highest MRR in ``<out>/<stage>/summary.csv`` (to copy into
+    ``models.<family>.params``)."""
+    s = pl.read_csv(Path(out) / stage / "summary.csv", infer_schema_length=None)
+    top = s.filter(pl.col("model").str.starts_with(family + " ")).sort("MRR mean", descending=True).row(0, named=True)
+    return json.loads(top["settings"])
+
+
+# ---------------------------------------------------------------- W&B sweeps
+
+
+def config_hash(pipeline: dict[str, Any]) -> str:
+    """A short hash of the whole configuration: every agent of a sweep must run the same one."""
+    return hashlib.sha256(json.dumps(pipeline, sort_keys=True, default=str).encode()).hexdigest()[:12]
+
+
+def run_id(run: dict[str, Any]) -> str:
+    """``stage|window|model|without``: the value a sweep hands to an agent (experiments)."""
+    return "|".join([run["stage"], run["window"], run["model"], run["without"]])
+
+
+def search_sweep(pipeline: dict[str, Any], family: str, variant: str) -> dict[str, Any]:
+    """The W&B sweep of the hyperparameter search of ``family``: one parameter per entry of
+    ``models.<family>.grid``, method ``sweeps.search.method``, MRR on the validation to maximise."""
+    opts = pipeline["sweeps"]["search"]
+    return {
+        "name": f"{variant} search {family} {opts['window']}",
+        "method": opts["method"],
+        "metric": {"name": "MRR mean", "goal": "maximize"},
+        "parameters": {
+            "kind": {"value": "search"},
+            "model": {"value": family},
+            "window": {"value": opts["window"]},
+            "config_hash": {"value": config_hash(pipeline)},
+            **{k: {"values": list(v)} for k, v in pipeline["models"][family]["grid"].items()},
+        },
+    }
+
+
+def experiment_sweep(pipeline: dict[str, Any], stage: str, variant: str) -> dict[str, Any]:
+    """The W&B sweep of the experiments: a grid over the runs of :func:`experiment_runs`."""
+    return {
+        "name": f"{variant} experiments {stage}",
+        "method": "grid",
+        "metric": {"name": "MRR mean", "goal": "maximize"},
+        "parameters": {
+            "kind": {"value": "experiments"},
+            "config_hash": {"value": config_hash(pipeline)},
+            "run": {"values": [run_id(r) for r in experiment_runs(pipeline, stage)]},
+        },
+    }
+
+
+def run_from_sweep(config: dict[str, Any], pipeline: dict[str, Any]) -> dict[str, Any]:
+    """The run a sweep handed to this agent (its ``config``).
+
+    :raises ValueError: If the sweep was made with another configuration than this machine's.
+    """
+    if config["config_hash"] != config_hash(pipeline):
+        raise ValueError("this sweep was created with another configuration: same code and config.yaml needed")
+    if config["kind"] == "search":
+        settings = {k: config[k] for k in pipeline["models"][config["model"]]["grid"]}
+        return _run("search", config["window"], config["model"], settings)
+    stage, window, model, without = config["run"].split("|")
+    return _run(stage, window, model, without=without)
