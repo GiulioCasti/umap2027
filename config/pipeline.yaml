@@ -140,6 +140,12 @@ models:
 evaluation:
   bootstrap: 2000                # replicates of the bootstrap clustered by person
 
+tracking:
+  # Weights & Biases (scripts/run.py --wandb, uv sync --group tracking, wandb login once per machine):
+  # one W&B run per model run, grouped by variant; positions are never uploaded.
+  project: umap2027
+  entity: null     # null = the default entity of the logged-in account
+
 seeds:
   candidates: 0    # draw of the negatives (eval_sampler and train_sampler)
   models: 0        # random score and LightGBM

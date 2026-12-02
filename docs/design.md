@@ -154,7 +154,8 @@ solo i round prima del 1° gennaio dell'anno del taglio. Formula, kernel, distri
 - **Modelli.** Il punteggio casuale (riferimento), LightGBM LambdaRank (il tetto
   tabellare), MoE (il modello da cui si legge la risposta, [moe.md](moe.md)), `SplitByAngel`
   (una copia del modello per gli angel e una per gli altri: controllo di robustezza). Parametri,
-  griglie e seed: sezioni `models` e `seeds` della configurazione.
+  griglie e seed: sezioni `models` e `seeds` della configurazione. Con `--wandb` ogni run va anche
+  su Weights & Biases (sezione `tracking`), raggruppata per variante; `results/` resta il riferimento.
 - **Metriche.** Posizione del round scelto = 1 + candidati con punteggio più alto + metà dei
   pari; HR@10, HR@100, MRR con errore standard dal bootstrap a cluster per persona; confronti
   appaiati con intervallo al 95%.

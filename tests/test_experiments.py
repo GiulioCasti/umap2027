@@ -1,3 +1,4 @@
+import importlib.util
 import subprocess
 import sys
 from pathlib import Path
@@ -107,3 +108,39 @@ def test_best_is_chosen_over_the_whole_summary(setup, tmp_path):
     other = apply_override(RANDOM_PIPELINE, {"models": {"MoE": {"grid": {"l2_theta": [1000.0]}}}})
     _, best = X.run_validation(d, other, ("W1",), tmp_path, models=("MoE",))
     assert best["MoE"] == {"l2_theta": 1.0}  # the earlier run stays the best, though it was not rerun
+
+
+class Recorder:
+    """A tracker that keeps what it is sent."""
+
+    def __init__(self):
+        self.runs = []
+
+    def log_run(self, stage, window, model, settings, metrics, pipeline, tables=None):
+        self.runs.append((stage, window, model, settings, metrics, tables or {}))
+
+
+def test_every_model_run_goes_to_the_tracker(setup, tmp_path):
+    t, d = setup
+    rec = Recorder()
+    _, best = X.run_validation(d, RANDOM_PIPELINE, ("W1",), tmp_path, tracker=rec)
+    assert [(s, w, m) for s, w, m, *_ in rec.runs] == [("val", "W1", n) for n in ("random", LGBM, "MoE l2_theta=1")]
+    metrics, tables = rec.runs[-1][4], rec.runs[-1][5]
+    assert {"MRR mean", "MRR se", "HR@10 mean", "events", "seconds"} <= set(metrics)
+    assert set(tables) == {"theta", "gate_by_investor_type"} and tables["gate_by_investor_type"]["events"].sum() > 0
+    assert rec.runs[0][5] == {}  # no tables for the random score
+    X.run_ablations(d, RANDOM_PIPELINE, best, ("W1",), tmp_path, models=("MoE",), tracker=rec)
+    assert rec.runs[-1][:3] == ("ablations", "W1", "MoE without market")
+    X.run_test(d, t, RANDOM_PIPELINE, best, ("W1",), tmp_path, models=("random",), tracker=rec)
+    assert rec.runs[-1][:3] == ("test", "W1", "random") and "all candidates/MRR mean" in rec.runs[-1][4]
+
+
+def test_variant_name():
+    spec = importlib.util.spec_from_file_location(
+        "run_script", Path(__file__).resolve().parents[1] / "scripts" / "run.py"
+    )
+    run = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(run)
+    assert run.variant_name(run.parse_args(["val"])) == "main"
+    assert run.variant_name(run.parse_args(["val", "--out", "results/variants/market"])) == "market"
+    assert run.variant_name(run.parse_args(["val", "--variant", "seed1"])) == "seed1"

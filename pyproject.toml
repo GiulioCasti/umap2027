@@ -21,6 +21,9 @@ dev = [
     "ipykernel>=6",
     "ruff>=0.17.6",
 ]
+tracking = [
+    "wandb>=0.31.2",
+]
 
 [build-system]
 requires = ["hatchling"]

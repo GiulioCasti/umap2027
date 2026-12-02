@@ -71,6 +71,7 @@ vecchia. Per far girare gli esperimenti su un'altra macchina basta copiare
 │   ├── experiments.py       #    griglie, ablazioni, test (usate da scripts/run.py)
 │   ├── checks.py            # 8  controlli di leakage
 │   ├── store.py             #    salvataggio delle tabelle comuni
+│   ├── tracking.py          #    registrazione facoltativa delle run su Weights & Biases
 │   └── common/, config.py   #    lettura dei CSV, configurazione
 ├── tests/                   # test su dati sintetici piccoli: nessun test legge PitchBook
 ├── .github/workflows/       # CI: lint, formattazione, test
@@ -120,6 +121,27 @@ uv run python scripts/run.py val --models LightGBM --override seeds.models=1 --o
 ```
 
 Ogni comando scrive anche quello che stampa in `log/<comando>_<data>_<ora>.log`.
+
+**Weights & Biases** (facoltativo), per tenere traccia delle varianti e mettere insieme le run del
+portatile e del server:
+
+```bash
+uv sync --group dev --group tracking   # una volta, su ogni macchina
+uv run wandb login                     # una volta, su ogni macchina
+uv run python scripts/run.py val --wandb
+uv run python scripts/run.py val --wandb --override seeds.models=1 --out results/variants/seed1
+```
+
+Ogni run di un modello diventa una run W&B nel progetto `tracking.project` della configurazione:
+- il **gruppo** è la variante (`--variant`, oppure il nome della cartella `--out`; `main` per
+  `results/`), il tipo di job il passo (`val`, `ablations`, `test`);
+- la **configurazione** contiene tutta `pipeline.yaml`, la macchina, il commit del codice (con
+  `-dirty` se ci sono modifiche non committate) e gli `--override` della variante;
+- si registrano metriche ed errori standard, i secondi e, per il MoE, i θ e i pesi medi del gate per
+  tipo d'investitore.
+
+Le posizioni per evento restano solo in `results/`, che rimane il riferimento: i confronti
+appaiati leggono da lì. Senza rete: `WANDB_MODE=offline`, poi `uv run wandb sync log/wandb/offline-*`.
 
 **Notebook.** `uv run jupyter lab`, poi `01_dati` e `02_modelli` in kernel separati (arrivano a
 qualche GB ciascuno). Vanno rieseguiti per intero dopo una modifica importante:

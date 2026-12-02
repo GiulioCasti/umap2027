@@ -14,6 +14,8 @@ and their grids come from the ``models`` section of the configuration, the seeds
   same fitted models on all the candidates of the quarter (``eval_sampler.n_negatives: null``),
   to check that sampling does not change the order of the models.
 
+With a ``tracker`` (:class:`pipeline.tracking.WandbTracker`) every model run is also sent to W&B.
+
 Outputs of a stage in ``<out>/<stage>/``: ``summary.csv`` and one folder per run,
 ``<window>/<run>/`` (:func:`pipeline.evaluation.save_run`: positions and configuration).
 ``models`` (groups of :data:`MODEL_GROUPS`) runs only some models: their rows replace the old
@@ -34,6 +36,7 @@ import polars as pl
 import yaml
 
 from pipeline import evaluation as V
+from pipeline import events as E
 from pipeline.config import apply_override
 from pipeline.models.base import ChoiceData
 from pipeline.models.baselines import RandomRanker
@@ -120,6 +123,26 @@ def _write_summary(summary: pl.DataFrame, path: Path, keys: list[str]) -> pl.Dat
     return summary
 
 
+def _moe_tables(model: Any, d: ChoiceData) -> dict[str, pl.DataFrame]:
+    """For a MoE: its θ and its mean gate weights by investor type on ``d`` (empty for other models)."""
+    if not isinstance(model, MoE):
+        return {}
+    types = E.with_investor_type(d.events, d.tables["orgs"]).select("event_id", "investor_type")
+    gate = (
+        model.source_weights(d)
+        .join(types, on="event_id")
+        .group_by("investor_type")
+        .agg(pl.len().alias("events"), pl.col("^w_.*$").mean())
+        .sort("events", descending=True)
+    )
+    return {"theta": model.attribute_weights(), "gate_by_investor_type": gate}
+
+
+def _metrics(row: dict[str, Any], prefix: str = "") -> dict[str, float]:
+    """The numbers of a summary row (metrics, events), for the tracker."""
+    return {prefix + k: v for k, v in row.items() if k == "events" or k.endswith((" mean", " se"))}
+
+
 def _slug(name: str) -> str:
     return name.replace(" ", "_")
 
@@ -135,6 +158,7 @@ def run_validation(
     out: Path | str = "results",
     models: tuple[str, ...] = MODEL_GROUPS,
     quick: bool = False,
+    tracker: Any | None = None,
 ) -> tuple[pl.DataFrame, dict[str, Any]]:
     """Validation of the ``models`` (groups of :data:`MODEL_GROUPS`) at every grid point; ``best`` = the
     settings with the highest MRR on ``windows[0]``, merged into the ``best.yaml`` already in
@@ -149,10 +173,15 @@ def run_validation(
     for w in windows:
         for name, (family, settings, factory) in runs.items():
             model = factory() if factory else make_model(family, settings, pipeline)
+            t0 = time.time()
             pos = V.validate(model, data, w)
+            seconds = time.time() - t0
             V.save_run(_slug(name), pos, pipeline, root=root / w, stage="val", model=name, window=w, settings=settings)
             rows.append(_row(w, name, pos, pipeline, family=family or "reference", settings=str(settings or {})))
             _log(f"val {w} {name}: MRR {rows[-1]['MRR mean']:.4f}", start)
+            if tracker:
+                metrics = {**_metrics(rows[-1]), "seconds": seconds}
+                tracker.log_run("val", w, name, settings, metrics, pipeline, _moe_tables(model, data[(w, "val")]))
     # the best over every run of the summary (also those of earlier launches with other models or grids)
     summary = _write_summary(pl.DataFrame(rows), root / "summary.csv", ["window", "model"])
     first = summary.filter(pl.col("window") == windows[0])
@@ -172,6 +201,7 @@ def run_ablations(
     windows: tuple[str, ...] = ("W1", "W2"),
     out: Path | str = "results",
     models: tuple[str, ...] = MODEL_GROUPS,
+    tracker: Any | None = None,
 ) -> pl.DataFrame:
     """LightGBM and MoE (those in ``models``) with the ``best`` settings, with all sources and without one
     source at a time."""
@@ -182,7 +212,9 @@ def run_ablations(
         for family, settings in [(f, v) for f, v in best.items() if f in models]:
             for without in ("none", *sources):
                 active = tuple(s for s in sources if s != without)
-                pos = V.validate(make_model(family, settings, pipeline), data, w, active)
+                model, t0 = make_model(family, settings, pipeline), time.time()
+                pos = V.validate(model, data, w, active)
+                seconds = time.time() - t0
                 V.save_run(
                     f"{family}_without_{without}",
                     pos,
@@ -196,6 +228,10 @@ def run_ablations(
                 )
                 rows.append(_row(w, family, pos, pipeline, without=without))
                 _log(f"ablation {w} {family} without {without}: MRR {rows[-1]['MRR mean']:.4f}", start)
+                if tracker:
+                    metrics = {**_metrics(rows[-1]), "seconds": seconds}
+                    tables = _moe_tables(model, data[(w, "val")])
+                    tracker.log_run("ablations", w, f"{family} without {without}", settings, metrics, pipeline, tables)
     summary = pl.DataFrame(rows)
     _write_summary(summary, root / "summary.csv", ["window", "model", "without"])
     return summary
@@ -209,6 +245,7 @@ def run_test(
     windows: tuple[str, ...] = ("W1", "W2"),
     out: Path | str = "results",
     models: tuple[str, ...] = MODEL_GROUPS,
+    tracker: Any | None = None,
 ) -> pl.DataFrame:
     """The test, at closed configuration: the ``models`` on 500 candidates and, the same fitted model, on all of them."""
     _check_models(models)
@@ -220,8 +257,9 @@ def run_test(
         test = data[(w, "test")]
         test_full = ChoiceData(test.events, tables, full, test.histories, test.person_features)
         for name, factory in factories.items():
-            model = factory()
+            model, t0 = factory(), time.time()
             pos = V.run(model, data, w)
+            seconds = time.time() - t0
             V.save_run(
                 _slug(name),
                 pos,
@@ -235,6 +273,9 @@ def run_test(
             rows.append(_row(w, name, pos, pipeline, evaluation="500 candidates"))
             rows.append(_row(w, name, V.evaluate(model, test_full), pipeline, evaluation="all candidates"))
             _log(f"test {w} {name}: MRR {rows[-2]['MRR mean']:.4f} (500), {rows[-1]['MRR mean']:.4f} (all)", start)
+            if tracker:
+                metrics = {**_metrics(rows[-2]), **_metrics(rows[-1], "all candidates/"), "seconds": seconds}
+                tracker.log_run("test", w, name, best.get(name, {}), metrics, pipeline, _moe_tables(model, test))
     summary = pl.DataFrame(rows)
     _write_summary(summary, root / "summary.csv", ["window", "model", "evaluation"])
     return summary

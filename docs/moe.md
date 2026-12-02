@@ -45,6 +45,12 @@ P(c) = Σ_s w_s(x) · P_s(c),  P_s(c) = softmax sui candidati dell'evento di Σ_
   quella di partenza.
 - **Memoria.** Le colonne dei 500 candidati di ogni evento di training si calcolano una volta e
   restano in float32 (circa 7 milioni di righe per W1); ogni passo è un prodotto matrice-vettore.
+- **Quanto sono stabili i θ.** Vicino all'ottimo la verosimiglianza è molto piatta: differenze di
+  calcolo dell'ordine di 1e-12 (per esempio l'ordine delle somme) spostano il punto in cui L-BFGS
+  si ferma. Su W1 i θ cambiano fino a 0,01 (su valori fino a 1,5), il gate fino a 0,06, 232 eventi
+  su 5.560 di qualche posizione, e l'MRR resta uguale alla quinta cifra. Il codice è
+  deterministico (stessa esecuzione, stessi numeri), ma i θ vanno letti con almeno questa
+  incertezza: differenze più piccole di qualche centesimo non dicono niente.
 - **Impostazioni.** `models.MoE` in configurazione: `l2` fisso, `l2_theta` scelto sulla
   validazione tra 0,1, 1 e 10 (l'MRR cambia di meno di un errore standard).
 
