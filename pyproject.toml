@@ -12,6 +12,8 @@ dependencies = [
     "pyarrow>=26.0.1",
     "lightgbm>=4.7.0",
     "scipy>=1.18.1",
+    "wandb>=0.31.2",
+    "python-dotenv>=1.2.4",
 ]
 
 [dependency-groups]
@@ -20,9 +22,6 @@ dev = [
     "jupyterlab>=4",
     "ipykernel>=6",
     "ruff>=0.17.6",
-]
-tracking = [
-    "wandb>=0.31.2",
 ]
 
 [build-system]

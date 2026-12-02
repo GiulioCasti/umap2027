@@ -1,16 +1,22 @@
-import polars as pl
-import pytest
-
-from synthetic import RANDOM_PIPELINE
-
-pytest.importorskip("wandb")
-from pipeline.tracking import WandbTracker  # noqa: E402
+from pipeline import evaluation as V
+from pipeline import events as E
+from pipeline.models.moe import MoE
+from pipeline.tracking import WandbTracker, metrics, moe_tables
+from synthetic import RANDOM_PIPELINE, make_random_tables
 
 
-def test_log_run_without_network():
-    tracker = WandbTracker(RANDOM_PIPELINE, "test", ["seeds.models=1"], mode="disabled")
-    assert tracker.common["variant"] == "test" and tracker.common["overrides"] == ["seeds.models=1"]
-    table = pl.DataFrame({"source": ["person"], "theta": [0.5]})
-    tracker.log_run(
-        "val", "W1", "MoE l2_theta=1", {"l2_theta": 1.0}, {"MRR mean": 0.1}, RANDOM_PIPELINE, {"theta": table}
-    )
+def test_metrics_and_moe_tables():
+    t = make_random_tables()
+    d = V.build_choice_data(E.build_events(t, RANDOM_PIPELINE), t, RANDOM_PIPELINE)
+    m = MoE()
+    pos = V.validate(m, d, "W1")
+    values = metrics(pos, RANDOM_PIPELINE, "x/")
+    assert values["x/events"] == pos.height and {"x/MRR mean", "x/MRR se", "x/HR@10 mean"} <= set(values)
+    tables = moe_tables(m, d[("W1", "val")])
+    assert set(tables) == {"theta", "gate_by_investor_type"}
+    assert tables["gate_by_investor_type"]["events"].sum() == d[("W1", "val")].events.height
+    assert moe_tables(object(), d[("W1", "val")]) == {}
+
+    tracker = WandbTracker(RANDOM_PIPELINE, "test", ["seeds.models=1"], origin="notebook", mode="disabled")
+    assert tracker.common["origin"] == "notebook" and tracker.common["overrides"] == ["seeds.models=1"]
+    tracker.log_run("val", "W1", "MoE", {"l2_theta": 1.0}, pos, RANDOM_PIPELINE, m, d[("W1", "val")], {"seconds": 1.0})

@@ -141,8 +141,9 @@ evaluation:
   bootstrap: 2000                # replicates of the bootstrap clustered by person
 
 tracking:
-  # Weights & Biases (scripts/run.py --wandb, uv sync --group tracking, wandb login once per machine):
-  # one W&B run per model run, grouped by variant; positions are never uploaded.
+  # Weights & Biases: every model run of scripts/run.py (unless --no-wandb) and of 02_modelli (unless
+  # USE_WANDB = False) is a W&B run, grouped by variant; positions are never uploaded. entity and
+  # project in .env (see .env.example) win over these; wandb login once per machine.
   project: umap2027
   entity: null     # null = the default entity of the logged-in account
 

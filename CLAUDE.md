@@ -6,7 +6,7 @@ La specifica è `docs/design.md` (passaggi, regole e motivi, regole temporali, s
 - `config/pipeline.yaml` — tutta la configurazione, una sezione per passaggio: `pitchbook`, `dates`, `windows`, `events`, `candidates`, `histories`, `person_features`, `features`, `sources`, `models` (per modello `params` fissi, `grid` della validazione, `quick`), `evaluation`, `tracking` (progetto ed entità W&B), `seeds` (`candidates`, `models`, `bootstrap`). Varianti con `config.apply_override(pipeline, {...})` o `--override key.sub=value` (`config.parse_override`). `config/rules.yaml` — regole di dominio copiate.
 - `data/pitchbook/` — CSV grezzi (gitignored, mai versionati né ridistribuiti), letti solo dall'adattatore. `data/processed/<key>/` — le tabelle comuni di `store.load_common` (parquet, gitignored).
 - `docs/` — `design.md` (la specifica), `features.md` (feature: calcolo, distribuzioni, uso nei modelli), `moe.md`, `test_mover.md` (mover e analisi congelata), `dati.md` (le tabelle PitchBook).
-- `scripts/run.py` — la riga di comando (`tables`, `val`, `ablations`, `all`, `test`; `--models`, `--windows`, `--quick`, `--override`, `--override-file`, `--out`, `--wandb`, `--variant`); log in `log/` (gitignored). Non chiamarlo `pipeline.py`: ombreggerebbe il pacchetto.
+- `scripts/run.py` — la riga di comando (`tables`, `val`, `ablations`, `all`, `test`; `--models`, `--windows`, `--quick`, `--override`, `--override-file`, `--out`, `--no-wandb`, `--variant`); log in `log/` (gitignored). Non chiamarlo `pipeline.py`: ombreggerebbe il pacchetto.
 - `src/pipeline/`, un modulo per passaggio:
 
   | Passaggio | Modulo | Funzioni principali |
@@ -20,7 +20,7 @@ La specifica è `docs/design.md` (passaggi, regole e motivi, regole temporali, s
   | 6 feature opzionali | `features/match.py`, `features/event.py` | `attributes` (da `features.match.attributes`), `reference_cuts`, `check_reference`, `round_attributes`, `market_prior`, `profile` (smussamento verso l'uniforme o il mercato, `features.match.prior`; kernel sugli attributi numerici), `match_features`; `event_features`, `category_frequencies` |
   | 7 modelli, valutazione | `models/{base,baselines,lgbm,moe,split}.py`, `evaluation.py` | `ChoiceData`, `Ranker`; `RandomRanker` (il riferimento); `LambdaRank` (il tetto tabellare); `MoE` (`source_weights`, `responsibilities`, `attribute_weights`); `SplitByAngel` (controllo di robustezza); `validate` (sviluppo), `run` (test finale), `evaluate`, `metrics`, `compare`, `bootstrap_mean`, `save_run` |
   | esperimenti | `experiments.py` | `make_model(famiglia, impostazioni, pipeline)` (= `models.<famiglia>.params` + impostazioni + `seeds.models`), `references(pipeline)` (il punteggio casuale), `grid`, `run_name`, `load_best`; `run_validation` (`<out>/val/`, `best.yaml`), `run_ablations` (`<out>/ablations/`), `run_test` (`<out>/test/`) |
-  | tracciamento | `tracking.py` | `WandbTracker.log_run`: una run W&B per run di modello (gruppo = variante), con configurazione, macchina, commit, metriche, θ e gate del MoE; facoltativo (`uv sync --group tracking`, `--wandb`); le posizioni restano solo in `results/` |
+  | tracciamento | `tracking.py` | `WandbTracker.log_run`, `metrics`, `moe_tables`: una run W&B per run di modello (gruppo = variante, origine `cli` o `notebook`), con configurazione, macchina, commit, metriche, θ e gate del MoE; acceso per default (`--no-wandb`, `USE_WANDB = False` in `02_modelli`); entità e progetto da `.env`; le posizioni restano solo in `results/` |
   | 8 leakage | `checks.py` | `run_checks` = `history_checks`, `cut_checks`, `visibility_checks`, `portfolio_report` |
   | salvataggio | `store.py` | `load_common`, `key` |
 
@@ -66,5 +66,5 @@ La specifica è `docs/design.md` (passaggi, regole e motivi, regole temporali, s
 - `../OLD/` non si tocca e nessun notebook la legge.
 
 ## Comandi
-- `uv sync --group dev [--group tracking]` — ambiente (tracking = W&B, poi `uv run wandb login`). `uv run pytest -q` — test. `uv run ruff check .` / `uv run ruff format .` — lint e formattazione. `uv run jupyter lab` — notebook.
+- `uv sync --group dev` — ambiente; per W&B `cp .env.example .env` e `uv run wandb login` una volta per macchina. `uv run pytest -q` — test. `uv run ruff check .` / `uv run ruff format .` — lint e formattazione. `uv run jupyter lab` — notebook.
 - `uv run python scripts/run.py {tables,val,ablations,all,test} [--models ...] [--windows W1 W2] [--quick] [--override k=v ...] [--out results]` — tutto senza notebook. Per il server basta copiare `data/processed/<key>/` (~13 MB) con lo stesso codice e la stessa configurazione; senza, serve `data/pitchbook/`.

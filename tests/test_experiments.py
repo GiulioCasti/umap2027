@@ -116,8 +116,8 @@ class Recorder:
     def __init__(self):
         self.runs = []
 
-    def log_run(self, stage, window, model, settings, metrics, pipeline, tables=None):
-        self.runs.append((stage, window, model, settings, metrics, tables or {}))
+    def log_run(self, stage, window, name, settings, pos, pipeline, model=None, data=None, extra=None):
+        self.runs.append((stage, window, name, settings, pos, model, data, extra or {}))
 
 
 def test_every_model_run_goes_to_the_tracker(setup, tmp_path):
@@ -125,14 +125,12 @@ def test_every_model_run_goes_to_the_tracker(setup, tmp_path):
     rec = Recorder()
     _, best = X.run_validation(d, RANDOM_PIPELINE, ("W1",), tmp_path, tracker=rec)
     assert [(s, w, m) for s, w, m, *_ in rec.runs] == [("val", "W1", n) for n in ("random", LGBM, "MoE l2_theta=1")]
-    metrics, tables = rec.runs[-1][4], rec.runs[-1][5]
-    assert {"MRR mean", "MRR se", "HR@10 mean", "events", "seconds"} <= set(metrics)
-    assert set(tables) == {"theta", "gate_by_investor_type"} and tables["gate_by_investor_type"]["events"].sum() > 0
-    assert rec.runs[0][5] == {}  # no tables for the random score
+    stage, window, name, settings, pos, model, data, extra = rec.runs[-1]
+    assert pos.height == d[("W1", "val")].events.height and data is d[("W1", "val")] and "seconds" in extra
     X.run_ablations(d, RANDOM_PIPELINE, best, ("W1",), tmp_path, models=("MoE",), tracker=rec)
     assert rec.runs[-1][:3] == ("ablations", "W1", "MoE without market")
     X.run_test(d, t, RANDOM_PIPELINE, best, ("W1",), tmp_path, models=("random",), tracker=rec)
-    assert rec.runs[-1][:3] == ("test", "W1", "random") and "all candidates/MRR mean" in rec.runs[-1][4]
+    assert rec.runs[-1][:3] == ("test", "W1", "random") and "all candidates/MRR mean" in rec.runs[-1][7]
 
 
 def test_variant_name():

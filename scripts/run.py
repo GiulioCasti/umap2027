@@ -8,13 +8,16 @@
     uv run python scripts/run.py val --models MoE --windows W1
     uv run python scripts/run.py val --quick                  # one-value grids (models.<family>.quick)
     uv run python scripts/run.py val --override features.match.prior=market --out results/variants/market
-    uv run python scripts/run.py val --wandb                  # also to Weights & Biases (uv sync --group tracking)
+    uv run python scripts/run.py val --no-wandb               # without Weights & Biases
 
 A variant is the configuration with --override key.sub=value (values read as YAML) or
 --override-file file.yaml; its results go to its own --out. Every command also writes what it
-prints to log/<command>_<date>_<time>.log. With --wandb every model run also goes to W&B, in the
-group of its variant (--variant, by default the name of the --out folder; "main" for results/). The raw PitchBook files must be in data/pitchbook/
-(never versioned) unless data/processed/<key>/ already holds the common tables.
+prints to log/<command>_<date>_<time>.log. Every model run also goes to Weights & Biases (unless
+--no-wandb), in the group of its variant (--variant, by default the name of the --out folder; "main"
+for results/); entity and project from .env (see .env.example), wandb login once per machine.
+
+The raw PitchBook files must be in data/pitchbook/ (never versioned) unless data/processed/<key>/
+already holds the common tables.
 """
 
 from __future__ import annotations
@@ -65,7 +68,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     ap.add_argument("--override-file", help="configuration variant from a YAML file")
     ap.add_argument("--no-log", action="store_true", help="do not write log/<command>_<time>.log")
-    ap.add_argument("--wandb", action="store_true", help="also send every model run to Weights & Biases")
+    ap.add_argument("--no-wandb", action="store_true", help="do not send the model runs to Weights & Biases")
     ap.add_argument("--variant", help="W&B group of the runs (default: the --out folder name, main for results)")
     return ap.parse_args(argv)
 
@@ -93,11 +96,11 @@ def run(args: argparse.Namespace) -> None:
         pipeline = apply_override(pipeline, parse_override(args.override))
     out, windows, models = Path(args.out), tuple(args.windows), tuple(args.models)
     tracker = None
-    if args.wandb:
+    if not args.no_wandb and args.command != "tables":
         from pipeline.tracking import WandbTracker
 
         overrides = args.override + ([f"file={args.override_file}"] if args.override_file else [])
-        tracker = WandbTracker(pipeline, variant_name(args), overrides)
+        tracker = WandbTracker(pipeline, variant_name(args), overrides, origin="cli")
 
     tables, events, person_features = store.load_common(pipeline)  # read from data/processed/, built the first time
     print(f"[{time.time() - start:7.0f} s] common tables: {store.PROCESSED_DIR / store.key(pipeline)}", flush=True)

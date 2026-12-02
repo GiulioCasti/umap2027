@@ -23,3 +23,6 @@ results/*
 log/
 .ruff_cache/
 .pytest_cache/
+
+# Weights & Biases entity and project (template: .env.example)
+.env

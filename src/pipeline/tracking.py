@@ -1,28 +1,38 @@
-"""Optional Weights & Biases record of the experiments (``scripts/run.py --wandb``).
+"""Weights & Biases record of the experiments: every model run of ``scripts/run.py`` and of
+``02_modelli`` becomes a W&B run (``--no-wandb`` / ``USE_WANDB = False`` to switch it off).
 
-One W&B run per model run, so the variants and the runs of every machine sit in one project and
-can be filtered by configuration. Each W&B run carries:
+The variants and the runs of every machine sit in one project, filterable by configuration.
+Each W&B run carries:
 
 - its identity: ``variant`` (the W&B group), stage (the job type), window, model, settings, the
-  machine and the git commit, and the ``--override`` items that made the variant;
+  machine, the git commit, where it was launched (``cli`` or ``notebook``) and the ``--override``
+  items that made the variant;
 - the whole configuration (``pipeline``), to filter on any setting;
 - the metrics of :func:`pipeline.evaluation.metrics` with their standard errors, and the seconds;
 - for the MoE, the θ of the experts and the mean gate weights by investor type.
 
-``results/`` stays the record: the positions per event are never uploaded. The project and the
-entity are ``tracking`` in the configuration; ``wandb login`` once per machine, and
-``WANDB_MODE=offline`` (then ``wandb sync``) on a machine without network.
+``results/`` stays the record: the positions per event are never uploaded. Entity and project come
+from ``.env`` (``entity=``, ``project=``, as in ``.env.example``), else from ``tracking`` in the
+configuration. ``wandb login`` once per machine; ``WANDB_MODE=offline`` (then ``wandb sync``) on a
+machine without network.
 """
 
 from __future__ import annotations
 
+import os
 import socket
 import subprocess
 from typing import Any
 
 import polars as pl
+import wandb
+from dotenv import load_dotenv
 
+from pipeline import evaluation as V
+from pipeline import events as E
 from pipeline.config import PROJECT_ROOT
+from pipeline.models.base import ChoiceData
+from pipeline.models.moe import MoE
 
 
 def _commit() -> str | None:
@@ -43,18 +53,52 @@ def _commit() -> str | None:
     return sha + ("-dirty" if dirty else "")
 
 
+def metrics(pos: pl.DataFrame, pipeline: dict[str, Any], prefix: str = "") -> dict[str, float]:
+    """``events`` and ``<metric> mean`` / ``<metric> se`` of the positions ``pos``, names after ``prefix``."""
+    out = {f"{prefix}events": pos.height}
+    for r in V.metrics(pos, pipeline).iter_rows(named=True):
+        out |= {f"{prefix}{r['metric']} mean": r["mean"], f"{prefix}{r['metric']} se": r["se"]}
+    return out
+
+
+def moe_tables(model: Any, data: ChoiceData) -> dict[str, pl.DataFrame]:
+    """For a MoE: its θ and its mean gate weights by investor type on ``data`` (empty for other models)."""
+    if not isinstance(model, MoE):
+        return {}
+    types = E.with_investor_type(data.events, data.tables["orgs"]).select("event_id", "investor_type")
+    gate = (
+        model.source_weights(data)
+        .join(types, on="event_id")
+        .group_by("investor_type")
+        .agg(pl.len().alias("events"), pl.col("^w_.*$").mean())
+        .sort("events", descending=True)
+    )
+    return {"theta": model.attribute_weights(), "gate_by_investor_type": gate}
+
+
 class WandbTracker:
-    """Send each model run to W&B (``mode``: None = W&B's default, ``"offline"``, ``"disabled"`` for tests)."""
+    """Send each model run to W&B.
+
+    :param variant: W&B group of the runs ("main" for the base configuration).
+    :param origin: ``cli`` or ``notebook``.
+    :param mode: None = W&B's default (online, or ``WANDB_MODE``), ``"offline"``, ``"disabled"`` (tests).
+    """
 
     def __init__(
-        self, pipeline: dict[str, Any], variant: str, overrides: list[str] | None = None, mode: str | None = None
+        self,
+        pipeline: dict[str, Any],
+        variant: str = "main",
+        overrides: list[str] | None = None,
+        origin: str = "cli",
+        mode: str | None = None,
     ):
-        import wandb  # optional dependency: uv sync --group tracking
-
-        self.wandb, self.variant, self.mode = wandb, variant, mode
-        self.project, self.entity = pipeline["tracking"]["project"], pipeline["tracking"]["entity"]
+        load_dotenv(PROJECT_ROOT / ".env")
+        self.variant, self.mode = variant, mode
+        self.project = os.getenv("project") or pipeline["tracking"]["project"]
+        self.entity = os.getenv("entity") or pipeline["tracking"]["entity"]
         self.common = {
             "variant": variant,
+            "origin": origin,
             "host": socket.gethostname(),
             "commit": _commit(),
             "overrides": list(overrides or []),
@@ -64,34 +108,39 @@ class WandbTracker:
         self,
         stage: str,
         window: str,
-        model: str,
+        name: str,
         settings: dict[str, Any] | None,
-        metrics: dict[str, float],
+        pos: pl.DataFrame,
         pipeline: dict[str, Any],
-        tables: dict[str, pl.DataFrame] | None = None,
+        model: Any = None,
+        data: ChoiceData | None = None,
+        extra: dict[str, float] | None = None,
     ) -> None:
-        """One W&B run: identity and configuration, ``metrics`` (also as summary), ``tables`` as W&B tables."""
-        family = model.split()[0]
+        """One W&B run for the positions ``pos`` of model ``name``: identity and configuration, the metrics
+        (also as summary) plus ``extra``, and for a MoE ``model`` its tables on ``data``."""
+        values = {**metrics(pos, pipeline), **(extra or {})}
+        tables = moe_tables(model, data) if data is not None else {}
+        family = name.split()[0]
         (PROJECT_ROOT / "log").mkdir(exist_ok=True)
-        run = self.wandb.init(
+        run = wandb.init(
             project=self.project,
             entity=self.entity,
             mode=self.mode,
             dir=PROJECT_ROOT / "log",
             group=self.variant,
             job_type=stage,
-            name=f"{self.variant} {stage} {window} {model}",
-            tags=[self.variant, stage, window, family, self.common["host"]],
+            name=f"{self.variant} {stage} {window} {name}",
+            tags=[self.variant, stage, window, family, self.common["origin"], self.common["host"]],
             config={
                 "stage": stage,
                 "window": window,
-                "model": model,
+                "model": name,
                 "family": family,
                 "settings": settings or {},
                 **self.common,
                 "pipeline": pipeline,
             },
         )
-        run.log({**metrics, **{n: self.wandb.Table(dataframe=t.to_pandas()) for n, t in (tables or {}).items()}})
-        run.summary.update(metrics)
+        run.log({**values, **{n: wandb.Table(dataframe=t.to_pandas()) for n, t in tables.items()}})
+        run.summary.update(values)
         run.finish()
