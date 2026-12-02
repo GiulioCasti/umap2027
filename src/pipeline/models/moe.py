@@ -66,6 +66,27 @@ def _segment_logsumexp_1d(u: np.ndarray, starts: np.ndarray) -> np.ndarray:
     return m + np.log(np.add.reduceat(np.exp(u - np.repeat(m, np.diff(np.r_[starts, len(u)]))), starts))
 
 
+#: Rows per block when a float32 matrix meets float64 weights: the block is cast, never the whole matrix
+#: (a 7-million-row cast would allocate ~1 GB at every step of the optimiser).
+BLOCK = 1 << 18
+
+
+def _matvec(F: np.ndarray, v: np.ndarray) -> np.ndarray:
+    """``F @ v`` in float64 for a float32 ``F`` (rows x columns), a block of rows at a time."""
+    out = np.empty(len(F))
+    for i in range(0, len(F), BLOCK):
+        out[i : i + BLOCK] = F[i : i + BLOCK].astype(np.float64) @ v
+    return out
+
+
+def _rmatvec(F: np.ndarray, w: np.ndarray) -> np.ndarray:
+    """``F.T @ w`` in float64 for a float32 ``F``, a block of rows at a time (fixed blocks: the same sum in every run)."""
+    out = np.zeros(F.shape[1])
+    for i in range(0, len(F), BLOCK):
+        out += F[i : i + BLOCK].astype(np.float64).T @ w[i : i + BLOCK]
+    return out
+
+
 def _segment_logsumexp(z: np.ndarray, starts: np.ndarray) -> np.ndarray:
     """logsumexp of the rows of ``z`` (rows x k) within each segment: (segments x k)."""
     m = np.maximum.reduceat(z, starts, axis=0)
@@ -271,14 +292,23 @@ class MoE:
             gate = x[n_theta:]
             self.W, self.b = gate[: (k - 1) * dim].reshape(k - 1, dim), gate[(k - 1) * dim :]
 
-        def objective(x: np.ndarray, fixed_theta: bool = False) -> tuple[float, np.ndarray]:
-            unpack(x)
+        F_chosen = {s: F[s][chosen].astype(np.float64) for s in self.sources}
+
+        def experts(theta: dict[str, np.ndarray]) -> tuple[np.ndarray, list[np.ndarray]]:
+            """log P_s(chosen) (events x sources) and P_s of every row, per source."""
             logP, Ps = np.empty((len(chosen), k)), []
             for i, s in enumerate(self.sources):
-                u = F[s] @ self.theta[s]  # float64: float32 noise would stall the line search
+                u = _matvec(F[s], theta[s])  # float64: float32 noise would stall the line search
                 lse = _segment_logsumexp_1d(u, starts)
                 logP[:, i] = u[chosen] - lse
                 Ps.append(np.exp(u - np.repeat(lse, counts)))
+            return logP, Ps
+
+        fixed_experts = None  # the experts at theta0, computed once for the gate-only phase
+
+        def objective(x: np.ndarray, fixed_theta: bool = False) -> tuple[float, np.ndarray]:
+            unpack(x)
+            logP, Ps = fixed_experts if fixed_theta else experts(self.theta)
             logw = self._log_weights(X, mask)
             joint = np.where(mask, logw + logP, -np.inf)
             total = np.logaddexp.reduce(joint, axis=1)
@@ -290,7 +320,7 @@ class MoE:
             else:
                 grad_theta = np.concatenate(
                     [
-                        -(F[s][chosen].T @ r[:, i] - F[s].T @ (np.repeat(r[:, i], counts) * Ps[i]))
+                        -(F_chosen[s].T @ r[:, i] - _rmatvec(F[s], np.repeat(r[:, i], counts) * Ps[i]))
                         + 2 * self.l2_theta * (self.theta[s] - self.theta_start[s])
                         for i, s in enumerate(self.sources)
                     ]
@@ -302,6 +332,8 @@ class MoE:
         # the gate at its optimum for the starting experts (at their temperatures), then everything together
         x = np.r_[theta0, np.zeros(n_gate)]
         if n_gate:
+            unpack(x)
+            fixed_experts = experts(self.theta)
             res = minimize(
                 lambda z: (lambda v, gr: (v, gr[n_theta:]))(*objective(np.r_[theta0, z], fixed_theta=True)),
                 np.zeros(n_gate),
