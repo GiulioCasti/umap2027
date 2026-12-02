@@ -12,13 +12,19 @@ ROUNDS = pl.DataFrame({"round_id": ["Rx", "R0", "R", "R2"], "date": [D0, D1, D, 
 
 # PersonID, DealID, RepresentingID, is_angel, is_lead
 ROWS = [
-    ("P1", "R", "A1", True, False), ("P1", "R", "V9", False, False),   # 1. institution before angel
-    ("P2", "R", "V1", False, False), ("P2", "R", "V2", False, False),  # 2. position at V2 (V1 only from 2022)
-    ("P3", "R0", "V2", False, False),                                  #    P3's earlier round for V2
-    ("P3", "R", "V1", False, False), ("P3", "R", "V2", False, False),  # 3. represented V2 before
-    ("P4", "R", "V1", False, False), ("P4", "R", "V4", False, True),   # 4. V4 led the round
-    ("P5", "R", "V1", False, False), ("P5", "R", "V3", False, False),  # 5. V3 invested before, V1 never
-    ("P6", "R2", "V1", False, False), ("P6", "R2", "V4", False, False),  # 6. nothing else: lowest id
+    ("P1", "R", "A1", True, False),
+    ("P1", "R", "V9", False, False),  # 1. institution before angel
+    ("P2", "R", "V1", False, False),
+    ("P2", "R", "V2", False, False),  # 2. position at V2 (V1 only from 2022)
+    ("P3", "R0", "V2", False, False),  #    P3's earlier round for V2
+    ("P3", "R", "V1", False, False),
+    ("P3", "R", "V2", False, False),  # 3. represented V2 before
+    ("P4", "R", "V1", False, False),
+    ("P4", "R", "V4", False, True),  # 4. V4 led the round
+    ("P5", "R", "V1", False, False),
+    ("P5", "R", "V3", False, False),  # 5. V3 invested before, V1 never
+    ("P6", "R2", "V1", False, False),
+    ("P6", "R2", "V4", False, False),  # 6. nothing else: lowest id
 ]
 TABLES = {
     "PersonPositionRelation": [
@@ -33,9 +39,9 @@ TABLES = {
 def test_cascade(tmp_path):
     for name, lines in TABLES.items():
         (tmp_path / f"{name}.csv").write_text("\n".join(",".join(r) for r in lines) + "\n")
-    rows = pl.DataFrame(ROWS, schema=["PersonID", "DealID", "RepresentingID", "is_angel", "is_lead"], orient="row").join(
-        ROUNDS.rename({"round_id": "DealID"}), on="DealID"
-    )
+    rows = pl.DataFrame(
+        ROWS, schema=["PersonID", "DealID", "RepresentingID", "is_angel", "is_lead"], orient="row"
+    ).join(ROUNDS.rename({"round_id": "DealID"}), on="DealID")
     kept = one_entity_per_round(PanelConfig(raw_dir=tmp_path), rows, ROUNDS)
     assert kept.height == 7
     chosen = dict(kept.filter(pl.col("DealID") != "R0").select("PersonID", "RepresentingID").iter_rows())

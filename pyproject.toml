@@ -15,7 +15,12 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["pytest>=8", "jupyterlab>=4", "ipykernel>=6"]
+dev = [
+    "pytest>=8",
+    "jupyterlab>=4",
+    "ipykernel>=6",
+    "ruff>=0.17.6",
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -26,3 +31,16 @@ packages = ["src/pipeline"]
 
 [tool.pytest.ini_options]
 pythonpath = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+src = ["src", "tests"]   # first-party imports: the package and the test helpers
+extend-exclude = ["notebooks", "*.md"]   # notebooks and the code blocks of the docs: formatted by hand
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = [
+    "E501",   # long strings and comments: the formatter wraps the code
+    "E741",   # I, F, S, B: the polars dtype aliases of the schemas
+]

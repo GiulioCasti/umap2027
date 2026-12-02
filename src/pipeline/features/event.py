@@ -11,16 +11,28 @@ import polars as pl
 
 from pipeline.models.base import ChoiceData
 
-EVENT_NUMERIC = ["n_person", "n_org", "n_network", "n_past_rounds", "years_since_last", "org_size", "org_median_round_amount"]
+EVENT_NUMERIC = [
+    "n_person",
+    "n_org",
+    "n_network",
+    "n_past_rounds",
+    "years_since_last",
+    "org_size",
+    "org_median_round_amount",
+]
 EVENT_CATEGORICAL = ["investor_type", "role_group"]
 
 
 def event_features(data: ChoiceData) -> pl.DataFrame:
     """``event_id``, :data:`EVENT_NUMERIC`, :data:`EVENT_CATEGORICAL` for every event of ``data``."""
     sizes = data.histories.sizes(data.events["event_id"]).drop("n_market")
-    person = data.person_features.select("event_id", *[c for c in EVENT_NUMERIC + EVENT_CATEGORICAL if c in data.person_features.columns])
+    person = data.person_features.select(
+        "event_id", *[c for c in EVENT_NUMERIC + EVENT_CATEGORICAL if c in data.person_features.columns]
+    )
     return (
-        data.events.select("event_id").join(sizes, on="event_id", how="left").join(person, on="event_id", how="left")
+        data.events.select("event_id")
+        .join(sizes, on="event_id", how="left")
+        .join(person, on="event_id", how="left")
         .select("event_id", *EVENT_NUMERIC, *EVENT_CATEGORICAL)
     )
 

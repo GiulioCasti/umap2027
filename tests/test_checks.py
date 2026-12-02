@@ -8,7 +8,10 @@ from test_models import LatestFirst, data
 
 def test_checks_pass_and_report_the_portfolio():
     d = data()
-    report = {r["check"]: (r["n"], r["kind"]) for r in K.run_checks([d[("W1", s)] for s in ("train", "val", "test")]).iter_rows(named=True)}
+    report = {
+        r["check"]: (r["n"], r["kind"])
+        for r in K.run_checks([d[("W1", s)] for s in ("train", "val", "test")]).iter_rows(named=True)
+    }
     assert all(n == 0 for n, kind in report.values() if kind == "error")
     # the fund follow-on rule (org_rounds) already keeps out every company the fund held
     assert report["chosen company already in the fund's portfolio"] == (0, "report")
@@ -19,7 +22,7 @@ def test_run_calls_the_checks_once():
     test = d[("W1", "test")]
     V.run(LatestFirst(), d, "W1")
     first = test.checks
-    V.run(LatestFirst(), d, "W1")                          # second model on the same data: not checked again
+    V.run(LatestFirst(), d, "W1")  # second model on the same data: not checked again
     assert first is not None and test.checks is first
 
 
@@ -51,4 +54,4 @@ def test_cut_inside_the_quarter_stops_the_run():
 def test_scoring_view_hides_the_answer():
     b = next(data()[("W1", "test")].batches()).for_scoring()
     assert "is_chosen" not in b.candidates.columns and "round_id" not in b.events.columns
-    assert "t" not in b.events.columns                     # the chosen round's date gives it away
+    assert "t" not in b.events.columns  # the chosen round's date gives it away

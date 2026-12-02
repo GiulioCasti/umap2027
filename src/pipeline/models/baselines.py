@@ -1,7 +1,7 @@
 """Verification models: nothing to learn.
 
 - :class:`RandomRanker`: a uniform random score;
-- :class:`NaiveBayes`: the sum over the five attributes of a source's smoothed
+- :class:`NaiveBayes`: the sum over the attributes of a source's smoothed
   log-probability (``match_<source>_*``; for the market, the share of the value
   among the rounds of the ``market_months`` before the cut), averaged over its
   sources (four sources = 0.25 each). Only the active sources count; with none
@@ -46,19 +46,29 @@ class NaiveBayes(_NoFit):
     def score(self, data: ChoiceData) -> pl.DataFrame:
         sources = tuple(s for s in self.sources if s in self.active_sources) or ("market",)
         f = source_scores(data, sources, self.decay)
-        return f.select("event_id", "round_id", (pl.sum_horizontal([f"score_{s}" for s in sources]) / len(sources)).alias("score"))
+        return f.select(
+            "event_id", "round_id", (pl.sum_horizontal([f"score_{s}" for s in sources]) / len(sources)).alias("score")
+        )
 
 
 def source_scores(data: ChoiceData, sources: tuple[str, ...], decay: float = 0.0) -> pl.DataFrame:
     """``event_id``, ``round_id`` and one ``score_<source>`` per source for ``data.candidates``: the
-    sum over the five attributes of the source's match column (decay ``decay``; none for the market).
+    sum over the attributes of the source's match columns (decay ``decay``; none for the market).
 
     Pass one quarter of candidates at most (:meth:`ChoiceData.batches`).
     """
     with_history = [s for s in sources if s != "market"]
     p = apply_override(data.pipeline, {"features": {"match": {"sources": with_history, "decays": [decay]}}})
-    f = match_features(data.candidates.select("event_id", "round_id"), data.events, data.tables, p, data.histories, dtype=pl.Float64)
-    return f.select("event_id", "round_id", *[
-        pl.sum_horizontal([column_name(s, a, 0.0 if s == "market" else decay) for a in attributes(data.pipeline)]).alias(f"score_{s}")
-        for s in sources
-    ])
+    f = match_features(
+        data.candidates.select("event_id", "round_id"), data.events, data.tables, p, data.histories, dtype=pl.Float64
+    )
+    return f.select(
+        "event_id",
+        "round_id",
+        *[
+            pl.sum_horizontal(
+                [column_name(s, a, 0.0 if s == "market" else decay) for a in attributes(data.pipeline)]
+            ).alias(f"score_{s}")
+            for s in sources
+        ],
+    )

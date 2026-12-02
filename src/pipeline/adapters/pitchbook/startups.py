@@ -46,23 +46,37 @@ def funding_path(rounds: pl.DataFrame, deals: pl.DataFrame, non_vc_types: list[s
     ``DealStatus``) dated by the year before the round."""
     prior = (
         _as_of(rounds)
-        .join(deals.filter(pl.col("DealStatus") == "Completed").drop_nulls("DealDate")
-              .select(pl.col("CompanyID").alias("company_id"), pl.col("DealDate").dt.year().alias("_y"), "DealType"),
-              on="company_id")
+        .join(
+            deals.filter(pl.col("DealStatus") == "Completed")
+            .drop_nulls("DealDate")
+            .select(pl.col("CompanyID").alias("company_id"), pl.col("DealDate").dt.year().alias("_y"), "DealType"),
+            on="company_id",
+        )
         .filter(pl.col("_y") <= pl.col("as_of"))
-        .group_by("round_id").agg(pl.col("DealType").is_in(non_vc_types).any().alias("_non_vc"))
+        .group_by("round_id")
+        .agg(pl.col("DealType").is_in(non_vc_types).any().alias("_non_vc"))
     )
-    return rounds.select("round_id").join(prior, on="round_id", how="left").select(
-        "round_id",
-        pl.when(pl.col("_non_vc").is_null()).then(pl.lit("first"))
-        .when(pl.col("_non_vc")).then(pl.lit("non_vc")).otherwise(pl.lit("other")).alias("path"),
+    return (
+        rounds.select("round_id")
+        .join(prior, on="round_id", how="left")
+        .select(
+            "round_id",
+            pl.when(pl.col("_non_vc").is_null())
+            .then(pl.lit("first"))
+            .when(pl.col("_non_vc"))
+            .then(pl.lit("non_vc"))
+            .otherwise(pl.lit("other"))
+            .alias("path"),
+        )
     )
 
 
 def read_board(cfg: PanelConfig, companies: pl.DataFrame) -> pl.DataFrame:
     """The rows of ``CompanyBoardTeamRelation`` of the companies, with the columns :func:`team_spells` reads."""
-    return nullify(read_raw(cfg, "CompanyBoardTeamRelation", ["CompanyID", "PersonID", "FullTitle", "StartDate", "EndDate"]),
-                   MISSING_TOKENS).filter(pl.col("CompanyID").is_in(companies["company_id"].implode()))
+    return nullify(
+        read_raw(cfg, "CompanyBoardTeamRelation", ["CompanyID", "PersonID", "FullTitle", "StartDate", "EndDate"]),
+        MISSING_TOKENS,
+    ).filter(pl.col("CompanyID").is_in(companies["company_id"].implode()))
 
 
 def team_people(spells: pl.DataFrame) -> pl.DataFrame:
@@ -72,8 +86,11 @@ def team_people(spells: pl.DataFrame) -> pl.DataFrame:
 
 def read_gender(cfg: PanelConfig, people: pl.DataFrame) -> pl.DataFrame:
     """``person_id``, ``gender`` (``Person.Gender``) of ``people`` (``PersonID``)."""
-    return nullify(read_raw(cfg, "Person", ["PersonID", "Gender"]), MISSING_TOKENS) \
-        .join(people, on="PersonID", how="semi").select(pl.col("PersonID").alias("person_id"), pl.col("Gender").alias("gender"))
+    return (
+        nullify(read_raw(cfg, "Person", ["PersonID", "Gender"]), MISSING_TOKENS)
+        .join(people, on="PersonID", how="semi")
+        .select(pl.col("PersonID").alias("person_id"), pl.col("Gender").alias("gender"))
+    )
 
 
 def team_spells(board: pl.DataFrame, companies: pl.DataFrame, founder: str, assistant: str) -> pl.DataFrame:
@@ -81,27 +98,45 @@ def team_spells(board: pl.DataFrame, companies: pl.DataFrame, founder: str, assi
     ``StartDate``, ``EndDate`` as text): ``company_id``, ``person_id``, ``start``, ``end`` (years; end null = open)."""
     title = pl.col("FullTitle").fill_null("").str.replace_all(f"(?i){assistant}", "")
     spells = (
-        board.with_columns(parse_date(pl.col("StartDate")).dt.year().alias("_s"), parse_date(pl.col("EndDate")).dt.year().alias("_e"),
-                           title.str.contains(f"(?i){founder}").alias("_founder"))
+        board.with_columns(
+            parse_date(pl.col("StartDate")).dt.year().alias("_s"),
+            parse_date(pl.col("EndDate")).dt.year().alias("_e"),
+            title.str.contains(f"(?i){founder}").alias("_founder"),
+        )
         .group_by(pl.col("CompanyID").alias("company_id"), pl.col("PersonID").alias("person_id"))
-        .agg(pl.col("_s").min(), pl.when(pl.col("_e").is_null().any()).then(None).otherwise(pl.col("_e").max()).alias("end"),
-             pl.col("_founder").any())
+        .agg(
+            pl.col("_s").min(),
+            pl.when(pl.col("_e").is_null().any()).then(None).otherwise(pl.col("_e").max()).alias("end"),
+            pl.col("_founder").any(),
+        )
         .join(companies.select("company_id", "year_founded"), on="company_id", how="left")
     )
-    start = pl.when(pl.col("_s").is_not_null()).then(pl.max_horizontal("_s", "year_founded")) \
-        .when(pl.col("_founder")).then(pl.col("year_founded"))
-    return spells.with_columns(start.cast(pl.Int64).alias("start"), pl.col("end").cast(pl.Int64)) \
-        .drop_nulls("start").select("company_id", "person_id", "start", "end")
+    start = (
+        pl.when(pl.col("_s").is_not_null())
+        .then(pl.max_horizontal("_s", "year_founded"))
+        .when(pl.col("_founder"))
+        .then(pl.col("year_founded"))
+    )
+    return (
+        spells.with_columns(start.cast(pl.Int64).alias("start"), pl.col("end").cast(pl.Int64))
+        .drop_nulls("start")
+        .select("company_id", "person_id", "start", "end")
+    )
 
 
 def present(rounds: pl.DataFrame, spells: pl.DataFrame) -> pl.DataFrame:
     """``round_id``, ``person_id``, ``as_of``: the people present in the company's team in the year before the round."""
-    return _as_of(rounds).join(spells, on="company_id").filter(
-        (pl.col("start") <= pl.col("as_of")) & (pl.col("end").is_null() | (pl.col("end") >= pl.col("as_of")))
-    ).select("round_id", "person_id", "as_of")
+    return (
+        _as_of(rounds)
+        .join(spells, on="company_id")
+        .filter((pl.col("start") <= pl.col("as_of")) & (pl.col("end").is_null() | (pl.col("end") >= pl.col("as_of"))))
+        .select("round_id", "person_id", "as_of")
+    )
 
 
-def experience_index(rows: pl.DataFrame, spells: pl.DataFrame, experience: pl.DataFrame, last_year: int) -> pl.DataFrame:
+def experience_index(
+    rows: pl.DataFrame, spells: pl.DataFrame, experience: pl.DataFrame, last_year: int
+) -> pl.DataFrame:
     """``rows`` (``person_id``, ``as_of``) with ``experience``: the index at ``as_of``.
 
     ``experience`` = :func:`people.experience_events` (cumulative role counts per person and year;
@@ -110,15 +145,29 @@ def experience_index(rows: pl.DataFrame, spells: pl.DataFrame, experience: pl.Da
     exp = experience.rename({"PersonID": "person_id", "year": "_exp_year"}).sort("_exp_year")
 
     def counts(df: pl.DataFrame) -> pl.DataFrame:
-        return df.sort("_year").join_asof(exp, left_on="_year", right_on="_exp_year", by="person_id", strategy="backward",
-                                          check_sortedness=False).with_columns(pl.col(ROLE_GROUPS).fill_null(0))
+        return (
+            df.sort("_year")
+            .join_asof(
+                exp, left_on="_year", right_on="_exp_year", by="person_id", strategy="backward", check_sortedness=False
+            )
+            .with_columns(pl.col(ROLE_GROUPS).fill_null(0))
+        )
 
     population = (
-        spells.select("person_id", pl.int_ranges("start", pl.min_horizontal(pl.col("end").fill_null(last_year), pl.lit(last_year)) + 1).alias("_year"))
-        .explode("_year").drop_nulls("_year").unique()
+        spells.select(
+            "person_id",
+            pl.int_ranges("start", pl.min_horizontal(pl.col("end").fill_null(last_year), pl.lit(last_year)) + 1).alias(
+                "_year"
+            ),
+        )
+        .explode("_year")
+        .drop_nulls("_year")
+        .unique()
     )
     params = _team.experience_parameters(counts(population).rename({"person_id": "PersonID"}), timed=True)
-    with_counts = counts(rows.with_columns(pl.col("as_of").alias("_year"))).join(params.drop("_n"), on="_year", how="left")
+    with_counts = counts(rows.with_columns(pl.col("as_of").alias("_year"))).join(
+        params.drop("_n"), on="_year", how="left"
+    )
     index = pl.mean_horizontal([((pl.col(g) + 1).log() - pl.col(f"{g}_mean")) / pl.col(f"{g}_sd") for g in ROLE_GROUPS])
     # a year whose whole population has the same count has sd 0: the index is unknown there (0/0), not NaN
     return with_counts.with_columns(index.fill_nan(None).alias("experience")).select(*rows.columns, "experience")
@@ -126,21 +175,40 @@ def experience_index(rows: pl.DataFrame, spells: pl.DataFrame, experience: pl.Da
 
 def combine(rounds: pl.DataFrame, path: pl.DataFrame, team: pl.DataFrame, gender: pl.DataFrame) -> pl.DataFrame:
     """One row per round: ``path`` and the team aggregates (``team`` = :func:`present` with ``experience``)."""
-    agg = team.join(gender, on="person_id", how="left").group_by("round_id").agg(
-        pl.len().cast(pl.Int64).alias("team_size"),
-        pl.when(pl.col("gender").is_in(["Male", "Female"]).any()).then((pl.col("gender") == "Female").any()).alias("team_women"),
-        pl.col("experience").sort().mean().cast(pl.Float64).alias("team_experience"),  # sorted: the same sum in every run
+    agg = (
+        team.join(gender, on="person_id", how="left")
+        .group_by("round_id")
+        .agg(
+            pl.len().cast(pl.Int64).alias("team_size"),
+            pl.when(pl.col("gender").is_in(["Male", "Female"]).any())
+            .then((pl.col("gender") == "Female").any())
+            .alias("team_women"),
+            pl.col("experience")
+            .sort()
+            .mean()
+            .cast(pl.Float64)
+            .alias("team_experience"),  # sorted: the same sum in every run
+        )
     )
-    return rounds.select("round_id").join(path, on="round_id", how="left").join(agg, on="round_id", how="left") \
+    return (
+        rounds.select("round_id")
+        .join(path, on="round_id", how="left")
+        .join(agg, on="round_id", how="left")
         .select("round_id", "path", "team_size", "team_experience", "team_women")
+    )
 
 
-def build_startups(cfg: PanelConfig, rounds: pl.DataFrame, companies: pl.DataFrame, deals: pl.DataFrame,
-                   options: dict[str, Any]) -> pl.DataFrame:
+def build_startups(
+    cfg: PanelConfig, rounds: pl.DataFrame, companies: pl.DataFrame, deals: pl.DataFrame, options: dict[str, Any]
+) -> pl.DataFrame:
     """The ``startups`` table: :func:`funding_path`, :func:`read_board` -> :func:`team_spells` -> :func:`present`,
     :func:`experience_index`, :func:`read_gender`, :func:`combine`."""
     opts = options["startups"]
-    spells = team_spells(read_board(cfg, companies), companies, opts["founder_pattern"], opts["founder_assistant_pattern"])
+    spells = team_spells(
+        read_board(cfg, companies), companies, opts["founder_pattern"], opts["founder_assistant_pattern"]
+    )
     experience = _people.experience_events(cfg, team_people(spells), year_rule="strict")
     team = experience_index(present(rounds, spells), spells, experience, int(rounds["date"].dt.year().max()))
-    return combine(rounds, funding_path(rounds, deals, opts["non_vc_types"]), team, read_gender(cfg, team_people(spells)))
+    return combine(
+        rounds, funding_path(rounds, deals, opts["non_vc_types"]), team, read_gender(cfg, team_people(spells))
+    )

@@ -112,8 +112,10 @@ def candidate_stats(events: pl.DataFrame, tables: dict[str, pl.DataFrame], pipel
         )
         for _, c in iter_candidates(events, tables, pipeline)
     ]
-    stats = events.select("event_id", "window", "split").join(pl.concat(parts), on="event_id", how="left").with_columns(
-        pl.col("n_candidates", "n_hard", "n_chosen").fill_null(0)
+    stats = (
+        events.select("event_id", "window", "split")
+        .join(pl.concat(parts), on="event_id", how="left")
+        .with_columns(pl.col("n_candidates", "n_hard", "n_chosen").fill_null(0))
     )
     wrong = stats.filter(pl.col("n_chosen") != 1).height
     if wrong:
@@ -121,7 +123,9 @@ def candidate_stats(events: pl.DataFrame, tables: dict[str, pl.DataFrame], pipel
     return stats
 
 
-def sample_negatives(candidates: pl.DataFrame, n_negatives: int | None, seed: int, hard_share: float | None = None) -> pl.DataFrame:
+def sample_negatives(
+    candidates: pl.DataFrame, n_negatives: int | None, seed: int, hard_share: float | None = None
+) -> pl.DataFrame:
     """Keep each event's chosen round and ``n_negatives`` of its other candidates, drawn uniformly
     (``hard_share`` of them hard, fewer when the event has not enough); all of them when it has
     fewer, or with ``n_negatives`` null.
@@ -135,8 +139,10 @@ def sample_negatives(candidates: pl.DataFrame, n_negatives: int | None, seed: in
         return ordered
     u = np.empty(ordered.height)
     ids = ordered["event_id"]
-    starts = np.flatnonzero(np.r_[True, (ids[1:] != ids[:-1]).to_numpy()]) if ordered.height else np.array([], dtype=int)
-    for start, end in zip(starts, np.r_[starts[1:], ordered.height]):
+    starts = (
+        np.flatnonzero(np.r_[True, (ids[1:] != ids[:-1]).to_numpy()]) if ordered.height else np.array([], dtype=int)
+    )
+    for start, end in zip(starts, np.r_[starts[1:], ordered.height], strict=True):
         rng = np.random.default_rng([seed, zlib.crc32(ids[int(start)].encode())])
         u[start:end] = rng.random(end - start)
     ordered = ordered.with_columns(pl.Series("_u", u))
@@ -155,11 +161,11 @@ def sample_negatives(candidates: pl.DataFrame, n_negatives: int | None, seed: in
 def sample_train(candidates: pl.DataFrame, pipeline: dict[str, Any]) -> pl.DataFrame:
     """The training candidates: :func:`sample_negatives` with ``candidates.train_sampler``."""
     opts = pipeline["candidates"]["train_sampler"]
-    return sample_negatives(candidates, opts["n_negatives"], opts["seed"], opts["hard_share"])
+    return sample_negatives(candidates, opts["n_negatives"], pipeline["seeds"]["candidates"], opts["hard_share"])
 
 
 def sample_eval(candidates: pl.DataFrame, pipeline: dict[str, Any]) -> pl.DataFrame:
     """The candidates every model is scored on: :func:`sample_negatives` with ``candidates.eval_sampler``
     (uniform; ``n_negatives`` null = all the quarter's candidates)."""
     opts = pipeline["candidates"]["eval_sampler"]
-    return sample_negatives(candidates, opts["n_negatives"], opts["seed"])
+    return sample_negatives(candidates, opts["n_negatives"], pipeline["seeds"]["candidates"])

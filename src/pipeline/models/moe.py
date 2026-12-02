@@ -5,15 +5,15 @@ For an event with features x and a candidate c:
     P(c) = sum_s w_s(x) * P_s(c),   P_s(c) = softmax over the event's candidates of sum_j theta_sj * f_sj(c)
 
 - **Experts**: ``f_sj`` are the match columns of source s (step 6): for person, org and network
-  the five attributes at each decay of ``features.match`` (10 columns with decays 0 and 0.5);
-  for the market its five columns. ``theta_sj >= 0``: an expert stays "choose what looks
+  the attributes of ``features.match.attributes`` at each of its decays (14 columns with seven
+  attributes and decays 0 and 0.5); for the market one column per attribute. ``theta_sj >= 0``: an expert stays "choose what looks
   like this source's history" (a negative weight would let it reward what does *not* look
   like its source, and its gate weight would no longer read as "how much this source
   counts"). Every expert is normalised over the **same** candidates (the common sampler),
   so the mixture is a choice model on that set.
 - **Gate**: ``w(x) = softmax(W x + b)`` over the active sources, the last one as reference
-  (logit 0). A source whose history is empty is **masked** (weight 0): its naive Bayes is
-  the market, and two identical experts would have unidentified weights. An event with no
+  (logit 0). A source whose history is empty is **masked** (weight 0): its expert gives every
+  candidate the same score (the profile is the prior), so its weight would not be identified. An event with no
   active source left (an ablation without person and market) keeps them all. ``x``: log1p of
   the three history sizes, ``years_since_last``, log1p(``org_size``) with a missing indicator
   (missing -> 0), one-hot ``investor_type`` and ``role_group`` (training categories; unseen
@@ -53,7 +53,11 @@ CATEGORICAL = ["investor_type", "role_group"]
 
 def _segments(event_ids: pl.Series) -> np.ndarray:
     """Start index of each event's rows (rows sorted by event)."""
-    return np.flatnonzero(np.r_[True, (event_ids[1:] != event_ids[:-1]).to_numpy()]) if len(event_ids) else np.array([], dtype=int)
+    return (
+        np.flatnonzero(np.r_[True, (event_ids[1:] != event_ids[:-1]).to_numpy()])
+        if len(event_ids)
+        else np.array([], dtype=int)
+    )
 
 
 def _segment_logsumexp_1d(u: np.ndarray, starts: np.ndarray) -> np.ndarray:
@@ -78,16 +82,29 @@ def fit_betas(C: np.ndarray, L: np.ndarray, available: np.ndarray, betas: np.nda
     :param available: Where the source has a history (events x sources): a masked source's naive
         Bayes is the market's, and would pull its temperature towards the market's.
     """
-    ll = ((betas[None, None, :] * C[:, :, None] - L) * available[:, :, None]).sum(0)   # sources x betas
+    ll = ((betas[None, None, :] * C[:, :, None] - L) * available[:, :, None]).sum(0)  # sources x betas
     return [int(j) for j in ll.argmax(1)]
 
 
 class MoE:
-    def __init__(self, l2: float = 1.0, l2_theta: float = 1.0, betas: np.ndarray | None = None,
-                 name: str = "MoE", keep_objective: bool = False, encoding: str = "onehot"):
+    def __init__(
+        self,
+        l2: float = 1.0,
+        l2_theta: float = 1.0,
+        betas: np.ndarray | None = None,
+        name: str = "MoE",
+        keep_objective: bool = False,
+        encoding: str = "onehot",
+    ):
         if encoding not in ("onehot", "frequency"):
             raise ValueError(f"encoding must be onehot or frequency, got {encoding!r}")
-        self.l2, self.l2_theta, self.name, self.keep_objective, self.encoding = l2, l2_theta, name, keep_objective, encoding
+        self.l2, self.l2_theta, self.name, self.keep_objective, self.encoding = (
+            l2,
+            l2_theta,
+            name,
+            keep_objective,
+            encoding,
+        )
         self.betas = np.geomspace(0.01, 10, 31) if betas is None else np.asarray(betas, dtype=float)
         self.sources: tuple[str, ...] = SOURCES
         self.beta: dict[str, float] = {}
@@ -100,12 +117,18 @@ class MoE:
     def _set_columns(self, pipeline: dict) -> None:
         decays = [float(d) for d in pipeline["features"]["match"]["decays"]]
         names = attributes(pipeline)
-        self.columns = {s: [column_name(s, a) for a in names] if s == "market"
-                        else [column_name(s, a, d) for d in decays for a in names] for s in self.sources}
+        self.columns = {
+            s: [column_name(s, a) for a in names]
+            if s == "market"
+            else [column_name(s, a, d) for d in decays for a in names]
+            for s in self.sources
+        }
 
     def _features(self, data: ChoiceData, with_label: bool) -> pl.DataFrame:
         """The experts' match columns for ``data.candidates`` (float32), sorted by event and round."""
-        p = apply_override(data.pipeline, {"features": {"match": {"sources": [s for s in self.sources if s != "market"]}}})
+        p = apply_override(
+            data.pipeline, {"features": {"match": {"sources": [s for s in self.sources if s != "market"]}}}
+        )
         f = match_features(data.candidates.select("event_id", "round_id"), data.events, data.tables, p, data.histories)
         f = f.select("event_id", "round_id", *[c for s in self.sources for c in self.columns[s]])
         if with_label:
@@ -117,27 +140,43 @@ class MoE:
         f = event_features(data).sort("event_id")
         if fit and self.encoding == "frequency":
             self.frequencies = category_frequencies(f)
-        num = f.select(
-            *[pl.col(f"n_{s}").fill_null(0).log1p().alias(f"n_{s}") for s in ("person", "org", "network")],
-            pl.col("years_since_last").fill_null(0.0),
-            pl.col("years_since_last").is_null().cast(pl.Float64).alias("years_missing"),
-            pl.col("org_size").fill_null(0).log1p().alias("org_size"),
-            pl.col("org_size").is_null().cast(pl.Float64).alias("org_size_missing"),
-            # frequency encoding: each category as its training share, standardised with the numeric columns
-            *([frequency_encoded(c, self.frequencies) for c in CATEGORICAL] if self.encoding == "frequency" else []),
-        ).to_numpy().astype(float)
+        num = (
+            f.select(
+                *[pl.col(f"n_{s}").fill_null(0).log1p().alias(f"n_{s}") for s in ("person", "org", "network")],
+                pl.col("years_since_last").fill_null(0.0),
+                pl.col("years_since_last").is_null().cast(pl.Float64).alias("years_missing"),
+                pl.col("org_size").fill_null(0).log1p().alias("org_size"),
+                pl.col("org_size").is_null().cast(pl.Float64).alias("org_size_missing"),
+                # frequency encoding: each category as its training share, standardised with the numeric columns
+                *(
+                    [frequency_encoded(c, self.frequencies) for c in CATEGORICAL]
+                    if self.encoding == "frequency"
+                    else []
+                ),
+            )
+            .to_numpy()
+            .astype(float)
+        )
         cats = {c: f[c].fill_null("null") for c in CATEGORICAL}
         if fit:
             self.mean, self.std = num.mean(0), num.std(0)
             self.std[self.std == 0] = 1.0
-            self.categories = {c: sorted(v.unique().to_list()) for c, v in cats.items()} if self.encoding == "onehot" else {}
-        onehot = [np.stack([(cats[c] == v).to_numpy() for v in vs], axis=1).astype(float) if vs else np.zeros((f.height, 0))
-                  for c, vs in self.categories.items()]
+            self.categories = (
+                {c: sorted(v.unique().to_list()) for c, v in cats.items()} if self.encoding == "onehot" else {}
+            )
+        onehot = [
+            np.stack([(cats[c] == v).to_numpy() for v in vs], axis=1).astype(float) if vs else np.zeros((f.height, 0))
+            for c, vs in self.categories.items()
+        ]
         X = np.hstack([(num - self.mean) / self.std, *onehot])
-        available = {"person": f["n_person"].fill_null(0) > 0, "org": f["n_org"].fill_null(0) > 0,
-                     "network": f["n_network"].fill_null(0) > 0, "market": pl.Series([True] * f.height)}
+        available = {
+            "person": f["n_person"].fill_null(0) > 0,
+            "org": f["n_org"].fill_null(0) > 0,
+            "network": f["n_network"].fill_null(0) > 0,
+            "market": pl.Series([True] * f.height),
+        }
         mask = np.stack([available[s].to_numpy() for s in self.sources], axis=1)
-        mask[~mask.any(1)] = True   # no active source has a history (an ablation): all unmasked, all are the market
+        mask[~mask.any(1)] = True  # no active source has a history (an ablation): all unmasked, all are the market
         return f["event_id"], X, mask
 
     def _log_weights(self, X: np.ndarray, mask: np.ndarray) -> np.ndarray:
@@ -161,8 +200,16 @@ class MoE:
     def _row_log_weights(self, data: ChoiceData, event_ids: pl.Series) -> tuple[pl.Series, np.ndarray, np.ndarray]:
         """Gate inputs and log w aligned to ``event_ids`` (any order)."""
         ids, X, mask = self._gate_inputs(data)
-        idx = pl.DataFrame({"event_id": event_ids}).join(pl.DataFrame({"event_id": ids, "_g": np.arange(len(ids))}),
-                                                        on="event_id", how="left", maintain_order="left")["_g"].to_numpy()
+        idx = (
+            pl.DataFrame({"event_id": event_ids})
+            .join(
+                pl.DataFrame({"event_id": ids, "_g": np.arange(len(ids))}),
+                on="event_id",
+                how="left",
+                maintain_order="left",
+            )["_g"]
+            .to_numpy()
+        )
         return ids, self._log_weights(X, mask)[idx], mask[idx]
 
     # ------------------------------------------------------------------ fit
@@ -176,41 +223,59 @@ class MoE:
             raise ValueError("MoE: no training events")
         ids = pl.concat([p["event_id"].unique(maintain_order=True) for p in parts])
         chosen_mask = np.concatenate([p["is_chosen"].to_numpy() for p in parts])
-        F = {s: np.vstack([p.select(self.columns[s]).to_numpy().astype(np.float32) for p in parts]) for s in self.sources}
+        F = {
+            s: np.vstack([p.select(self.columns[s]).to_numpy().astype(np.float32) for p in parts]) for s in self.sources
+        }
         starts = np.r_[0, np.cumsum([p.height for p in parts])[:-1]]
-        starts = np.concatenate([_segments(p["event_id"]) + o for p, o in zip(parts, starts)])
+        starts = np.concatenate([_segments(p["event_id"]) + o for p, o in zip(parts, starts, strict=True)])
         del parts
         counts = np.diff(np.r_[starts, len(chosen_mask)])
-        chosen = np.flatnonzero(chosen_mask)                                  # one per event, in event order
+        chosen = np.flatnonzero(chosen_mask)  # one per event, in event order
         gate_ids, X, mask = self._gate_inputs(train, fit=True)
-        g = pl.DataFrame({"event_id": ids}).join(pl.DataFrame({"event_id": gate_ids, "_g": np.arange(len(gate_ids))}),
-                                                 on="event_id", how="left", maintain_order="left")["_g"].to_numpy()
+        g = (
+            pl.DataFrame({"event_id": ids})
+            .join(
+                pl.DataFrame({"event_id": gate_ids, "_g": np.arange(len(gate_ids))}),
+                on="event_id",
+                how="left",
+                maintain_order="left",
+            )["_g"]
+            .to_numpy()
+        )
         X, mask = X[g], mask[g]
         k, dim = len(self.sources), X.shape[1]
 
         # start: each expert its naive Bayes (columns without decay) at the best temperature
-        base = {s: [c for c in self.columns[s] if c in [column_name(s, a) for a in attributes(train.pipeline)]] for s in self.sources}
-        S = np.stack([F[s][:, [self.columns[s].index(c) for c in base[s]]].sum(1, dtype=np.float64) for s in self.sources], axis=1)
+        base = {
+            s: [c for c in self.columns[s] if c in [column_name(s, a) for a in attributes(train.pipeline)]]
+            for s in self.sources
+        }
+        S = np.stack(
+            [F[s][:, [self.columns[s].index(c) for c in base[s]]].sum(1, dtype=np.float64) for s in self.sources],
+            axis=1,
+        )
         C = S[chosen]
         L = np.stack([_segment_logsumexp(beta * S, starts) for beta in self.betas], axis=2)
         best = fit_betas(C, L, mask, self.betas)
-        self.beta = {s: float(self.betas[j]) for s, j in zip(self.sources, best)}
-        self.theta_start = {s: np.array([self.beta[s] if c in base[s] else 0.0 for c in self.columns[s]]) for s in self.sources}
+        self.beta = {s: float(self.betas[j]) for s, j in zip(self.sources, best, strict=True)}
+        self.theta_start = {
+            s: np.array([self.beta[s] if c in base[s] else 0.0 for c in self.columns[s]]) for s in self.sources
+        }
         sizes = [len(self.columns[s]) for s in self.sources]
         offsets = np.r_[0, np.cumsum(sizes)]
         n_theta, n_gate = offsets[-1], (k - 1) * (dim + 1)
         theta0 = np.concatenate([self.theta_start[s] for s in self.sources])
 
         def unpack(x: np.ndarray) -> None:
-            self.theta = {s: x[offsets[i]:offsets[i + 1]] for i, s in enumerate(self.sources)}
+            self.theta = {s: x[offsets[i] : offsets[i + 1]] for i, s in enumerate(self.sources)}
             gate = x[n_theta:]
-            self.W, self.b = gate[: (k - 1) * dim].reshape(k - 1, dim), gate[(k - 1) * dim:]
+            self.W, self.b = gate[: (k - 1) * dim].reshape(k - 1, dim), gate[(k - 1) * dim :]
 
         def objective(x: np.ndarray, fixed_theta: bool = False) -> tuple[float, np.ndarray]:
             unpack(x)
             logP, Ps = np.empty((len(chosen), k)), []
             for i, s in enumerate(self.sources):
-                u = F[s] @ self.theta[s]          # float64: float32 noise would stall the line search
+                u = F[s] @ self.theta[s]  # float64: float32 noise would stall the line search
                 lse = _segment_logsumexp_1d(u, starts)
                 logP[:, i] = u[chosen] - lse
                 Ps.append(np.exp(u - np.repeat(lse, counts)))
@@ -223,19 +288,26 @@ class MoE:
             if fixed_theta:
                 grad_theta = np.zeros(n_theta)
             else:
-                grad_theta = np.concatenate([
-                    -(F[s][chosen].T @ r[:, i] - F[s].T @ (np.repeat(r[:, i], counts) * Ps[i]))
-                    + 2 * self.l2_theta * (self.theta[s] - self.theta_start[s])
-                    for i, s in enumerate(self.sources)])
-            loss = -total.sum() + self.l2 * (self.W ** 2).sum() + self.l2_theta * ((x[:n_theta] - theta0) ** 2).sum()
+                grad_theta = np.concatenate(
+                    [
+                        -(F[s][chosen].T @ r[:, i] - F[s].T @ (np.repeat(r[:, i], counts) * Ps[i]))
+                        + 2 * self.l2_theta * (self.theta[s] - self.theta_start[s])
+                        for i, s in enumerate(self.sources)
+                    ]
+                )
+            loss = -total.sum() + self.l2 * (self.W**2).sum() + self.l2_theta * ((x[:n_theta] - theta0) ** 2).sum()
             self._last_loglik = float(total.sum())
             return float(loss), np.r_[grad_theta, grad_gate]
 
         # the gate at its optimum for the starting experts (naive Bayes at their temperatures), then everything together
         x = np.r_[theta0, np.zeros(n_gate)]
         if n_gate:
-            res = minimize(lambda z: (lambda v, gr: (v, gr[n_theta:]))(*objective(np.r_[theta0, z], fixed_theta=True)),
-                           np.zeros(n_gate), jac=True, method="L-BFGS-B")
+            res = minimize(
+                lambda z: (lambda v, gr: (v, gr[n_theta:]))(*objective(np.r_[theta0, z], fixed_theta=True)),
+                np.zeros(n_gate),
+                jac=True,
+                method="L-BFGS-B",
+            )
             x = np.r_[theta0, res.x]
         objective(x)
         self.loglik_start = self._last_loglik
@@ -252,11 +324,20 @@ class MoE:
         f = self._features(data, with_label=False)
         logP = self._log_experts(f)
         _, logw, _ = self._row_log_weights(data, f["event_id"])
-        return f.select("event_id", "round_id").with_columns(pl.Series("score", np.logaddexp.reduce(logw + logP, axis=1)))
+        return f.select("event_id", "round_id").with_columns(
+            pl.Series("score", np.logaddexp.reduce(logw + logP, axis=1))
+        )
 
     def _frame(self, data: ChoiceData, values: np.ndarray, ids: pl.Series, prefix: str) -> pl.DataFrame:
-        cols = {f"{prefix}_{s}": values[:, self.sources.index(s)] if s in self.sources else np.zeros(len(ids)) for s in SOURCES}
-        return data.events.select("event_id", "person_id").join(pl.DataFrame({"event_id": ids, **cols}), on="event_id").sort("event_id")
+        cols = {
+            f"{prefix}_{s}": values[:, self.sources.index(s)] if s in self.sources else np.zeros(len(ids))
+            for s in SOURCES
+        }
+        return (
+            data.events.select("event_id", "person_id")
+            .join(pl.DataFrame({"event_id": ids, **cols}), on="event_id")
+            .sort("event_id")
+        )
 
     def source_weights(self, data: ChoiceData) -> pl.DataFrame:
         """``event_id``, ``person_id``, ``w_person``, ``w_org``, ``w_network``, ``w_market``: the prior
@@ -280,5 +361,8 @@ class MoE:
 
     def attribute_weights(self) -> pl.DataFrame:
         """``source``, ``column``, ``theta``: the weight of each match column in its expert."""
-        return pl.DataFrame([(s, c, float(t)) for s in self.sources for c, t in zip(self.columns[s], self.theta[s])],
-                            schema=["source", "column", "theta"], orient="row")
+        return pl.DataFrame(
+            [(s, c, float(t)) for s in self.sources for c, t in zip(self.columns[s], self.theta[s], strict=True)],
+            schema=["source", "column", "theta"],
+            orient="row",
+        )

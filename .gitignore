@@ -18,3 +18,8 @@ results/*
 
 # Notebooks
 .ipynb_checkpoints/
+
+# Logs of scripts/run.py, tool caches
+log/
+.ruff_cache/
+.pytest_cache/

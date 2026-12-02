@@ -25,7 +25,6 @@ import polars as pl
 
 from pipeline import candidates as C
 from pipeline.features.match import check_reference
-from pipeline.histories import BATCH
 from pipeline.models.base import LABEL_COLUMNS, ChoiceData
 from pipeline.person_features import build_person_features
 
@@ -58,7 +57,11 @@ def _visible_columns(data: ChoiceData) -> dict[str, list[str]]:
     if view is None:
         return {}
     cols = {f"tables.{n}": t.columns for n, t in data.tables.items() if not n.startswith("_")}
-    cols |= {"events": view.events.columns, "candidates": view.candidates.columns, "person_features": view.person_features.columns}
+    cols |= {
+        "events": view.events.columns,
+        "candidates": view.candidates.columns,
+        "person_features": view.person_features.columns,
+    }
     return cols
 
 
@@ -82,21 +85,30 @@ def cut_checks(data: ChoiceData) -> dict[str, int]:
         except ValueError:
             bad += 1
     # the candidates of an event are the pool rounds of its quarter: none may be dated before the cut
-    first = C.candidate_pool(data.tables, data.pipeline).join(data.tables["rounds"].select("round_id", "date"), on="round_id") \
-        .group_by("quarter").agg(pl.col("date").min().alias("_first"))
+    first = (
+        C.candidate_pool(data.tables, data.pipeline)
+        .join(data.tables["rounds"].select("round_id", "date"), on="round_id")
+        .group_by("quarter")
+        .agg(pl.col("date").min().alias("_first"))
+    )
     early = data.events.join(first, on="quarter").filter(pl.col("_first") < pl.col("cut")).height
-    return {"cut after t": int((data.events["cut"] > data.events["t"]).sum()), "cut years with leaking match cuts": bad,
-            "events with candidates dated before the cut": early}
+    return {
+        "cut after t": int((data.events["cut"] > data.events["t"]).sum()),
+        "cut years with leaking match cuts": bad,
+        "events with candidates dated before the cut": early,
+    }
 
 
 def portfolio_report(data: ChoiceData) -> dict[str, int]:
     """Chosen companies and candidates already in the fund's portfolio (org rounds before the cut)."""
     held = (
-        data.histories.events.select("event_id", "org_at_t", "cut").drop_nulls("org_at_t")
+        data.histories.events.select("event_id", "org_at_t", "cut")
+        .drop_nulls("org_at_t")
         .join(data.tables["org_rounds"].select("org_id", "round_id", "date"), left_on="org_at_t", right_on="org_id")
         .filter(pl.col("date") < pl.col("cut"))
         .join(data.tables["rounds"].select("round_id", "company_id"), on="round_id")
-        .select("event_id", "company_id").unique()
+        .select("event_id", "company_id")
+        .unique()
     )
     held = held.join(data.events.select("event_id"), on="event_id")
     chosen = data.events.select("event_id", "company_id").join(held, on=["event_id", "company_id"]).height
@@ -106,14 +118,23 @@ def portfolio_report(data: ChoiceData) -> dict[str, int]:
         others = b.candidates.filter(~pl.col("is_chosen"))
         n_total += others.height
         n_cand += others.join(company, on="round_id").join(held, on=["event_id", "company_id"]).height
-    return {"chosen company already in the fund's portfolio": chosen, "candidates already in the fund's portfolio": n_cand,
-            "candidates (not chosen), total": n_total}
+    return {
+        "chosen company already in the fund's portfolio": chosen,
+        "candidates already in the fund's portfolio": n_cand,
+        "candidates (not chosen), total": n_total,
+    }
 
 
-ERROR_CHECKS = ("history rounds at or after the cut", "chosen round in a history", "market window not ending at the cut",
-                "cut after t", "cut years with leaking match cuts", "events with candidates dated before the cut",
-                "outcome or snapshot columns visible",
-                "label columns visible when scoring")
+ERROR_CHECKS = (
+    "history rounds at or after the cut",
+    "chosen round in a history",
+    "market window not ending at the cut",
+    "cut after t",
+    "cut years with leaking match cuts",
+    "events with candidates dated before the cut",
+    "outcome or snapshot columns visible",
+    "label columns visible when scoring",
+)
 
 
 def run_checks(datasets: list[ChoiceData], *, portfolio: bool = True) -> pl.DataFrame:
@@ -132,9 +153,12 @@ def run_checks(datasets: list[ChoiceData], *, portfolio: bool = True) -> pl.Data
                 total[k] = total.get(k, 0) + v
     report = pl.DataFrame(
         [(k, v, "error" if k in ERROR_CHECKS else "report") for k, v in total.items()],
-        schema=["check", "n", "kind"], orient="row",
+        schema=["check", "n", "kind"],
+        orient="row",
     )
     failed = report.filter((pl.col("kind") == "error") & (pl.col("n") > 0))
     if failed.height:
-        raise ValueError("leakage checks failed: " + "; ".join(f"{c} ({n})" for c, n in failed.select("check", "n").iter_rows()))
+        raise ValueError(
+            "leakage checks failed: " + "; ".join(f"{c} ({n})" for c, n in failed.select("check", "n").iter_rows())
+        )
     return report

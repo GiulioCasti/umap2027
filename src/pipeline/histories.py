@@ -91,10 +91,16 @@ class Histories:
 
     def sizes(self, event_ids: pl.Series | None = None) -> pl.DataFrame:
         """Per event (default: all), how many rounds each source holds (market counted without materialising)."""
-        ev = self.events if event_ids is None else self.events.filter(pl.col("event_id").is_in(pl.Series(event_ids).implode()))
+        ev = (
+            self.events
+            if event_ids is None
+            else self.events.filter(pl.col("event_id").is_in(pl.Series(event_ids).implode()))
+        )
         out = ev.select("event_id")
         for source in ("person", "org", "network"):
-            n = pl.concat([f.group_by("event_id").len(name=f"n_{source}") for f in self.batches(source, ev["event_id"])])
+            n = pl.concat(
+                [f.group_by("event_id").len(name=f"n_{source}") for f in self.batches(source, ev["event_id"])]
+            )
             out = out.join(n, on="event_id", how="left")
         dates = self.rounds["date"]
         cut = ev["cut"]
@@ -117,7 +123,9 @@ class Histories:
 
     def _own_rounds(self, ev: pl.DataFrame) -> pl.DataFrame:
         """(event_id, round_id) of every round of the event's person, whatever the date."""
-        return ev.select("event_id", "person_id").join(self.person_rounds.select("person_id", "round_id"), on="person_id")
+        return ev.select("event_id", "person_id").join(
+            self.person_rounds.select("person_id", "round_id"), on="person_id"
+        )
 
     def _org(self, ev: pl.DataFrame) -> pl.DataFrame:
         rows = (
@@ -133,7 +141,9 @@ class Histories:
         net = self.opts["network"]
         shared = (
             ev.join(self.person_rounds.rename({"entity_id": "_round_entity"}), on="person_id")
-            .filter(pl.col("date") < pl.col("cut"), pl.col("date") >= pl.col("cut").dt.offset_by(f"-{net['window_years']}y"))
+            .filter(
+                pl.col("date") < pl.col("cut"), pl.col("date") >= pl.col("cut").dt.offset_by(f"-{net['window_years']}y")
+            )
             .select("event_id", "cut", "person_id", "entity_id", "org_at_t", "round_id", "_round_entity")
         )
         others = self.org_rounds.select("round_id", pl.col("org_id").alias("other_id"))

@@ -18,6 +18,7 @@ from pipeline.common.expressions import MISSING_TOKENS, nullify, parse_date
 from pipeline.common.io import read_raw
 from pipeline.config import PanelConfig, PanelRules, load_rules, panel_config
 
+
 def _read(cfg: PanelConfig, table: str, columns: list[str]) -> pl.DataFrame:
     return nullify(read_raw(cfg, table, columns), MISSING_TOKENS)
 
@@ -49,9 +50,7 @@ def deals_with_dates(cfg: PanelConfig, rules: PanelRules, pipeline: dict[str, An
 
 
 def _vc(deals: pl.DataFrame, options: dict[str, Any]) -> pl.DataFrame:
-    return deals.filter(
-        pl.col("DealType").is_in(list(options["round_types"])), pl.col("DealStatus") == "Completed"
-    )
+    return deals.filter(pl.col("DealType").is_in(list(options["round_types"])), pl.col("DealStatus") == "Completed")
 
 
 def build_rounds(deals: pl.DataFrame, options: dict[str, Any]) -> pl.DataFrame:
@@ -78,17 +77,19 @@ def build_rounds(deals: pl.DataFrame, options: dict[str, Any]) -> pl.DataFrame:
     )
 
 
-def build_companies(cfg: PanelConfig, company_ids: pl.Series, options: dict[str, Any]) -> pl.DataFrame:
-    """The companies with at least one round. ``text`` only if ``company_text`` is on.
-
-    Description and Keywords are a 2024-25 snapshot: off in the base version.
-    """
-    text_cols = ["CompanyName", "Description", "Keywords"] if options["company_text"] else []
+def build_companies(cfg: PanelConfig, company_ids: pl.Series) -> pl.DataFrame:
+    """The companies with at least one round."""
     comp = _read(
         cfg,
         "Company",
-        ["CompanyID", "PrimaryIndustrySector", "PrimaryIndustryGroup", "PrimaryIndustryCode",
-         "HQCountry", "YearFounded", *text_cols],
+        [
+            "CompanyID",
+            "PrimaryIndustrySector",
+            "PrimaryIndustryGroup",
+            "PrimaryIndustryCode",
+            "HQCountry",
+            "YearFounded",
+        ],
     ).filter(pl.col("CompanyID").is_in(company_ids.implode()))
     verticals = (
         _read(cfg, "CompanyVerticalRelation", ["CompanyID", "Vertical"])
@@ -99,13 +100,6 @@ def build_companies(cfg: PanelConfig, company_ids: pl.Series, options: dict[str,
     out = comp.join(verticals, on="CompanyID", how="left").with_columns(
         pl.col("verticals").fill_null(pl.lit([], dtype=pl.List(pl.String)))
     )
-    if text_cols:
-        # The company name is removed so a text model cannot match on it.
-        out = out.with_columns(
-            pl.concat_str("Description", "Keywords", separator=" ", ignore_nulls=True)
-            .str.replace_all(pl.col("CompanyName"), "", literal=True)
-            .alias("text")
-        )
     return out.select(
         pl.col("CompanyID").alias("company_id"),
         pl.col("PrimaryIndustrySector").alias("sector"),
@@ -114,7 +108,6 @@ def build_companies(cfg: PanelConfig, company_ids: pl.Series, options: dict[str,
         "verticals",
         pl.col("HQCountry").alias("country"),
         pl.col("YearFounded").cast(pl.Int64, strict=False).alias("year_founded"),
-        *(["text"] if text_cols else []),
     )
 
 
@@ -143,9 +136,14 @@ def person_deal_rows(cfg: PanelConfig, deals: pl.DataFrame, options: dict[str, A
         .with_columns(
             pl.col("RepresentingID").is_in(investors["InvestorID"].implode()).alias("in_investor"),
             ((pl.col("PrimaryInvestorType") == ANGEL_GROUP_TYPE) & (options["angel_group"] == "network"))
-            .fill_null(False).alias("via_group"),
+            .fill_null(False)
+            .alias("via_group"),
         )
-        .with_columns((pl.col("PrimaryInvestorType").is_in(options["angel_types"]).fill_null(False) | pl.col("via_group")).alias("is_angel"))
+        .with_columns(
+            (pl.col("PrimaryInvestorType").is_in(options["angel_types"]).fill_null(False) | pl.col("via_group")).alias(
+                "is_angel"
+            )
+        )
     )
 
 
@@ -171,25 +169,36 @@ def one_entity_per_round(cfg: PanelConfig, rows: pl.DataFrame, rounds: pl.DataFr
     positions = (
         _read(cfg, "PersonPositionRelation", ["PersonID", "EntityID", "StartDate", "EndDate"])
         .join(tied.select("PersonID").unique(), on="PersonID", how="semi")
-        .select("PersonID", pl.col("EntityID").alias("RepresentingID"),
-                _people._year_of("StartDate").alias("_start"), _people._year_of("EndDate").alias("_end"))
+        .select(
+            "PersonID",
+            pl.col("EntityID").alias("RepresentingID"),
+            _people._year_of("StartDate").alias("_start"),
+            _people._year_of("EndDate").alias("_end"),
+        )
     )
     has_position = (
         tied.select(*key, "RepresentingID", "date")
         .join(positions, on=["PersonID", "RepresentingID"])
         .filter(pl.col("_start") < year, pl.col("_end").is_null() | (pl.col("_end") >= year))
-        .select(*key, "RepresentingID").unique()
+        .select(*key, "RepresentingID")
+        .unique()
         .with_columns(pl.lit(True).alias("_position"))
     )
     earlier_rounds = (
         tied.select(*key, "RepresentingID", "date")
-        .join(rows.select("PersonID", "RepresentingID", pl.col("DealID").alias("_other"), pl.col("date").alias("_other_date")),
-              on=["PersonID", "RepresentingID"])
+        .join(
+            rows.select(
+                "PersonID", "RepresentingID", pl.col("DealID").alias("_other"), pl.col("date").alias("_other_date")
+            ),
+            on=["PersonID", "RepresentingID"],
+        )
         .filter(pl.col("_other_date") < pl.col("date"))
-        .group_by(*key, "RepresentingID").agg(pl.col("_other").n_unique().alias("_earlier"))
+        .group_by(*key, "RepresentingID")
+        .agg(pl.col("_other").n_unique().alias("_earlier"))
     )
     investments = (
-        _read(cfg, "DealInvestorRelation", ["DealID", "InvestorID"]).unique()
+        _read(cfg, "DealInvestorRelation", ["DealID", "InvestorID"])
+        .unique()
         .join(rounds.select(pl.col("round_id").alias("DealID"), pl.col("date").alias("_other_date")), on="DealID")
         .select(pl.col("InvestorID").alias("RepresentingID"), "_other_date")
     )
@@ -197,15 +206,26 @@ def one_entity_per_round(cfg: PanelConfig, rows: pl.DataFrame, rounds: pl.DataFr
         tied.select(*key, "RepresentingID", "date")
         .join(investments, on="RepresentingID")
         .filter(pl.col("_other_date") < pl.col("date"))
-        .group_by(*key, "RepresentingID").agg(pl.len().alias("_investments"))
+        .group_by(*key, "RepresentingID")
+        .agg(pl.len().alias("_investments"))
     )
     chosen = (
         tied.join(has_position, on=[*key, "RepresentingID"], how="left")
         .join(earlier_rounds, on=[*key, "RepresentingID"], how="left")
         .join(earlier_investments, on=[*key, "RepresentingID"], how="left")
-        .with_columns(pl.col("_position").fill_null(False), pl.col("_earlier").fill_null(0), pl.col("_investments").fill_null(0))
-        .sort(*key, "is_angel", "_position", "_earlier", "is_lead", "_investments", "RepresentingID",
-              descending=[False, False, False, True, True, True, True, False])
+        .with_columns(
+            pl.col("_position").fill_null(False), pl.col("_earlier").fill_null(0), pl.col("_investments").fill_null(0)
+        )
+        .sort(
+            *key,
+            "is_angel",
+            "_position",
+            "_earlier",
+            "is_lead",
+            "_investments",
+            "RepresentingID",
+            descending=[False, False, False, True, True, True, True, False],
+        )
         .unique(key, keep="first")
     )
     return pl.concat([rows.filter(pl.len().over(key) == 1), chosen.select(rows.columns)])
@@ -252,9 +272,7 @@ def to_person_rounds(unique: pl.DataFrame) -> pl.DataFrame:
     ).sort("person_id", "date", "round_id")
 
 
-def build_person_rounds(
-    cfg: PanelConfig, rounds: pl.DataFrame, options: dict[str, Any]
-) -> tuple[pl.DataFrame, int]:
+def build_person_rounds(cfg: PanelConfig, rounds: pl.DataFrame, options: dict[str, Any]) -> tuple[pl.DataFrame, int]:
     """People in rounds: :func:`person_deal_rows`, :func:`investor_rows`,
     :func:`one_entity_per_round`, :func:`to_person_rounds`. Returns the table and how
     many duplicated (person, round) rows were dropped.
@@ -301,7 +319,9 @@ def build_orgs(cfg: PanelConfig, rules: PanelRules, org_ids: pl.Series) -> pl.Da
         .select(
             "org_id",
             pl.col("PrimaryInvestorType").alias("org_type"),
-            pl.col("PrimaryInvestorType").replace_strict(rules.investor_categories, default="Other").alias("org_category"),
+            pl.col("PrimaryInvestorType")
+            .replace_strict(rules.investor_categories, default="Other")
+            .alias("org_category"),
             pl.col("YearFounded").cast(pl.Int64, strict=False).alias("year_founded"),
         )
     )
@@ -328,7 +348,10 @@ def build_affiliations(cfg: PanelConfig, people: pl.DataFrame, orgs: pl.DataFram
             pl.col("PositionLevel").alias("role"),
         )
         .with_columns(
-            pl.when(pl.col("start_year").is_null()).then(pl.lit("undated")).otherwise(pl.lit("declared")).alias("date_quality")
+            pl.when(pl.col("start_year").is_null())
+            .then(pl.lit("undated"))
+            .otherwise(pl.lit("declared"))
+            .alias("date_quality")
         )
     )
     funds = (
@@ -342,11 +365,16 @@ def build_affiliations(cfg: PanelConfig, people: pl.DataFrame, orgs: pl.DataFram
             pl.lit(None, dtype=pl.String).alias("role"),
         )
         .with_columns(
-            pl.when(pl.col("start_year").is_null()).then(pl.lit("undated")).otherwise(pl.lit("fund")).alias("date_quality")
+            pl.when(pl.col("start_year").is_null())
+            .then(pl.lit("undated"))
+            .otherwise(pl.lit("fund"))
+            .alias("date_quality")
         )
         .select("person_id", "org_id", "start_year", "end_year", "date_quality", "role")
     )
-    return pl.concat([positions.select(funds.columns), funds]).sort("person_id", "org_id", "start_year", nulls_last=True)
+    return pl.concat([positions.select(funds.columns), funds]).sort(
+        "person_id", "org_id", "start_year", nulls_last=True
+    )
 
 
 def build_org_years(cfg: PanelConfig, rules: PanelRules, orgs: pl.DataFrame) -> pl.DataFrame:
@@ -394,7 +422,7 @@ def load(pipeline: dict[str, Any]) -> dict[str, pl.DataFrame]:
     org_rounds = build_org_rounds(cfg, rounds)
     orgs = build_orgs(cfg, rules, pl.concat([org_rounds["org_id"], person_rounds["org_id"].drop_nulls()]))
     people = build_people(person_rounds)
-    companies = build_companies(cfg, rounds["company_id"].unique(), options)
+    companies = build_companies(cfg, rounds["company_id"].unique())
     tables = {
         "rounds": rounds,
         "companies": companies,

@@ -1,6 +1,6 @@
 # Dataset PitchBook: cosa contiene ogni tabella
 
-Estrazione PitchBook (51 CSV, ~4.5 GB) da un progetto precedente sulla startup survival prediction.
+Estrazione PitchBook (51 CSV, ~4.5 GB), fatta in origine per uno studio sulla sopravvivenza delle startup (`tail-unica/the-future-is-not-a-feature`).
 **Il perimetro è definito dalle aziende**: 134.355 aziende con sede in Europa (fondazione mediana: 2016).
 Tutto il resto (persone, investitori, fondi, deal) è stato estratto perché collegato a queste aziende, quindi
 le persone sono *l'ecosistema attorno* alle startup europee e non un campione indipendente.
@@ -26,7 +26,7 @@ le persone sono *l'ecosistema attorno* alle startup europee e non un campione in
 
 ---
 
-## 👤 Persone (il cuore per UMAP)
+## 👤 Persone (il cuore del progetto)
 
 | Tabella | Righe | Una riga è… |
 |---|---|---|

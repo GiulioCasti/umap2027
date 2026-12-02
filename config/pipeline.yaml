@@ -1,6 +1,14 @@
-# Pipeline configuration. Every run saves a copy of this file with its results.
+# Pipeline configuration: every setting of every step, in the order of the pipeline.
+# Variants: pipeline.config.apply_override, or `scripts/pipeline.py ... --override key.sub=value`.
+# Every run saves a copy of this file with its results. The sections marked [key] enter the
+# key of the saved common tables (pipeline.store): changing them rebuilds the tables.
+#
+# Everything a model sees (histories, market, features) is dated before the event's cut =
+# the first day of the choice's quarter (src/pipeline/events.py, notebook 01_dati 2.2).
+
+# ---------------------------------------------------------------- 1. adapter [key]
 dataset: pitchbook         # adapter in src/pipeline/adapters/<dataset>/
-data_dir: data/pitchbook   # relative to progetto/
+data_dir: data/pitchbook   # raw files, relative to the project root
 
 pitchbook:
   # Completed rounds of these types are the VC rounds, mapped to the schema's stages.
@@ -10,7 +18,7 @@ pitchbook:
     "Early Stage VC": Early
     "Later Stage VC": Later
   # Angel round = the represented entity has one of these PrimaryInvestorType values (row by row),
-  # or is a group of angels with angel_group: network. See the reminder in notebook section 1.5.
+  # or is a group of angels with angel_group: network. See the reminder in notebook 01_dati 1.5.
   angel_types: ["Angel (individual)"]
   # Organised groups of angels (PrimaryInvestorType "Angel Group"; members usually decide one by one):
   #   network = the member invests as an angel (no org, no represented entity) and the group is
@@ -28,11 +36,13 @@ pitchbook:
     # A founder is recognised from the job title (the assistant phrase is removed first).
     founder_pattern: "founde|founding"
     founder_assistant_pattern: "founders?'?s?'? associate"
-  company_text: false        # Description + Keywords (2024-25 snapshot): off in the base version
 
-# Everything a model sees (histories, portfolio, market, features) is dated before the
-# event's cut = the first day of the choice's quarter (src/pipeline/events.py, notebook 2.2).
+dates:
+  # Yearly measures (investor size, experience) are taken at cut.year - 1 via a join by year.
+  year_rule: strict              # year of a role: strict (declared only) | lenient (full cascade)
+  repair_steps: [4]              # date repair: step 3 only in lenient; 1-2 never
 
+# ---------------------------------------------------------------- 2. events [key]
 windows:
   W1: {T: 2022, start: 2022-01-01, end: 2023-12-31}
   W2: {T: 2024, start: 2024-01-01, end: 2025-08-31}
@@ -48,18 +58,20 @@ events:
   past_years: 6
   validation_months: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
 
+# ---------------------------------------------------------------- 3. candidates
 candidates:
   # A candidate is "hard" if it shares one of these columns (rounds or companies) with the chosen round.
   hard_definition: [industry_group, stage]
   # Every model is scored on the chosen round plus n_negatives of the event's other candidates,
-  # drawn uniformly with one generator per event (the same sample for every model, whatever
-  # the batch): 499 keeps the sets equal across windows (smallest quarter: 591 candidates).
-  # null = all candidates (the full evaluation, a final check on the test).
-  eval_sampler: {n_negatives: 499, seed: 0}
+  # drawn uniformly with one generator per event (seeds.candidates; the same sample for every
+  # model, whatever the batch): 499 keeps the sets equal across windows (smallest quarter: 591
+  # candidates). null = all candidates (the full evaluation, a final check on the test).
+  eval_sampler: {n_negatives: 499}
   # What trained models learn from: the same draw (hard_share of the negatives hard; null =
   # uniform). With the values of eval_sampler, the training candidates are the evaluation ones.
-  train_sampler: {n_negatives: 499, hard_share: null, seed: 0}
+  train_sampler: {n_negatives: 499, hard_share: null}
 
+# ---------------------------------------------------------------- 4. histories [key]
 histories:
   # Org represented at the choice: "event" = the entity represented in the chosen round;
   # "affiliation" = the latest affiliation (position or fund) started in a year before the cut.
@@ -75,11 +87,7 @@ histories:
   # the network 16.5 (all past rounds of the co-investors), the person 3.6.
   history_years: 3
 
-dates:
-  # Yearly measures (investor size, experience) are taken at t.year - 1 via a join by year.
-  year_rule: strict              # year of a role: strict (declared only) | lenient (full cascade)
-  repair_steps: [4]              # step 3 only in lenient; 1-2 never
-
+# ---------------------------------------------------------------- 5. person features [key]
 person_features:
   # Seniority groups of PersonPositionRelation.PositionLevel, most senior first (ties between
   # two positions of the same year go to the more senior). Levels listed nowhere -> "other"
@@ -94,27 +102,46 @@ person_features:
                  Investment Manager, Fund Manager, Portfolio Manager, Investment Executive, Investment Officer]
     junior: [Associate, Senior Associate, Analyst, Senior Analyst, Investment Analyst]
 
+# ---------------------------------------------------------------- 6. match features
 features:
-  # Step 6, optional: log-probability of each candidate's attributes (sector, stage, country,
-  # size, age) under each source's history, smoothed towards the market (alpha); decays: one
-  # set of columns per decay rate (per year; 0 = no decay). Countries and size quintiles use
-  # only the rounds before 1 January of the cut's year.
+  # Log-probability of each candidate's attributes under each source's history (docs/features.md).
+  # Countries and size quintiles use only the rounds before 1 January of the cut's year.
   match:
-    sources: [person, org, network]
-    alpha: 2.0
-    decays: [0.0, 0.5]
-    # Attributes of the candidate matched against the histories: the five of the round
-    # (sector, stage, country, size, age) and optionally the four of the startup as of the
-    # year before the round (path, team_size, team_experience, team_women; table startups).
+    sources: [person, org, network]   # the sources with a history; the market has its own columns
+    alpha: 2.0                        # smoothing: (w_v + alpha * prior_v) / (n + alpha)
+    decays: [0.0, 0.5]                # one set of columns per decay rate (per year; 0 = no decay)
+    # Attributes matched against the histories: the five of the round (sector, stage, country,
+    # size, age) and optionally the four of the startup as of the year before the round (path,
+    # team_size, team_experience, team_women; table startups).
     attributes: [sector, stage, country, size, age, path, team_size]
     # Bandwidth of the kernel that spreads each numeric attribute over its bins (its units).
     kernel: {team_size: 1.0, team_experience: 0.25}
-    # What the profiles are smoothed towards: market (the market share of each value) or
-    # uniform (1 / number of values: the market stays only in its own source).
+    # What the profiles are smoothed towards: uniform (1 / number of values: the market stays
+    # only in its own source) or market (the market share of each value).
     prior: uniform
+
+# ---------------------------------------------------------------- 7. models and evaluation
+sources: [person, org, network, market]   # active sources (ablations drop one at a time)
+
+models:
+  # The models of the experiments (src/pipeline/experiments.py, scripts/pipeline.py, notebook
+  # 02_modelli). params = fixed settings; grid = the values tried on validation, every
+  # combination, overriding params (the first window chooses: results/val/best.yaml);
+  # quick = the grid of --quick, to check that everything runs.
+  NB: {decay: 0.0}                  # naive Bayes: decay of the history columns it sums
+  LightGBM:
+    params: {n_estimators: 500, num_leaves: 15, learning_rate: 0.05, min_data_in_leaf: 50, encoding: native}
+    grid: {n_estimators: [50, 100, 200, 500, 1000], num_leaves: [15, 31, 63]}
+    quick: {n_estimators: [200], num_leaves: [31]}
+  MoE:
+    params: {l2: 1.0, l2_theta: 0.1, encoding: onehot}   # l2 = gate penalty, l2_theta = experts' pull to the start
+    grid: {l2_theta: [0.1, 1.0, 10.0]}
+    quick: {l2_theta: [1.0]}
 
 evaluation:
   bootstrap: 2000                # replicates of the bootstrap clustered by person
-  seed: 0
 
-sources: [person, org, network, market]
+seeds:
+  candidates: 0    # draw of the negatives (eval_sampler and train_sampler)
+  models: 0        # random score and LightGBM
+  bootstrap: 0     # bootstrap of the metrics and of the paired comparisons

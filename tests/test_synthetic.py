@@ -1,7 +1,7 @@
 import polars as pl
 
-from pipeline import events as E
 from pipeline import evaluation as V
+from pipeline import events as E
 from pipeline import schema
 from pipeline.checks import run_checks
 from synthetic import RANDOM_PIPELINE, make_random_tables

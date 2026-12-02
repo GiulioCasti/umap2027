@@ -9,15 +9,19 @@ from pipeline.person_features import build_person_features, check_person_feature
 from synthetic import make_tables
 from test_histories import PIPELINE as HISTORIES_PIPELINE
 
-PIPELINE = apply_override(HISTORIES_PIPELINE, {"person_features": {"role_groups": {
-    "partner": ["Partner"], "investment": ["Principal"], "junior": ["Analyst"]}}})
+PIPELINE = apply_override(
+    HISTORIES_PIPELINE,
+    {"person_features": {"role_groups": {"partner": ["Partner"], "investment": ["Principal"], "junior": ["Analyst"]}}},
+)
 
 
 def features(p, round_id="R4", window="W1", split="test"):
     t = make_tables()
     ev = E.build_events(t, p)
     f = build_person_features(ev, t, p)
-    eid = ev.filter(pl.col("window") == window, pl.col("split") == split, pl.col("round_id") == round_id)["event_id"].item()
+    eid = ev.filter(pl.col("window") == window, pl.col("split") == split, pl.col("round_id") == round_id)[
+        "event_id"
+    ].item()
     return f.filter(pl.col("event_id") == eid).row(0, named=True)
 
 
@@ -33,10 +37,10 @@ def test_features_at_quarter():
 
 
 def test_angel_has_no_org_measures():
-    f = features(PIPELINE, round_id="R2")                   # P2 as angel, 2022-01-01: W1 test
+    f = features(PIPELINE, round_id="R2")  # P2 as angel, 2022-01-01: W1 test
     assert f["investor_type"] == "Angel (individual)"
     assert f["org_size"] is None and f["n_past_rounds"] == 0
-    assert f["role_group"] is None                          # no org: no role group at all
+    assert f["role_group"] is None  # no org: no role group at all
 
 
 def test_org_without_datable_role_is_unknown():
@@ -51,7 +55,16 @@ def test_org_without_datable_role_is_unknown():
 
 
 def test_check_rejects_late_information():
-    bad = pl.DataFrame({"event_id": ["e"], "cut": [date(2023, 6, 1)], "_last": [date(2023, 6, 1)],
-                        "start_year": [2023], "_org_year": [2023], "role_group": ["partner"], "org_at_t": ["O1"]})
+    bad = pl.DataFrame(
+        {
+            "event_id": ["e"],
+            "cut": [date(2023, 6, 1)],
+            "_last": [date(2023, 6, 1)],
+            "start_year": [2023],
+            "_org_year": [2023],
+            "role_group": ["partner"],
+            "org_at_t": ["O1"],
+        }
+    )
     with pytest.raises(ValueError, match="last round not before.*role started.*org measures"):
         check_person_features(bad)

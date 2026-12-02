@@ -16,20 +16,28 @@ def make_tables() -> dict[str, pl.DataFrame]:
     for O1 -> new. C9 has the same attributes as C2.
     """
     S = schema.SCHEMA
-    rounds = pl.DataFrame(
-        {
-            "round_id": ["R1", "R2", "R3", "R4"],
-            "company_id": ["C1", "C9", "C1", "C2"],
-            "date": [date(2021, 3, 10), date(2022, 1, 1), date(2022, 5, 2), date(2023, 6, 1)],
-            "stage": ["Seed", "Angel", "Early", "Seed"],
-            "amount": [1.5, None, 4.0, 2.0],
-            "date_quality": ["declared", "jan1", "declared", "declared"],
-        }
-    ).with_columns(schema.quarter_of(pl.col("date")).alias("quarter")).select(list(S["rounds"]))
+    rounds = (
+        pl.DataFrame(
+            {
+                "round_id": ["R1", "R2", "R3", "R4"],
+                "company_id": ["C1", "C9", "C1", "C2"],
+                "date": [date(2021, 3, 10), date(2022, 1, 1), date(2022, 5, 2), date(2023, 6, 1)],
+                "stage": ["Seed", "Angel", "Early", "Seed"],
+                "amount": [1.5, None, 4.0, 2.0],
+                "date_quality": ["declared", "jan1", "declared", "declared"],
+            }
+        )
+        .with_columns(schema.quarter_of(pl.col("date")).alias("quarter"))
+        .select(list(S["rounds"]))
+    )
     companies = pl.DataFrame(
         {
-            "company_id": ["C1", "C2", "C9"], "sector": ["IT", "B2C", "B2C"], "industry_group": ["Software", "Retail", "Retail"],
-            "industry_code": ["SaaS", "Shops", "Shops"], "verticals": [["FinTech"], [], []], "country": ["Italy", "France", "France"],
+            "company_id": ["C1", "C2", "C9"],
+            "sector": ["IT", "B2C", "B2C"],
+            "industry_group": ["Software", "Retail", "Retail"],
+            "industry_code": ["SaaS", "Shops", "Shops"],
+            "verticals": [["FinTech"], [], []],
+            "country": ["Italy", "France", "France"],
             "year_founded": [2019, None, None],
         },
         schema=S["companies"],
@@ -40,37 +48,65 @@ def make_tables() -> dict[str, pl.DataFrame]:
     )
     person_rounds = pl.DataFrame(
         {
-            "person_id": ["P1", "P2", "P1", "P1"], "round_id": ["R1", "R2", "R3", "R4"],
+            "person_id": ["P1", "P2", "P1", "P1"],
+            "round_id": ["R1", "R2", "R3", "R4"],
             "date": [date(2021, 3, 10), date(2022, 1, 1), date(2022, 5, 2), date(2023, 6, 1)],
-            "entity_id": ["O1", "A2", "O1", "O1"], "org_id": ["O1", None, "O1", "O1"],
-            "is_angel": [False, True, False, False], "is_lead": [True, False, False, False],
+            "entity_id": ["O1", "A2", "O1", "O1"],
+            "org_id": ["O1", None, "O1", "O1"],
+            "is_angel": [False, True, False, False],
+            "is_lead": [True, False, False, False],
         },
         schema=S["person_rounds"],
     )
     org_rounds = pl.DataFrame(
-        {"org_id": ["O1", "O1", "O1", "O1"], "round_id": ["R1", "R2", "R3", "R4"],
-         "date": [date(2021, 3, 10), date(2022, 1, 1), date(2022, 5, 2), date(2023, 6, 1)],
-         "fund_ids": [["F1"], [], [], ["F1"]], "is_lead": [True, False, False, True]},
+        {
+            "org_id": ["O1", "O1", "O1", "O1"],
+            "round_id": ["R1", "R2", "R3", "R4"],
+            "date": [date(2021, 3, 10), date(2022, 1, 1), date(2022, 5, 2), date(2023, 6, 1)],
+            "fund_ids": [["F1"], [], [], ["F1"]],
+            "is_lead": [True, False, False, True],
+        },
         schema=S["org_rounds"],
     )
     affiliations = pl.DataFrame(
-        {"person_id": ["P1", "P1"], "org_id": ["O1", "O1"], "start_year": [2015, None],
-         "end_year": [None, None], "date_quality": ["declared", "undated"], "role": ["Principal", "Partner"]},
+        {
+            "person_id": ["P1", "P1"],
+            "org_id": ["O1", "O1"],
+            "start_year": [2015, None],
+            "end_year": [None, None],
+            "date_quality": ["declared", "undated"],
+            "role": ["Principal", "Partner"],
+        },
         schema=S["affiliations"],
     )
     org_years = pl.DataFrame(
-        {"org_id": ["O1", "O1", "O1"], "year": [2021, 2022, 2023], "n_investments": [10, 14, 20],
-         "median_round_amount": [1.5, 2.0, 2.0]},
+        {
+            "org_id": ["O1", "O1", "O1"],
+            "year": [2021, 2022, 2023],
+            "n_investments": [10, 14, 20],
+            "median_round_amount": [1.5, 2.0, 2.0],
+        },
         schema=S["org_years"],
     )
     startups = pl.DataFrame(
-        {"round_id": ["R1", "R2", "R3", "R4"], "path": ["first", "first", "other", "non_vc"], "team_size": [2, None, 3, 1],
-         "team_experience": [0.1, None, 0.4, -0.5], "team_women": [True, None, False, False]},
+        {
+            "round_id": ["R1", "R2", "R3", "R4"],
+            "path": ["first", "first", "other", "non_vc"],
+            "team_size": [2, None, 3, 1],
+            "team_experience": [0.1, None, 0.4, -0.5],
+            "team_women": [True, None, False, False],
+        },
         schema=S["startups"],
     )
     return {
-        "rounds": rounds, "companies": companies, "people": people, "orgs": orgs,
-        "person_rounds": person_rounds, "org_rounds": org_rounds, "affiliations": affiliations, "org_years": org_years,
+        "rounds": rounds,
+        "companies": companies,
+        "people": people,
+        "orgs": orgs,
+        "person_rounds": person_rounds,
+        "org_rounds": org_rounds,
+        "affiliations": affiliations,
+        "org_years": org_years,
         "startups": startups,
     }
 
@@ -87,25 +123,48 @@ def make_random_tables(seed: int = 0) -> dict[str, pl.DataFrame]:
     rng = np.random.default_rng(seed)
     groups, countries = ["A", "B", "C", "D"], ["Italy", "France", "Spain"]
     n_comp, n_rounds, n_people, n_orgs = 80, 400, 30, 6
-    companies = pl.DataFrame({
-        "company_id": [f"C{i}" for i in range(n_comp)], "sector": ["X"] * n_comp,
-        "industry_group": rng.choice(groups, n_comp).tolist(), "industry_code": ["x"] * n_comp,
-        "verticals": [[] for _ in range(n_comp)], "country": rng.choice(countries, n_comp).tolist(),
-        "year_founded": rng.integers(2012, 2018, n_comp).tolist(),
-    }, schema=S["companies"])
+    companies = pl.DataFrame(
+        {
+            "company_id": [f"C{i}" for i in range(n_comp)],
+            "sector": ["X"] * n_comp,
+            "industry_group": rng.choice(groups, n_comp).tolist(),
+            "industry_code": ["x"] * n_comp,
+            "verticals": [[] for _ in range(n_comp)],
+            "country": rng.choice(countries, n_comp).tolist(),
+            "year_founded": rng.integers(2012, 2018, n_comp).tolist(),
+        },
+        schema=S["companies"],
+    )
     days = rng.integers(0, (date(2024, 12, 31) - date(2018, 1, 2)).days, n_rounds)
     dates = [date(2018, 1, 2) + timedelta(days=int(d)) for d in days]
     dates = [d + timedelta(days=1) if (d.month, d.day) == (1, 1) else d for d in dates]
     amounts = np.round(rng.lognormal(1.0, 1.0, n_rounds), 2)
-    rounds = pl.DataFrame({
-        "round_id": [f"R{i}" for i in range(n_rounds)], "company_id": rng.choice(companies["company_id"].to_list(), n_rounds).tolist(),
-        "date": dates, "stage": rng.choice(["Seed", "Early", "Later"], n_rounds).tolist(),
-        "amount": [None if rng.random() < 0.2 else float(a) for a in amounts], "date_quality": ["declared"] * n_rounds,
-    }, schema_overrides={"amount": pl.Float64}).with_columns(schema.quarter_of(pl.col("date")).alias("quarter")).select(list(S["rounds"]))
-    group_of = dict(zip(companies["company_id"], companies["industry_group"]))
+    rounds = (
+        pl.DataFrame(
+            {
+                "round_id": [f"R{i}" for i in range(n_rounds)],
+                "company_id": rng.choice(companies["company_id"].to_list(), n_rounds).tolist(),
+                "date": dates,
+                "stage": rng.choice(["Seed", "Early", "Later"], n_rounds).tolist(),
+                "amount": [None if rng.random() < 0.2 else float(a) for a in amounts],
+                "date_quality": ["declared"] * n_rounds,
+            },
+            schema_overrides={"amount": pl.Float64},
+        )
+        .with_columns(schema.quarter_of(pl.col("date")).alias("quarter"))
+        .select(list(S["rounds"]))
+    )
+    group_of = dict(zip(companies["company_id"], companies["industry_group"], strict=True))
     round_group = np.array([group_of[c] for c in rounds["company_id"]])
-    orgs = pl.DataFrame({"org_id": [f"O{i}" for i in range(n_orgs)], "org_type": ["Venture Capital"] * n_orgs,
-                         "org_category": ["Venture Capital"] * n_orgs, "year_founded": [2010] * n_orgs}, schema=S["orgs"])
+    orgs = pl.DataFrame(
+        {
+            "org_id": [f"O{i}" for i in range(n_orgs)],
+            "org_type": ["Venture Capital"] * n_orgs,
+            "org_category": ["Venture Capital"] * n_orgs,
+            "year_founded": [2010] * n_orgs,
+        },
+        schema=S["orgs"],
+    )
     pr_rows = []
     for p in range(n_people):
         taste, angel = groups[p % 4], p >= 25
@@ -116,35 +175,75 @@ def make_random_tables(seed: int = 0) -> dict[str, pl.DataFrame]:
             pr_rows.append((f"P{p}", f"R{r}", dates[r], f"A{p}" if angel else org, org, angel, False))
     person_rounds = pl.DataFrame(pr_rows, schema=S["person_rounds"], orient="row")
     funds = person_rounds.drop_nulls("org_id").select("org_id", "round_id").unique()
-    extra = pl.DataFrame({"org_id": [f"O{o}" for o in range(n_orgs) for _ in range(30)],
-                          "round_id": [f"R{r}" for _ in range(n_orgs) for r in rng.choice(n_rounds, 30, replace=False)]})
-    org_rounds = (pl.concat([funds, extra]).unique().join(rounds.select("round_id", "date"), on="round_id")
-                  .with_columns(pl.lit([], dtype=pl.List(pl.String)).alias("fund_ids"), pl.lit(False).alias("is_lead"))
-                  .select(list(S["org_rounds"])).sort("org_id", "round_id"))
+    extra = pl.DataFrame(
+        {
+            "org_id": [f"O{o}" for o in range(n_orgs) for _ in range(30)],
+            "round_id": [f"R{r}" for _ in range(n_orgs) for r in rng.choice(n_rounds, 30, replace=False)],
+        }
+    )
+    org_rounds = (
+        pl.concat([funds, extra])
+        .unique()
+        .join(rounds.select("round_id", "date"), on="round_id")
+        .with_columns(pl.lit([], dtype=pl.List(pl.String)).alias("fund_ids"), pl.lit(False).alias("is_lead"))
+        .select(list(S["org_rounds"]))
+        .sort("org_id", "round_id")
+    )
     vc = [f"P{p}" for p in range(25)]
-    affiliations = pl.DataFrame({"person_id": vc, "org_id": [f"O{p % n_orgs}" for p in range(25)], "start_year": [2015] * 25,
-                                 "end_year": [None] * 25, "date_quality": ["declared"] * 25, "role": ["Partner"] * 25},
-                                schema=S["affiliations"])
+    affiliations = pl.DataFrame(
+        {
+            "person_id": vc,
+            "org_id": [f"O{p % n_orgs}" for p in range(25)],
+            "start_year": [2015] * 25,
+            "end_year": [None] * 25,
+            "date_quality": ["declared"] * 25,
+            "role": ["Partner"] * 25,
+        },
+        schema=S["affiliations"],
+    )
     org_years = (
         org_rounds.join(rounds.select("round_id", "amount"), on="round_id")
         .join(pl.DataFrame({"year": list(range(2018, 2025))}), how="cross")
         .filter(pl.col("date").dt.year() <= pl.col("year"))
-        .group_by("org_id", "year").agg(pl.len().cast(pl.Int64).alias("n_investments"), pl.col("amount").median().alias("median_round_amount"))
-        .select(list(S["org_years"])).sort("org_id", "year")
+        .group_by("org_id", "year")
+        .agg(pl.len().cast(pl.Int64).alias("n_investments"), pl.col("amount").median().alias("median_round_amount"))
+        .select(list(S["org_years"]))
+        .sort("org_id", "year")
     )
-    counts = person_rounds.group_by("person_id").agg(pl.col("is_angel").sum().cast(pl.Int64).alias("n_angel_rounds"),
-                                                     (~pl.col("is_angel")).sum().cast(pl.Int64).alias("n_other_rounds"))
-    people = pl.DataFrame({"person_id": [f"P{p}" for p in range(n_people)]}).join(counts, on="person_id").select(list(S["people"]))
+    counts = person_rounds.group_by("person_id").agg(
+        pl.col("is_angel").sum().cast(pl.Int64).alias("n_angel_rounds"),
+        (~pl.col("is_angel")).sum().cast(pl.Int64).alias("n_other_rounds"),
+    )
+    people = (
+        pl.DataFrame({"person_id": [f"P{p}" for p in range(n_people)]})
+        .join(counts, on="person_id")
+        .select(list(S["people"]))
+    )
     size = rng.integers(1, 8, n_rounds)
-    startups = pl.DataFrame({
-        "round_id": rounds["round_id"], "path": rng.choice(list(schema.PATHS), n_rounds).tolist(),
-        "team_size": [None if rng.random() < 0.1 else int(x) for x in size],
-        "team_experience": np.round(rng.normal(0, 1, n_rounds), 3).tolist(),
-        "team_women": (rng.random(n_rounds) < 0.3).tolist(),
-    }, schema=S["startups"]).with_columns(
-        pl.when(pl.col("team_size").is_null()).then(None).otherwise(pl.col(c)).alias(c) for c in ("team_experience", "team_women"))
-    t = {"rounds": rounds, "companies": companies, "people": people, "orgs": orgs, "person_rounds": person_rounds,
-         "org_rounds": org_rounds, "affiliations": affiliations, "org_years": org_years, "startups": startups}
+    startups = pl.DataFrame(
+        {
+            "round_id": rounds["round_id"],
+            "path": rng.choice(list(schema.PATHS), n_rounds).tolist(),
+            "team_size": [None if rng.random() < 0.1 else int(x) for x in size],
+            "team_experience": np.round(rng.normal(0, 1, n_rounds), 3).tolist(),
+            "team_women": (rng.random(n_rounds) < 0.3).tolist(),
+        },
+        schema=S["startups"],
+    ).with_columns(
+        pl.when(pl.col("team_size").is_null()).then(None).otherwise(pl.col(c)).alias(c)
+        for c in ("team_experience", "team_women")
+    )
+    t = {
+        "rounds": rounds,
+        "companies": companies,
+        "people": people,
+        "orgs": orgs,
+        "person_rounds": person_rounds,
+        "org_rounds": org_rounds,
+        "affiliations": affiliations,
+        "org_years": org_years,
+        "startups": startups,
+    }
     schema.validate(t)
     return t
 
@@ -152,13 +251,31 @@ def make_random_tables(seed: int = 0) -> dict[str, pl.DataFrame]:
 def _random_pipeline() -> dict:
     from pipeline.config import apply_override, load_pipeline_config
 
-    return apply_override(load_pipeline_config(), {
-        "windows": {"W1": {"T": 2022, "start": "2022-01-01", "end": "2023-12-31"},
-                    "W2": {"T": 2024, "start": "2024-01-01", "end": "2024-12-31"}},
-        "events": {"past_years": 3, "validation_months": [7, 8, 9, 10, 11, 12], "min_history": 1, "exclude_jan1_rounds": True},
-        "candidates": {"eval_sampler": {"n_negatives": 8, "seed": 0}, "train_sampler": {"n_negatives": 8, "hard_share": None, "seed": 0}},
-        "evaluation": {"bootstrap": 100, "seed": 0},
-    })
+    return apply_override(
+        load_pipeline_config(),
+        {
+            "windows": {
+                "W1": {"T": 2022, "start": "2022-01-01", "end": "2023-12-31"},
+                "W2": {"T": 2024, "start": "2024-01-01", "end": "2024-12-31"},
+            },
+            "events": {
+                "past_years": 3,
+                "validation_months": [7, 8, 9, 10, 11, 12],
+                "min_history": 1,
+                "exclude_jan1_rounds": True,
+            },
+            "candidates": {"eval_sampler": {"n_negatives": 8}, "train_sampler": {"n_negatives": 8, "hard_share": None}},
+            "evaluation": {"bootstrap": 100},
+            "models": {
+                "LightGBM": {
+                    "params": {"min_data_in_leaf": 1},
+                    "grid": {"n_estimators": [10], "num_leaves": [7]},
+                    "quick": {"n_estimators": [5], "num_leaves": [3]},
+                },
+                "MoE": {"grid": {"l2_theta": [1.0]}, "quick": {"l2_theta": [10.0]}},
+            },
+        },
+    )
 
 
 #: The real configuration with windows, splits and samplers fitted to :func:`make_random_tables`.

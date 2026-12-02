@@ -1,4 +1,3 @@
-
 from pipeline import store
 from pipeline.config import apply_override
 from synthetic import make_tables
@@ -12,6 +11,7 @@ def test_built_once_then_read_back(tmp_path, monkeypatch):
 
     def no_rebuild(p):
         raise AssertionError("rebuilt instead of read")
+
     monkeypatch.setattr(store, "load_tables", no_rebuild)
     tables2, events2, pf2 = store.load_common(PIPELINE, tmp_path)
     assert events2.equals(events) and pf2.equals(pf) and events.height > 0

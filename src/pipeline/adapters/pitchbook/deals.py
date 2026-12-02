@@ -13,9 +13,9 @@ from collections.abc import Collection
 
 import polars as pl
 
-from pipeline.config import PanelConfig, PanelRules
 from pipeline.common.expressions import MISSING_TOKENS, nullify, parse_date
 from pipeline.common.io import read_raw, to_num
+from pipeline.config import PanelConfig, PanelRules
 
 #: The deal columns read for this pipeline.
 DEAL_COLUMNS = [
@@ -75,9 +75,9 @@ def investor_participations(cfg: PanelConfig, rules: PanelRules, *, timed: bool)
         .with_columns(parse_date(pl.col("DealDate")).dt.year().alias("year"), to_num("DealSize"))
         .drop_nulls("year")
     )
-    history = nullify(
-        read_raw(cfg, "DealInvestorRelation", ["DealID", "InvestorID"]), MISSING_TOKENS
-    ).join(dated.select("DealID", "year", "DealSize"), on="DealID", how="inner")
+    history = nullify(read_raw(cfg, "DealInvestorRelation", ["DealID", "InvestorID"]), MISSING_TOKENS).join(
+        dated.select("DealID", "year", "DealSize"), on="DealID", how="inner"
+    )
     # For each (investor, year in which it invested), the values cumulated up to
     # and including that year. The median size stands in for the declared measure,
     # which is the closest thing the extraction can rebuild.
@@ -131,9 +131,7 @@ def read_deals(cfg: PanelConfig) -> pl.DataFrame:
         parse_date(pl.col("DealDate")).alias("DealDate"),
         to_num("DealSize"),
     )
-    companies = nullify(
-        read_raw(cfg, "Company", COMPANY_REPAIR_COLUMNS), MISSING_TOKENS
-    ).with_columns(
+    companies = nullify(read_raw(cfg, "Company", COMPANY_REPAIR_COLUMNS), MISSING_TOKENS).with_columns(
         pl.col("YearFounded").cast(pl.Int64, strict=False),
         parse_date(pl.col("OwnershipStatusDate")).alias("OwnershipStatusDate"),
     )
@@ -224,9 +222,7 @@ def repair_deal_dates(
         )
 
     if 4 in steps:
-        deals = deals.sort(["CompanyID", "DealNo"]).with_columns(
-            pl.col("DealDate").dt.year().alias("_year")
-        )
+        deals = deals.sort(["CompanyID", "DealNo"]).with_columns(pl.col("DealDate").dt.year().alias("_year"))
         undated = pl.col("_year").is_null()
         deals = deals.with_columns(
             # The nearest dated round before and after, skipping the undated ones.
@@ -242,9 +238,7 @@ def repair_deal_dates(
         )
         # Evenly spaced inside the gap: L + (R - L) * i / (k + 1), rounded. With one
         # round in the gap it is the midpoint of the two bounds.
-        step = (pl.col("_after") - pl.col("_before")) * pl.col("_position") / (
-            pl.col("_how_many") + 1
-        )
+        step = (pl.col("_after") - pl.col("_before")) * pl.col("_position") / (pl.col("_how_many") + 1)
         estimate = (pl.col("_before") + step + 0.5).floor().cast(pl.Int64)
         deals = deals.with_columns(
             pl.when(undated & pl.col("_before").is_not_null() & pl.col("_after").is_not_null())
@@ -272,13 +266,9 @@ def companies_losing_rounds(deals: pl.DataFrame, rules: PanelRules) -> pl.DataFr
         .agg(
             pl.len().alias("rounds"),
             undated.sum().alias("rounds_without_date"),
-            (undated & pl.col("DealType").is_in(rules.venture_types))
-            .sum()
-            .alias("venture_rounds_without_date"),
+            (undated & pl.col("DealType").is_in(rules.venture_types)).sum().alias("venture_rounds_without_date"),
         )
         .filter(pl.col("rounds_without_date") > 0)
         .with_columns((pl.col("rounds_without_date") == pl.col("rounds")).alias("loses_all"))
         .sort("CompanyID")
     )
-
-

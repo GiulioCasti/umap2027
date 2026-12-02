@@ -30,8 +30,19 @@ from pipeline.histories import represented_org
 S, D, I, B = pl.String, pl.Date, pl.Int64, pl.Boolean
 
 EVENTS_SCHEMA: dict[str, pl.DataType] = {
-    "event_id": S, "window": S, "split": S, "person_id": S, "round_id": S, "company_id": S,
-    "t": D, "cut": D, "quarter": S, "entity_id": S, "org_id": S, "is_angel": B, "n_history": I,
+    "event_id": S,
+    "window": S,
+    "split": S,
+    "person_id": S,
+    "round_id": S,
+    "company_id": S,
+    "t": D,
+    "cut": D,
+    "quarter": S,
+    "entity_id": S,
+    "org_id": S,
+    "is_angel": B,
+    "n_history": I,
 }
 SPLITS = ("train", "val", "test")
 
@@ -51,8 +62,10 @@ def new_investments(tables: dict[str, pl.DataFrame]) -> pl.DataFrame:
     company = tables["rounds"].select("round_id", "company_id", "quarter", "date_quality")
     pr = tables["person_rounds"].join(company, on="round_id")
     first_person = pr.group_by("person_id", "company_id").agg(pl.col("date").min().alias("_first_person"))
-    entity_rounds = tables["org_rounds"].join(company, on="round_id").select(
-        pl.col("org_id").alias("entity_id"), "company_id", "date"
+    entity_rounds = (
+        tables["org_rounds"]
+        .join(company, on="round_id")
+        .select(pl.col("org_id").alias("entity_id"), "company_id", "date")
     )
     first_entity = entity_rounds.group_by("entity_id", "company_id").agg(pl.col("date").min().alias("_first_entity"))
     return (
@@ -84,7 +97,9 @@ def assign_windows(new: pl.DataFrame, pipeline: dict[str, Any]) -> pl.DataFrame:
         year = pl.col("date").dt.year()
         before = new.filter(year.is_between(T - years, T - 1)).with_columns(
             pl.when((year == T - 1) & pl.col("date").dt.month().is_in(val_months))
-            .then(pl.lit("val")).otherwise(pl.lit("train")).alias("split"),
+            .then(pl.lit("val"))
+            .otherwise(pl.lit("train"))
+            .alias("split"),
         )
         parts.append(pl.concat([test, before]).with_columns(pl.lit(name).alias("window")))
     return pl.concat(parts).with_columns(pl.col("date").dt.truncate("1q").alias("cut"))
@@ -119,8 +134,18 @@ def select_events(rows: pl.DataFrame, pipeline: dict[str, Any]) -> pl.DataFrame:
         ev = ev.filter(pl.col("date_quality") == "declared")
     ev = ev.select(
         pl.format("{}|{}|{}", "window", "person_id", "round_id").alias("event_id"),
-        "window", "split", "person_id", "round_id", "company_id",
-        pl.col("date").alias("t"), "cut", "quarter", "entity_id", "org_id", "is_angel", "n_history",
+        "window",
+        "split",
+        "person_id",
+        "round_id",
+        "company_id",
+        pl.col("date").alias("t"),
+        "cut",
+        "quarter",
+        "entity_id",
+        "org_id",
+        "is_angel",
+        "n_history",
     ).sort("window", "split", "t", "event_id")
     check_events(ev)
     return ev
@@ -140,7 +165,11 @@ def check_events(events: pl.DataFrame) -> None:
 
     :raises ValueError: On any violation.
     """
-    errors = [f"{c}: missing or {events.schema.get(c)} instead of {t}" for c, t in EVENTS_SCHEMA.items() if events.schema.get(c) != t]
+    errors = [
+        f"{c}: missing or {events.schema.get(c)} instead of {t}"
+        for c, t in EVENTS_SCHEMA.items()
+        if events.schema.get(c) != t
+    ]
     if errors:
         raise ValueError("events: " + "; ".join(errors))
     checks = {
@@ -170,9 +199,16 @@ def history_band(col: str = "n_history") -> pl.Expr:
 def with_investor_type(events: pl.DataFrame, orgs: pl.DataFrame) -> pl.DataFrame:
     """Add ``investor_type``: "Angel (individual)" for an angel event, else the org's category
     (where "Angel" means an angel group or network, an org)."""
-    return events.join(orgs.select("org_id", "org_category"), on="org_id", how="left").with_columns(
-        pl.when(pl.col("is_angel")).then(pl.lit("Angel (individual)")).otherwise(pl.col("org_category")).alias("investor_type")
-    ).drop("org_category")
+    return (
+        events.join(orgs.select("org_id", "org_category"), on="org_id", how="left")
+        .with_columns(
+            pl.when(pl.col("is_angel"))
+            .then(pl.lit("Angel (individual)"))
+            .otherwise(pl.col("org_category"))
+            .alias("investor_type")
+        )
+        .drop("org_category")
+    )
 
 
 def movers(events: pl.DataFrame, tables: dict[str, pl.DataFrame], pipeline: dict[str, Any]) -> pl.DataFrame:
@@ -189,16 +225,22 @@ def movers(events: pl.DataFrame, tables: dict[str, pl.DataFrame], pipeline: dict
         when ``prev_org_id`` has no round there), in the order of ``events``.
     """
     years = pipeline["histories"]["history_years"]
-    keyed = events.select("event_id", "person_id", "cut", "is_angel").with_columns(
-        represented_org(events, tables, pipeline).alias("_org")
-    ).with_columns(  # an angel is never a mover, even when org_at_t: affiliation gives it an org
-        pl.when(~pl.col("is_angel")).then(pl.col("_org")).alias("_org")
-    ).drop("is_angel").with_row_index("_row")
+    keyed = (
+        events.select("event_id", "person_id", "cut", "is_angel")
+        .with_columns(represented_org(events, tables, pipeline).alias("_org"))
+        .with_columns(  # an angel is never a mover, even when org_at_t: affiliation gives it an org
+            pl.when(~pl.col("is_angel")).then(pl.col("_org")).alias("_org")
+        )
+        .drop("is_angel")
+        .with_row_index("_row")
+    )
     start = pl.col("cut").dt.offset_by(f"-{int(years)}y") if years is not None else pl.lit(None, dtype=pl.Date)
     in_window = (pl.col("date") < pl.col("cut")) & (start.is_null() | (pl.col("date") >= start))
-    past = keyed.drop_nulls("_org").join(
-        tables["person_rounds"].select("person_id", "date", "org_id").drop_nulls("org_id"), on="person_id"
-    ).filter(pl.col("date") < pl.col("cut"))
+    past = (
+        keyed.drop_nulls("_org")
+        .join(tables["person_rounds"].select("person_id", "date", "org_id").drop_nulls("org_id"), on="person_id")
+        .filter(pl.col("date") < pl.col("cut"))
+    )
     stayed = past.filter(pl.col("org_id") == pl.col("_org"))["_row"].unique()
     prev = (
         past.filter(in_window, pl.col("org_id") != pl.col("_org"), ~pl.col("_row").is_in(stayed.implode()))
@@ -210,8 +252,11 @@ def movers(events: pl.DataFrame, tables: dict[str, pl.DataFrame], pipeline: dict
     shared = (
         prev.join(org_rounds, left_on="prev_org_id", right_on="org_id")
         .filter(in_window)
-        .join(org_rounds.select(pl.col("org_id").alias("_org"), "round_id", pl.lit(True).alias("_both")),
-              on=["_org", "round_id"], how="left")
+        .join(
+            org_rounds.select(pl.col("org_id").alias("_org"), "round_id", pl.lit(True).alias("_both")),
+            on=["_org", "round_id"],
+            how="left",
+        )
         .group_by("_row")
         .agg(pl.col("_both").fill_null(False).mean().alias("prev_shared"))
     )

@@ -2,8 +2,8 @@ import numpy as np
 import polars as pl
 import pytest
 
-from pipeline import events as E
 from pipeline import evaluation as V
+from pipeline import events as E
 from pipeline.features.event import event_features
 from pipeline.features.match import attributes
 from pipeline.models.base import SourceWeighted
@@ -102,21 +102,25 @@ def test_moe_needs_training_events(d):
 @pytest.mark.parametrize("active", [("org",), ("org", "network")])
 def test_moe_event_without_available_source(d, active):
     m = MoE()
-    m.fit(d[("W1", "train")], None, active)               # angels have no org: with ("org",) no source is left
+    m.fit(d[("W1", "train")], None, active)  # angels have no org: with ("org",) no source is left
     val = d[("W1", "val")]
     w = m.source_weights(val)
-    assert not np.isnan(w.select(W).to_numpy()).any() and (w.select(pl.sum_horizontal(W)).to_series() - 1).abs().max() < 1e-9
+    assert (
+        not np.isnan(w.select(W).to_numpy()).any()
+        and (w.select(pl.sum_horizontal(W)).to_series() - 1).abs().max() < 1e-9
+    )
     assert np.isfinite(V.evaluate(m, val)["position"].to_numpy()).all()
 
 
 def test_betas_ignore_masked_events():
     from pipeline.models.moe import fit_betas
+
     betas = np.array([0.5, 1.0, 2.0])
     # one source, two events; log-likelihood beta*C - L: event 0 -> [-9.5, 0, 2], event 1 -> [0.5, -4, -7]
     C = np.array([[1.0], [1.0]])
-    L = np.array([[[10.0, 1.0, 0.0]], [[0.0, 5.0, 9.0]]])   # ll = beta*C - L
-    assert fit_betas(C, L, np.array([[True], [True]]), betas) == [1]       # summed: [-9, -4, -5] -> beta 1
-    assert fit_betas(C, L, np.array([[True], [False]]), betas) == [2]      # event 1 masked: only event 0 counts -> beta 2
+    L = np.array([[[10.0, 1.0, 0.0]], [[0.0, 5.0, 9.0]]])  # ll = beta*C - L
+    assert fit_betas(C, L, np.array([[True], [True]]), betas) == [1]  # summed: [-9, -4, -5] -> beta 1
+    assert fit_betas(C, L, np.array([[True], [False]]), betas) == [2]  # event 1 masked: only event 0 counts -> beta 2
 
 
 def test_moe_theta_nonnegative(fitted):
@@ -128,7 +132,12 @@ def test_moe_attribute_weights(fitted):
     assert set(a.columns) == {"source", "column", "theta"}
     per_source = a.group_by("source").len()
     k = len(attributes(RANDOM_PIPELINE))
-    assert dict(per_source.iter_rows()) == {"person": 2 * k, "org": 2 * k, "network": 2 * k, "market": k}   # decays 0 and 0.5; market none
+    assert dict(per_source.iter_rows()) == {
+        "person": 2 * k,
+        "org": 2 * k,
+        "network": 2 * k,
+        "market": k,
+    }  # decays 0 and 0.5; market none
 
 
 def test_moe_large_penalty_stays_at_start(d):
@@ -144,7 +153,8 @@ def test_moe_improves_on_start(fitted):
 
 def test_moe_gradient(d):
     from scipy.optimize import check_grad
-    m = MoE(keep_objective=True)          # keeps the training arrays: tests only
+
+    m = MoE(keep_objective=True)  # keeps the training arrays: tests only
     m.fit(d[("W1", "train")], None)
     f, x0 = m._objective, m._x
     x = x0 + np.random.default_rng(0).uniform(0, 0.1, len(x0))
@@ -155,8 +165,8 @@ def test_moe_gradient(d):
 def test_moe_frequency_encoding(d):
     m = MoE(encoding="frequency")
     m.fit(d[("W1", "train")], None)
-    assert m.categories == {}                                  # no one-hot columns
+    assert m.categories == {}  # no one-hot columns
     assert abs(sum(m.frequencies["investor_type"].values()) - 1) < 1e-9
     b = next(d[("W1", "val")].batches())
     b.person_features = b.person_features.with_columns(pl.lit("Never seen").alias("investor_type"))
-    assert m.score(b.for_scoring()).height == b.candidates.height   # unseen -> share 0
+    assert m.score(b.for_scoring()).height == b.candidates.height  # unseen -> share 0

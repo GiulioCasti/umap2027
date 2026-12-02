@@ -32,8 +32,12 @@ METRICS = {
 }
 
 
-def build_choice_data(events: pl.DataFrame, tables: dict[str, pl.DataFrame], pipeline: dict[str, Any],
-                      person_features: pl.DataFrame | None = None) -> dict[tuple[str, str], ChoiceData]:
+def build_choice_data(
+    events: pl.DataFrame,
+    tables: dict[str, pl.DataFrame],
+    pipeline: dict[str, Any],
+    person_features: pl.DataFrame | None = None,
+) -> dict[tuple[str, str], ChoiceData]:
     """``{(window, split): ChoiceData}`` for every window and split (possibly empty), sharing
     one :class:`Histories` and one ``person_features`` (built here if not given, e.g. by
     :func:`pipeline.store.load_common`)."""
@@ -41,7 +45,8 @@ def build_choice_data(events: pl.DataFrame, tables: dict[str, pl.DataFrame], pip
     pf = person_features if person_features is not None else build_person_features(events, tables, pipeline)
     return {
         (w, s): ChoiceData(events.filter(pl.col("window") == w, pl.col("split") == s), tables, pipeline, H, pf)
-        for w in pipeline["windows"] for s in SPLITS
+        for w in pipeline["windows"]
+        for s in SPLITS
     }
 
 
@@ -59,7 +64,11 @@ def positions(scores: pl.DataFrame, candidates: pl.DataFrame) -> pl.DataFrame:
     return (
         s.join(chosen, on="event_id")
         .group_by("event_id")
-        .agg((1 + (pl.col("score") > pl.col("_c")).sum() + 0.5 * ((pl.col("score") == pl.col("_c")).sum() - 1)).cast(pl.Float64).alias("position"))
+        .agg(
+            (1 + (pl.col("score") > pl.col("_c")).sum() + 0.5 * ((pl.col("score") == pl.col("_c")).sum() - 1))
+            .cast(pl.Float64)
+            .alias("position")
+        )
         .sort("event_id")
     )
 
@@ -77,7 +86,12 @@ def evaluate(model: Ranker, data: ChoiceData) -> pl.DataFrame:
 def _bootstrap(persons: pl.Series, x: pl.Series, B: int, seed: int) -> tuple[float, np.ndarray]:
     """Mean over events, and ``B`` replicates resampling people (ratio of sums)."""
     # sorted by person: group_by does not keep an order, and the replicates must not depend on it
-    g = pl.DataFrame({"p": persons, "x": x}).group_by("p").agg(pl.col("x").sum().alias("s"), pl.len().alias("n")).sort("p")
+    g = (
+        pl.DataFrame({"p": persons, "x": x})
+        .group_by("p")
+        .agg(pl.col("x").sum().alias("s"), pl.len().alias("n"))
+        .sort("p")
+    )
     s, n = g["s"].to_numpy(), g["n"].to_numpy()
     idx = np.random.default_rng(seed).integers(0, len(n), (B, len(n)))
     return float(x.mean()), s[idx].sum(1) / n[idx].sum(1)
@@ -87,7 +101,7 @@ def bootstrap_mean(values: pl.Series, persons: pl.Series, pipeline: dict[str, An
     """Mean of ``values`` over events and its standard error from the bootstrap clustered by person
     (for example the gate weights of a group of events)."""
     opts = pipeline["evaluation"]
-    mean, reps = _bootstrap(persons, values.cast(pl.Float64), opts["bootstrap"], opts["seed"])
+    mean, reps = _bootstrap(persons, values.cast(pl.Float64), opts["bootstrap"], pipeline["seeds"]["bootstrap"])
     return mean, float(reps.std())
 
 
@@ -97,7 +111,7 @@ def metrics(pos: pl.DataFrame, pipeline: dict[str, Any]) -> pl.DataFrame:
     rows = []
     for name, f in METRICS.items():
         x = f(pos["position"])
-        mean, reps = _bootstrap(pos["person_id"], x, opts["bootstrap"], opts["seed"])
+        mean, reps = _bootstrap(pos["person_id"], x, opts["bootstrap"], pipeline["seeds"]["bootstrap"])
         rows.append((name, mean, float(reps.std()), float(x.std())))
     return pl.DataFrame(rows, schema=["metric", "mean", "se", "std_events"], orient="row")
 
@@ -113,7 +127,9 @@ def compare(pos_a: pl.DataFrame, pos_b: pl.DataFrame, pipeline: dict[str, Any]) 
     opts = pipeline["evaluation"]
     rows = []
     for name, f in METRICS.items():
-        mean, reps = _bootstrap(j["person_id"], f(j["position"]) - f(j["_b"]), opts["bootstrap"], opts["seed"])
+        mean, reps = _bootstrap(
+            j["person_id"], f(j["position"]) - f(j["_b"]), opts["bootstrap"], pipeline["seeds"]["bootstrap"]
+        )
         lo, hi = np.percentile(reps, [2.5, 97.5])
         rows.append((name, mean, float(lo), float(hi)))
     return pl.DataFrame(rows, schema=["metric", "diff", "ci_low", "ci_high"], orient="row")
@@ -129,8 +145,9 @@ def _checked(data: dict[tuple[str, str], ChoiceData], window: str) -> tuple[Choi
     return train, val, test
 
 
-def validate(model: Ranker, data: dict[tuple[str, str], ChoiceData], window: str,
-             active_sources: tuple[str, ...] | None = None) -> pl.DataFrame:
+def validate(
+    model: Ranker, data: dict[tuple[str, str], ChoiceData], window: str, active_sources: tuple[str, ...] | None = None
+) -> pl.DataFrame:
     """Fit on the window's train only and score its validation events: the set on which
     settings, variants and hyper-parameters are chosen. The test stays for :func:`run`.
 
@@ -143,8 +160,13 @@ def validate(model: Ranker, data: dict[tuple[str, str], ChoiceData], window: str
     return evaluate(model, val)
 
 
-def run(model: Ranker, data: dict[tuple[str, str], ChoiceData], window: str,
-        active_sources: tuple[str, ...] | None = None, refit: bool = True) -> pl.DataFrame:
+def run(
+    model: Ranker,
+    data: dict[tuple[str, str], ChoiceData],
+    window: str,
+    active_sources: tuple[str, ...] | None = None,
+    refit: bool = True,
+) -> pl.DataFrame:
     """Fit on the window's train (val for early stopping / settings), refit on train + val, score the test.
 
     The leakage checks (:func:`pipeline.checks.run_checks`) run first, once per window
@@ -167,5 +189,12 @@ def save_run(name: str, pos: pl.DataFrame, pipeline: dict[str, Any], root: Path 
     out = (PROJECT_ROOT / "results" if root is None else Path(root)) / name
     out.mkdir(parents=True, exist_ok=True)
     pos.write_parquet(out / "positions.parquet")
-    (out / "config.yaml").write_text(yaml.safe_dump({"run": {"name": name, **info}, "pipeline": pipeline}, sort_keys=False, allow_unicode=True, default_flow_style=None))
+    (out / "config.yaml").write_text(
+        yaml.safe_dump(
+            {"run": {"name": name, **info}, "pipeline": pipeline},
+            sort_keys=False,
+            allow_unicode=True,
+            default_flow_style=None,
+        )
+    )
     return out

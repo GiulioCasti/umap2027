@@ -1,10 +1,200 @@
-# pipeline
+# Chi decide l'investimento: persona, fondo o rete?
 
-Pipeline che trasforma i dati PitchBook in eventi di scelta (persona, candidati del trimestre, storie per fonte) per i modelli del paper UMAP 2027. Specifica: `HANDOFF.md`.
+Codice della pipeline e degli esperimenti per un articolo a UMAP 2027.
+
+**Domanda.** Quanto è autonoma dal fondo e dalla rete di co-investitori la persona che investe
+(partner VC o angel)?
+
+**Compito.** Ogni nuovo investimento di una persona in un'azienda è una scelta tra i round VC
+dello stesso trimestre (500 candidati per evento: il round scelto e 499 estratti a caso). Un
+modello ordina i candidati usando le storie di quattro **fonti**: la **persona**, il **fondo**
+che rappresenta, la **rete** dei suoi co-investitori abituali, il **mercato**. Il modello
+principale è un **mixture of experts** con un esperto per fonte: i pesi del suo gate dicono
+quanto ogni fonte conta, per tipo d'investitore e per esperienza. LightGBM LambdaRank è il tetto
+tabellare; un naive Bayes per fonte e un punteggio casuale sono i riferimenti. Un test sui
+**mover**, le persone che investono per un fondo nuovo, controlla la lettura dei pesi.
+
+**Il tempo prima di tutto.** Tutto ciò che un modello vede ha data precedente al primo giorno
+del trimestre della scelta (`cut`); nessuna fotografia del database al momento dell'estrazione
+entra nei modelli. I controlli di leakage girano a ogni run e fermano tutto se una regola è
+violata.
+
+Il disegno completo, con le regole e i loro motivi, è in [docs/design.md](docs/design.md).
+
+## Dati
+
+La pipeline lavora su un'estrazione **PitchBook** (134.355 aziende europee, con persone,
+investitori, fondi e deal collegati; descrizione delle tabelle in [docs/dati.md](docs/dati.md)).
+Per licenza **i dati PitchBook non si possono ridistribuire**: non sono nel repository, né grezzi
+né elaborati.
+
+| Che cosa | Dove | Stato |
+|---|---|---|
+| CSV grezzi PitchBook | `data/pitchbook/` | non versionati, mai ridistribuiti |
+| Tabelle comuni (schema comune, eventi, caratteristiche della persona) | `data/processed/<chiave>/` | costruite dalla pipeline, non versionate (circa 13 MB) |
+| Risultati: posizioni per evento e configurazione di ogni run | `results/` | non versionati |
+
+La **chiave** delle tabelle comuni è un hash delle sezioni della configurazione e del codice che
+le costruiscono: cambiandone uno si ottiene una cartella nuova, e una copia salvata non è mai
+vecchia. Per far girare gli esperimenti su un'altra macchina basta copiare
+`data/processed/<chiave>/` con lo stesso codice e la stessa configurazione.
+
+## Struttura
 
 ```
-uv sync
-uv run jupyter lab notebooks/
+.
+├── config/
+│   ├── pipeline.yaml        # tutte le impostazioni, in ordine di passaggio: dati, eventi, candidati,
+│   │                        #   storie, feature, modelli (parametri e griglie), valutazione, seed
+│   └── rules.yaml           # regole di dominio (categorie d'investitore, riparazione delle date)
+├── docs/
+│   ├── design.md            # la specifica: passaggi, regole, regole temporali, scelte aperte
+│   ├── features.md          # tutte le feature: calcolo, distribuzioni, uso nei modelli
+│   ├── moe.md               # il MoE
+│   ├── test_mover.md        # il test sui mover
+│   └── dati.md              # le tabelle PitchBook
+├── notebooks/
+│   ├── 01_dati.ipynb        # dai CSV alle tabelle comuni, passaggio per passaggio, e i controlli
+│   └── 02_modelli.ipynb     # dai dati salvati ai risultati: riferimenti, mover, LightGBM, MoE, test
+├── scripts/
+│   └── run.py               # la riga di comando: tables, val, ablations, all, test
+├── src/pipeline/            # il pacchetto, un modulo per passaggio
+│   ├── adapters/pitchbook/  # 1  dai CSV allo schema comune (l'unico codice che legge i dati grezzi)
+│   ├── schema.py            #    lo schema comune e la sua validazione
+│   ├── events.py            # 2  eventi, split, taglio, mover
+│   ├── candidates.py        # 3  candidati e campionatori
+│   ├── histories.py         # 4  storie delle quattro fonti
+│   ├── person_features.py   # 5  caratteristiche della persona al taglio
+│   ├── features/            # 6  colonne di corrispondenza e caratteristiche dell'evento
+│   ├── models/              # 7  interfaccia, riferimenti, LightGBM, MoE
+│   ├── evaluation.py        # 7  metriche, bootstrap, validate e run
+│   ├── experiments.py       #    griglie, ablazioni, test (usate da scripts/run.py)
+│   ├── checks.py            # 8  controlli di leakage
+│   ├── store.py             #    salvataggio delle tabelle comuni
+│   └── common/, config.py   #    lettura dei CSV, configurazione
+├── tests/                   # test su dati sintetici piccoli: nessun test legge PitchBook
+├── .github/workflows/       # CI: lint, formattazione, test
+├── pyproject.toml, uv.lock  # dipendenze (uv)
+└── CLAUDE.md                # istruzioni per chi sviluppa con Claude Code
 ```
 
-I dati grezzi vanno in `data/pitchbook/` e non sono versionati.
+## Installazione
+
+Python 3.12 e [uv](https://docs.astral.sh/uv/):
+
+```bash
+uv sync --group dev      # ambiente in .venv/, con pytest, ruff e JupyterLab
+uv run pytest -q         # meno di un minuto, senza dati: verifica che l'ambiente sia completo
+```
+
+I CSV PitchBook vanno in `data/pitchbook/` (il percorso è `data_dir` in `config/pipeline.yaml`).
+
+## Come si usa
+
+Due strade per ogni passaggio, con le stesse funzioni: i **notebook** spiegano ogni regola e
+mostrano il risultato di ogni chiamata; la **riga di comando** fa girare tutto senza narrazione,
+anche su un server.
+
+| Passaggio | Notebook | Comando | Tempo, memoria |
+|---|---|---|---|
+| CSV → tabelle comuni | `01_dati.ipynb` (fino alla fine, salva le tabelle) | `scripts/run.py tables` | ~10 s, 2 GB |
+| griglie sulla validazione | `02_modelli.ipynb`, sezioni 1–4 | `scripts/run.py val` | ~2,5 h per la griglia completa, qualche GB |
+| ablazioni (senza una fonte alla volta) | — | `scripts/run.py ablations` | |
+| test, a configurazione chiusa | `02_modelli.ipynb`, sezione 5 (`ESEGUI_TEST`) | `scripts/run.py test` | |
+
+```bash
+uv run python scripts/run.py tables
+uv run python scripts/run.py val                       # tutti i modelli, W1 e W2 -> results/val/
+uv run python scripts/run.py val --models MoE --windows W1
+uv run python scripts/run.py val --quick               # griglie di un valore: prova che tutto giri
+uv run python scripts/run.py all                       # tables, val, ablations
+uv run python scripts/run.py test                      # solo quando la configurazione è decisa
+```
+
+**Varianti.** Ogni impostazione si cambia senza toccare il file, con `--override` (valori letti
+come YAML) o con un file YAML (`--override-file`). Una variante va nella sua cartella:
+
+```bash
+uv run python scripts/run.py val --override features.match.prior=market --out results/variants/market
+uv run python scripts/run.py val --models LightGBM --override seeds.models=1 --out results/variants/seed1
+```
+
+Ogni comando scrive anche quello che stampa in `log/<comando>_<data>_<ora>.log`.
+
+**Notebook.** `uv run jupyter lab`, poi `01_dati` e `02_modelli` in kernel separati (arrivano a
+qualche GB ciascuno). Vanno rieseguiti per intero dopo una modifica importante:
+
+```bash
+uv run jupyter nbconvert --to notebook --execute --inplace notebooks/01_dati.ipynb
+uv run jupyter nbconvert --to notebook --execute --inplace notebooks/02_modelli.ipynb
+```
+
+## Configurazione
+
+`config/pipeline.yaml` ha una sezione per passaggio, nell'ordine della pipeline. Le ultime tre
+governano gli esperimenti:
+
+- `models`: per ogni modello i parametri fissi (`params`), la griglia della validazione (`grid`,
+  tutte le combinazioni) e quella di `--quick`; i valori di `params` sono quelli scelti;
+- `evaluation`: le repliche del bootstrap;
+- `seeds`: un seme per i candidati (stesso campione per tutti i modelli), uno per i modelli
+  (punteggio casuale, LightGBM), uno per il bootstrap.
+
+Le sezioni che costruiscono le tabelle comuni sono marcate `[key]`: cambiarle ricostruisce le
+tabelle (pochi secondi).
+
+## Risultati
+
+```
+results/
+├── val/
+│   ├── summary.csv          # una riga per (finestra, modello): HR@10, HR@100, MRR con errore standard
+│   ├── best.yaml            # le impostazioni scelte su W1, lette da ablations e test
+│   └── W1/<run>/, W2/<run>/ # positions.parquet (posizione del round scelto per evento) + config.yaml
+├── ablations/               # stessa forma
+├── test/                    # stessa forma, con la valutazione su 500 e su tutti i candidati
+└── variants/<nome>/         # le varianti, ciascuna con la sua val/ (e ablations/, test/)
+```
+
+`config.yaml` di ogni run contiene la configurazione completa che l'ha prodotto. Due run si
+confrontano evento per evento con `pipeline.evaluation.compare` (differenza appaiata con
+bootstrap a cluster per persona).
+
+## Verifiche
+
+- **Controlli di leakage** (`src/pipeline/checks.py`), a ogni run di `validate` e `run`: nessun
+  round delle storie dal taglio in poi, il round scelto mai in una storia, nessuna informazione
+  della persona o delle feature dal taglio in poi, nessuna colonna di esito o etichetta tra
+  quelle che un modello vede.
+- **Verifiche nei notebook**: le funzioni composte (`load_tables`, `build_events`,
+  `build_person_features`) danno esattamente lo stesso risultato della catena di passaggi, e le
+  tabelle salvate sono quelle costruite passo per passo.
+- **Test** (`tests/`): ogni passaggio su dati sintetici costruiti nello schema comune, gli
+  esperimenti di principio a fine, i controlli che devono fallire se si inserisce di proposito
+  un'informazione dal futuro. Nessun test legge PitchBook.
+
+## Sviluppo
+
+```bash
+uv run pytest -q             # test
+uv run ruff check .          # lint
+uv run ruff format .         # formattazione (i notebook sono esclusi)
+```
+
+La CI (`.github/workflows/tests.yml`) fa girare lint, controllo della formattazione e test a
+ogni push e pull request.
+
+Regole per chi aggiunge codice:
+- **un dataset nuovo** = un modulo `src/pipeline/adapters/<nome>/` con `load(pipeline)` che
+  restituisce lo schema comune;
+- **un modello nuovo** = un file in `src/pipeline/models/` con `name`, `fit`, `score`, e la sua
+  voce in `models` della configurazione se ha impostazioni da scegliere;
+- **un passaggio nuovo** = una funzione del pacchetto, chiamata da sola nel notebook con la sua
+  spiegazione e un controllo;
+- **un controllo nuovo** = in `checks.py`, con il suo test;
+- codice e docstring in inglese, notebook e documentazione in italiano; Polars come base.
+
+Parte del codice di lettura e di riparazione delle date viene da
+[`tail-unica/the-future-is-not-a-feature`](https://github.com/tail-unica/the-future-is-not-a-feature)
+(`src/pipeline/common/`, `src/pipeline/adapters/pitchbook/{deals,people,team}.py`): ogni file
+copiato lo dice in testa, con gli adattamenti.

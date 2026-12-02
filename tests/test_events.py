@@ -27,7 +27,7 @@ def test_cut_quarter_person_follow_on():
         ("W1", "train", "R1"): (date(2021, 1, 1), 0),  # R1 on 2021-03-10: cut at the start of 2021Q1
         ("W1", "test", "R2"): (date(2022, 1, 1), 0),
         # R3 is a follow-on of P1 in C1: never an event.
-        ("W1", "test", "R4"): (date(2023, 4, 1), 2),   # R4 on 2023-06-01: history before 2023Q2, R1 and R3
+        ("W1", "test", "R4"): (date(2023, 4, 1), 2),  # R4 on 2023-06-01: history before 2023Q2, R1 and R3
         ("W2", "train", "R4"): (date(2023, 4, 1), 2),  # same choice, another window
     }
     assert ev["event_id"].is_unique().all()
@@ -57,7 +57,7 @@ def test_past_years():
     got = rows(E.build_events(make_tables(), p))
     assert got[("W2", "train", "R2")] == (date(2022, 1, 1), 0)
     assert got[("W2", "train", "R4")] == (date(2023, 4, 1), 2)
-    assert ("W1", "train", "R1") in got                         # 2020-21 for W1
+    assert ("W1", "train", "R1") in got  # 2020-21 for W1
 
 
 def test_history_counted_in_the_history_window():

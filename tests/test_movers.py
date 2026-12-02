@@ -20,8 +20,11 @@ PERSON_ROUNDS = [
 ]
 # O1 in R1 and R2; O2 also in R1; both in R7, after the cut.
 ORG_ROUNDS = [
-    ("O1", "R1", date(2020, 3, 1)), ("O1", "R2", date(2021, 5, 1)), ("O2", "R1", date(2020, 3, 1)),
-    ("O1", "R7", date(2022, 3, 1)), ("O2", "R7", date(2022, 3, 1)),
+    ("O1", "R1", date(2020, 3, 1)),
+    ("O1", "R2", date(2021, 5, 1)),
+    ("O2", "R1", date(2020, 3, 1)),
+    ("O1", "R7", date(2022, 3, 1)),
+    ("O2", "R7", date(2022, 3, 1)),
 ]
 EVENTS = [("E1", "P1", "O2"), ("E2", "P1", "O1"), ("E3", "P3", "O1"), ("E4", "P1", None)]
 
@@ -29,7 +32,8 @@ EVENTS = [("E1", "P1", "O2"), ("E2", "P1", "O1"), ("E3", "P3", "O1"), ("E4", "P1
 def tables(person_rounds=PERSON_ROUNDS, org_rounds=ORG_ROUNDS):
     pr = pl.DataFrame(
         [(p, r, d, "A" if o is None else o, o, o is None, False) for p, r, d, o in person_rounds],  # entity_id, org_id
-        schema=S["person_rounds"], orient="row",
+        schema=S["person_rounds"],
+        orient="row",
     )
     orr = pl.DataFrame([(o, r, d, [], False) for o, r, d in org_rounds], schema=S["org_rounds"], orient="row")
     return {"person_rounds": pr, "org_rounds": orr, "affiliations": pl.DataFrame(schema=S["affiliations"])}
@@ -38,8 +42,14 @@ def tables(person_rounds=PERSON_ROUNDS, org_rounds=ORG_ROUNDS):
 def events(rows=EVENTS):
     return pl.DataFrame(
         [(e, p, CUT, o, "A" if o is None else o, o is None) for e, p, o in rows],
-        schema={"event_id": pl.String, "person_id": pl.String, "cut": pl.Date, "org_id": pl.String,
-                "entity_id": pl.String, "is_angel": pl.Boolean},
+        schema={
+            "event_id": pl.String,
+            "person_id": pl.String,
+            "cut": pl.Date,
+            "org_id": pl.String,
+            "entity_id": pl.String,
+            "is_angel": pl.Boolean,
+        },
         orient="row",
     )
 
@@ -53,7 +63,7 @@ def test_movers():
     assert m.columns == ["event_id", "is_mover", "prev_org_id", "prev_shared"]
     assert m["event_id"].to_list() == ["E1", "E2", "E3", "E4"]
     assert rows(m) == {
-        "E1": (True, "O1", 0.5),    # O1 in R1 and R2, O2 also in R1; R6 and R7 after the cut do not count
+        "E1": (True, "O1", 0.5),  # O1 in R1 and R2, O2 also in R1; R6 and R7 after the cut do not count
         "E2": (False, None, None),  # already invested with O1
         "E3": (False, None, None),  # the round with O2 is from 2016, outside the 3 years
         "E4": (False, None, None),  # angel: no org
@@ -62,7 +72,11 @@ def test_movers():
 
 def test_movers_history_years():
     p = apply_override(PIPELINE, {"histories": {"history_years": None}})
-    assert rows(E.movers(events(), tables(), p))["E3"] == (True, "O2", 1.0)  # O2's only round before the cut, R1, has O1
+    assert rows(E.movers(events(), tables(), p))["E3"] == (
+        True,
+        "O2",
+        1.0,
+    )  # O2's only round before the cut, R1, has O1
 
 
 def test_movers_null_org():
@@ -90,10 +104,16 @@ def test_movers_angel_never_mover_with_an_affiliation():
     # rounds with O1 in the window): it would be a mover, but an angel never is
     p = apply_override(PIPELINE, {"histories": {"org_at_t": "affiliation"}})
     t = tables()
-    t["affiliations"] = pl.DataFrame([("P1", "O2", 2015, None, "declared", "Partner")], schema=S["affiliations"], orient="row")
+    t["affiliations"] = pl.DataFrame(
+        [("P1", "O2", 2015, None, "declared", "Partner")], schema=S["affiliations"], orient="row"
+    )
     assert rows(E.movers(events(), t, p))["E4"] == (False, None, None)
 
 
 def test_movers_stayer_outside_window():
     pr = PERSON_ROUNDS + [("P7", "R11", date(2015, 1, 1), "O1"), ("P7", "R12", date(2021, 1, 1), "O2")]
-    assert rows(E.movers(events([("E7", "P7", "O1")]), tables(pr), PIPELINE))["E7"] == (False, None, None)  # O1 in 2015: not new
+    assert rows(E.movers(events([("E7", "P7", "O1")]), tables(pr), PIPELINE))["E7"] == (
+        False,
+        None,
+        None,
+    )  # O1 in 2015: not new

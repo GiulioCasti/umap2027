@@ -95,8 +95,14 @@ class ChoiceData:
         ``tables`` stay whole (a graph model reads them): a model that reads them
         directly must keep to ``date < cut`` itself.
         """
-        view = ChoiceData(self.events.drop(LABEL_COLUMNS["events"]), self.tables, self.pipeline, self.histories,
-                          self.person_features, self.candidates.drop(LABEL_COLUMNS["candidates"]))
+        view = ChoiceData(
+            self.events.drop(LABEL_COLUMNS["events"]),
+            self.tables,
+            self.pipeline,
+            self.histories,
+            self.person_features,
+            self.candidates.drop(LABEL_COLUMNS["candidates"]),
+        )
         return view
 
     def sampled_batches(self) -> Iterator[ChoiceData]:

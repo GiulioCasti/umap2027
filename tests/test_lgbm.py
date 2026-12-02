@@ -1,8 +1,8 @@
 import polars as pl
 import pytest
 
-from pipeline import events as E
 from pipeline import evaluation as V
+from pipeline import events as E
 from pipeline.features.event import EVENT_CATEGORICAL, event_features
 from pipeline.models.baselines import NaiveBayes, RandomRanker, source_scores
 from pipeline.models.lgbm import LambdaRank
@@ -91,6 +91,7 @@ def test_lgbm_frame_is_float32(d):
 
 def test_frequency_encoding(d):
     from pipeline.features.event import category_frequencies, frequency_encoded
+
     ev = pl.DataFrame({"investor_type": ["VC", "VC", "Angel", None], "role_group": [None, "partner", None, None]})
     f = category_frequencies(ev)
     assert f["investor_type"] == {"VC": 0.5, "Angel": 0.25, "null": 0.25}

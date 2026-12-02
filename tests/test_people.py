@@ -112,10 +112,8 @@ def test_check_counts_both_rules(tmp_path):
     undated = pp.role_events(cfg, PEOPLE, year_rule="strict").filter(pl.col("origin") == "undated")
     strict_exp = pp.experience_events(cfg, PEOPLE, year_rule="strict")
     report = pp.check_experience_counts(cfg, strict_exp, undated=undated)
-    got = dict(zip(report["counter"], report["undated"]))
-    assert got == {"undated Positions": 3, "undated Seats": 2, "undated OtherRoles": 3} | {
-        c: None for c in COUNTERS
-    }
+    got = dict(zip(report["counter"], report["undated"], strict=True))
+    assert got == {"undated Positions": 3, "undated Seats": 2, "undated OtherRoles": 3} | {c: None for c in COUNTERS}
     # Without the undated rows the group check must fail under strict.
     try:
         pp.check_experience_counts(cfg, strict_exp)

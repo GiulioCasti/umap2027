@@ -1,8 +1,8 @@
 """The common schema: the contract between dataset adapters and the rest of the pipeline.
 
 Every adapter returns a dict ``{table name: polars DataFrame}`` with at least the
-columns and types below; extra columns are allowed (for example ``companies.text``
-when enabled). Nothing downstream of the adapter reads a raw table.
+columns and types below; extra columns are allowed. Nothing downstream of the adapter
+reads a raw table.
 """
 
 from __future__ import annotations
@@ -16,8 +16,13 @@ SCHEMA: dict[str, dict[str, pl.DataType]] = {
     # date_quality: declared | jan1 (declared on 1 January, often year only) | repaired.
     "rounds": {"round_id": S, "company_id": S, "date": D, "quarter": S, "stage": S, "amount": F, "date_quality": S},
     "companies": {
-        "company_id": S, "sector": S, "industry_group": S, "industry_code": S,
-        "verticals": pl.List(S), "country": S, "year_founded": I,
+        "company_id": S,
+        "sector": S,
+        "industry_group": S,
+        "industry_code": S,
+        "verticals": pl.List(S),
+        "country": S,
+        "year_founded": I,
     },
     # How many of the person's rounds are angel rounds and how many are for an org
     # (whole extraction: a count up to t is computed in person_features).
@@ -29,7 +34,13 @@ SCHEMA: dict[str, dict[str, pl.DataType]] = {
     # invests through a group of angels that counts as a co-investor); org_id = the
     # same when it is an institutional investor, null for an angel round.
     "person_rounds": {
-        "person_id": S, "round_id": S, "date": D, "entity_id": S, "org_id": S, "is_angel": B, "is_lead": B,
+        "person_id": S,
+        "round_id": S,
+        "date": D,
+        "entity_id": S,
+        "org_id": S,
+        "is_angel": B,
+        "is_lead": B,
     },
     "org_rounds": {"org_id": S, "round_id": S, "date": D, "fund_ids": pl.List(S), "is_lead": B},
     # A person in an org for a period. date_quality: declared | fund | undated
@@ -107,9 +118,9 @@ def validate(tables: dict[str, pl.DataFrame]) -> None:
             errors.append(f"{name}: duplicated key {key}")
 
     for child, col, parent, key in REFERENCES:
-        dangling = tables[child].filter(
-            pl.col(col).is_not_null() & ~pl.col(col).is_in(tables[parent][key].implode())
-        ).height
+        dangling = (
+            tables[child].filter(pl.col(col).is_not_null() & ~pl.col(col).is_in(tables[parent][key].implode())).height
+        )
         if dangling:
             errors.append(f"{child}.{col}: {dangling} rows not in {parent}.{key}")
 
@@ -125,13 +136,16 @@ def validate(tables: dict[str, pl.DataFrame]) -> None:
         .height,
         "people: n_angel_rounds / n_other_rounds differ from person_rounds": tables["people"]
         .join(
-            tables["person_rounds"].group_by("person_id").agg(
-                pl.col("is_angel").sum().cast(I).alias("_a"), (~pl.col("is_angel")).sum().cast(I).alias("_o")
-            ),
+            tables["person_rounds"]
+            .group_by("person_id")
+            .agg(pl.col("is_angel").sum().cast(I).alias("_a"), (~pl.col("is_angel")).sum().cast(I).alias("_o")),
             on="person_id",
             how="left",
         )
-        .filter((pl.col("n_angel_rounds") != pl.col("_a").fill_null(0)) | (pl.col("n_other_rounds") != pl.col("_o").fill_null(0)))
+        .filter(
+            (pl.col("n_angel_rounds") != pl.col("_a").fill_null(0))
+            | (pl.col("n_other_rounds") != pl.col("_o").fill_null(0))
+        )
         .height,
         "person_rounds: angel round with an org_id": tables["person_rounds"]
         .filter(pl.col("is_angel") & pl.col("org_id").is_not_null())

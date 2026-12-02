@@ -1,21 +1,25 @@
 import polars as pl
 import pytest
 
-from pipeline import events as E
 from pipeline import evaluation as V
+from pipeline import events as E
 from pipeline.config import apply_override
-from pipeline.models.base import ChoiceData, Ranker
+from pipeline.models.base import Ranker
 from pipeline.models.baselines import NaiveBayes, RandomRanker
 from test_candidates import PIPELINE as CANDIDATES_PIPELINE
 from test_candidates import tables_q2_2023
 from test_match import PIPELINE as MATCH_PIPELINE
 
-PIPELINE = apply_override(MATCH_PIPELINE, {
-    "candidates": CANDIDATES_PIPELINE["candidates"],
-    "person_features": {"role_groups": {"partner": ["Partner"]}},
-    "evaluation": {"bootstrap": 200, "seed": 0},
-    "sources": ["person", "org", "network", "market"],
-})
+PIPELINE = apply_override(
+    MATCH_PIPELINE,
+    {
+        "candidates": CANDIDATES_PIPELINE["candidates"],
+        "seeds": CANDIDATES_PIPELINE["seeds"],
+        "person_features": {"role_groups": {"partner": ["Partner"]}},
+        "evaluation": {"bootstrap": 200},
+        "sources": ["person", "org", "network", "market"],
+    },
+)
 
 
 class LatestFirst:
@@ -42,7 +46,7 @@ def data(pipeline=PIPELINE):
 def test_positions_count_half_the_ties():
     cands = pl.DataFrame({"event_id": ["e"] * 4, "round_id": list("abcd"), "is_chosen": [False, True, False, False]})
     scores = cands.select("event_id", "round_id").with_columns(pl.Series("score", [3.0, 2.0, 2.0, 1.0]))
-    assert V.positions(scores, cands)["position"].item() == 2.5   # 1 + one higher + half of one tie
+    assert V.positions(scores, cands)["position"].item() == 2.5  # 1 + one higher + half of one tie
     with pytest.raises(ValueError, match="exactly one"):
         V.positions(scores.head(3), cands)
 
@@ -58,8 +62,15 @@ def test_fake_model_runs_through_the_protocol():
     assert pos.filter(pl.col("event_id") == "W1|P1|R4")["position"].item() == 2.0
 
 
-@pytest.mark.parametrize("model", [RandomRanker(), NaiveBayes(("person",)), NaiveBayes(("market",)),
-                                   NaiveBayes(("person", "org", "network", "market"), decay=0.1)])
+@pytest.mark.parametrize(
+    "model",
+    [
+        RandomRanker(),
+        NaiveBayes(("person",)),
+        NaiveBayes(("market",)),
+        NaiveBayes(("person", "org", "network", "market"), decay=0.1),
+    ],
+)
 def test_baselines_score_every_candidate(model):
     d = data()
     model.fit(d[("W1", "train")], d[("W1", "val")], ("person", "org", "market"))
@@ -87,7 +98,9 @@ def test_metrics_and_compare():
 
 def test_all_sources_is_the_mean_of_each():
     d = data()[("W1", "test")]
-    models = [NaiveBayes((s,)) for s in ("person", "org", "network", "market")] + [NaiveBayes(("person", "org", "network", "market"))]
+    models = [NaiveBayes((s,)) for s in ("person", "org", "network", "market")] + [
+        NaiveBayes(("person", "org", "network", "market"))
+    ]
     for m in models:
         m.fit(None, None, ("person", "org", "network", "market"))
     scores = [pl.concat([m.score(x) for x in d.batches()]).sort("event_id", "round_id")["score"] for m in models]

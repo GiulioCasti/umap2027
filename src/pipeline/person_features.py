@@ -31,8 +31,14 @@ from pipeline.histories import represented_org
 S, I, F = pl.String, pl.Int64, pl.Float64
 
 FEATURES_SCHEMA: dict[str, pl.DataType] = {
-    "event_id": S, "investor_type": S, "n_past_rounds": I, "years_since_last": F,
-    "org_at_t": S, "role_group": S, "org_size": I, "org_median_round_amount": F,
+    "event_id": S,
+    "investor_type": S,
+    "n_past_rounds": I,
+    "years_since_last": F,
+    "org_at_t": S,
+    "role_group": S,
+    "org_size": I,
+    "org_median_round_amount": F,
 }
 
 
@@ -49,8 +55,11 @@ def roles(ev: pl.DataFrame, affiliations: pl.DataFrame, groups: dict[str, list[s
     rank = {g: i for i, g in enumerate(groups)}
     return (
         ev.select("event_id", "person_id", "org_at_t", "cut")
-        .join(affiliations.drop_nulls("role").drop_nulls("start_year"),
-              left_on=["person_id", "org_at_t"], right_on=["person_id", "org_id"])
+        .join(
+            affiliations.drop_nulls("role").drop_nulls("start_year"),
+            left_on=["person_id", "org_at_t"],
+            right_on=["person_id", "org_id"],
+        )
         .filter(
             pl.col("start_year") < pl.col("cut").dt.year(),
             pl.col("end_year").is_null() | (pl.col("end_year") >= pl.col("cut").dt.year()),
@@ -65,23 +74,36 @@ def roles(ev: pl.DataFrame, affiliations: pl.DataFrame, groups: dict[str, list[s
 
 def org_size(ev: pl.DataFrame, org_years: pl.DataFrame) -> pl.DataFrame:
     """The org's measures at ``cut.year - 1`` or the latest earlier year (join by year)."""
-    left = ev.select("event_id", "org_at_t", (pl.col("cut").dt.year() - 1).cast(I).alias("_year")).drop_nulls("org_at_t")
+    left = ev.select("event_id", "org_at_t", (pl.col("cut").dt.year() - 1).cast(I).alias("_year")).drop_nulls(
+        "org_at_t"
+    )
     return (
         left.sort("_year")
         .join_asof(
             org_years.rename({"org_id": "org_at_t", "year": "_org_year"}).sort("_org_year"),
-            left_on="_year", right_on="_org_year", by="org_at_t", strategy="backward", check_sortedness=False,
+            left_on="_year",
+            right_on="_org_year",
+            by="org_at_t",
+            strategy="backward",
+            check_sortedness=False,
         )
-        .select("event_id", pl.col("n_investments").alias("org_size"), pl.col("median_round_amount").alias("org_median_round_amount"), "_org_year")
+        .select(
+            "event_id",
+            pl.col("n_investments").alias("org_size"),
+            pl.col("median_round_amount").alias("org_median_round_amount"),
+            "_org_year",
+        )
     )
 
 
 def person_at_cut(events: pl.DataFrame, tables: dict[str, pl.DataFrame], pipeline: dict[str, Any]) -> pl.DataFrame:
     """``event_id``, ``person_id``, ``cut``, ``investor_type`` and ``org_at_t``
     (:func:`pipeline.histories.represented_org`, the same org as the histories)."""
-    return with_investor_type(events, tables["orgs"]).select(
-        "event_id", "person_id", "cut", "investor_type"
-    ).with_columns(represented_org(events, tables, pipeline).alias("org_at_t"))
+    return (
+        with_investor_type(events, tables["orgs"])
+        .select("event_id", "person_id", "cut", "investor_type")
+        .with_columns(represented_org(events, tables, pipeline).alias("org_at_t"))
+    )
 
 
 def past_rounds(ev: pl.DataFrame, person_rounds: pl.DataFrame) -> pl.DataFrame:
@@ -108,21 +130,28 @@ def combine(ev: pl.DataFrame, past: pl.DataFrame, role_rows: pl.DataFrame, sizes
             pl.col("n_past_rounds").fill_null(0),
             ((pl.col("cut") - pl.col("_last")).dt.total_days() / 365.25).alias("years_since_last"),
             # an org but no datable position: a group of its own, not a missing value
-            pl.when(pl.col("org_at_t").is_not_null() & pl.col("role_group").is_null()).then(pl.lit("unknown"))
-            .otherwise(pl.col("role_group")).alias("role_group"),
+            pl.when(pl.col("org_at_t").is_not_null() & pl.col("role_group").is_null())
+            .then(pl.lit("unknown"))
+            .otherwise(pl.col("role_group"))
+            .alias("role_group"),
         )
     )
     check_person_features(out)
     return out.select(list(FEATURES_SCHEMA)).sort("event_id")
 
 
-def build_person_features(events: pl.DataFrame, tables: dict[str, pl.DataFrame], pipeline: dict[str, Any]) -> pl.DataFrame:
+def build_person_features(
+    events: pl.DataFrame, tables: dict[str, pl.DataFrame], pipeline: dict[str, Any]
+) -> pl.DataFrame:
     """One row per event: :func:`person_at_cut`, :func:`past_rounds`, :func:`roles`,
     :func:`org_size`, :func:`combine`."""
     ev = person_at_cut(events, tables, pipeline)
-    return combine(ev, past_rounds(ev, tables["person_rounds"]),
-                   roles(ev, tables["affiliations"], pipeline["person_features"]["role_groups"]),
-                   org_size(ev, tables["org_years"]))
+    return combine(
+        ev,
+        past_rounds(ev, tables["person_rounds"]),
+        roles(ev, tables["affiliations"], pipeline["person_features"]["role_groups"]),
+        org_size(ev, tables["org_years"]),
+    )
 
 
 def check_person_features(features: pl.DataFrame) -> None:
@@ -132,14 +161,20 @@ def check_person_features(features: pl.DataFrame) -> None:
 
     :raises ValueError: On any violation.
     """
-    errors = [f"{c}: {features.schema.get(c)} instead of {t}" for c, t in FEATURES_SCHEMA.items() if features.schema.get(c) != t]
+    errors = [
+        f"{c}: {features.schema.get(c)} instead of {t}"
+        for c, t in FEATURES_SCHEMA.items()
+        if features.schema.get(c) != t
+    ]
     year = pl.col("cut").dt.year()
     checks = {
         "duplicated event_id": features["event_id"].is_duplicated().sum(),
         "last round not before the cut": features.filter(pl.col("_last") >= pl.col("cut")).height,
         "role started in the cut's year or later": features.filter(pl.col("start_year") >= year).height,
         "org measures of the cut's year or later": features.filter(pl.col("_org_year") >= year).height,
-        "role group without an org": features.filter(pl.col("role_group").is_not_null() & pl.col("org_at_t").is_null()).height,
+        "role group without an org": features.filter(
+            pl.col("role_group").is_not_null() & pl.col("org_at_t").is_null()
+        ).height,
     }
     errors += [f"{k} ({v} rows)" for k, v in checks.items() if v]
     if errors:

@@ -46,7 +46,9 @@ def key(pipeline: dict[str, Any]) -> str:
     return h.hexdigest()[:12]
 
 
-def load_common(pipeline: dict[str, Any], root: Path = PROCESSED_DIR) -> tuple[dict[str, pl.DataFrame], pl.DataFrame, pl.DataFrame]:
+def load_common(
+    pipeline: dict[str, Any], root: Path = PROCESSED_DIR
+) -> tuple[dict[str, pl.DataFrame], pl.DataFrame, pl.DataFrame]:
     """``tables`` (the common schema, plus the adapter's diagnostic frames prefixed ``_``),
     ``events`` and ``person_features``: read from ``root/<key>/``, or built and saved there.
 
@@ -57,14 +59,19 @@ def load_common(pipeline: dict[str, Any], root: Path = PROCESSED_DIR) -> tuple[d
         tables = load_tables(pipeline)
         common = {n: t for n, t in tables.items() if n in schema.SCHEMA}
         events = build_events(common, pipeline)
-        frames = {**{f"tables/{n}": t for n, t in tables.items()}, "events": events,
-                  "person_features": build_person_features(events, common, pipeline)}
-        tmp = folder.with_name(folder.name + ".tmp")   # written aside, renamed when complete
+        frames = {
+            **{f"tables/{n}": t for n, t in tables.items()},
+            "events": events,
+            "person_features": build_person_features(events, common, pipeline),
+        }
+        tmp = folder.with_name(folder.name + ".tmp")  # written aside, renamed when complete
         shutil.rmtree(tmp, ignore_errors=True)
         (tmp / "tables").mkdir(parents=True)
         for name, frame in frames.items():
             frame.write_parquet(tmp / f"{name}.parquet")
-        (tmp / "config.yaml").write_text(yaml.safe_dump({k: pipeline.get(k) for k in KEY_SECTIONS}, allow_unicode=True, sort_keys=False))
+        (tmp / "config.yaml").write_text(
+            yaml.safe_dump({k: pipeline.get(k) for k in KEY_SECTIONS}, allow_unicode=True, sort_keys=False)
+        )
         tmp.rename(folder)
     tables = {f.stem: pl.read_parquet(f) for f in sorted((folder / "tables").glob("*.parquet"))}
     return tables, pl.read_parquet(folder / "events.parquet"), pl.read_parquet(folder / "person_features.parquet")

@@ -1,25 +1,23 @@
 # Copied from tail-unica/the-future-is-not-a-feature, src/panel/people.py
-# Adapted for this pipeline: board/team functions of the panel removed; kept experience_events, education and their checks;
+# Adapted for this pipeline: board/team and education functions of the panel removed; kept experience_events and its check;
 # fund_affiliations and role_events extracted from experience_events, year_rule (lenient = original cascade, strict = declared dates only) added.
-"""PitchBook adapter: the people, their roles and their education, year by year.
+"""PitchBook adapter: the people and their roles, year by year.
 
 ``role_events`` dates every role of a person (positions, board seats, advisory
 roles, deals, fund affiliations): ``lenient`` with the cascade declared date ->
 founding year of the entity -> first known year of the person -> year zero,
 ``strict`` with the declared date only. ``experience_events`` counts them year by
 year. ``fund_affiliations`` dates a fund affiliation by the later of the fund's
-vintage and the person's arrival at the firm that manages it. ``education_by_year`` gives the education as
-of each year in which it changed; a degree dated in the future counts in no year.
+vintage and the person's arrival at the firm that manages it.
 """
 
 from __future__ import annotations
 
 import polars as pl
 
-from pipeline.config import PanelConfig, PanelRules
-from pipeline.common.expressions import MISSING_TOKENS, first_match, nullify, parse_date
+from pipeline.common.expressions import MISSING_TOKENS, nullify, parse_date
 from pipeline.common.io import read_raw, to_num
-
+from pipeline.config import PanelConfig
 
 #: The three groups of roles the experience index is built on, and the source
 #: table each group is counted from.
@@ -62,9 +60,7 @@ def _read_people_table(cfg: PanelConfig, ids: pl.DataFrame, table: str, columns:
     return nullify(read_raw(cfg, table, columns), MISSING_TOKENS).join(ids, on="PersonID", how="semi")
 
 
-def fund_affiliations(
-    cfg: PanelConfig, people: pl.DataFrame, *, positions: pl.DataFrame | None = None
-) -> pl.DataFrame:
+def fund_affiliations(cfg: PanelConfig, people: pl.DataFrame, *, positions: pl.DataFrame | None = None) -> pl.DataFrame:
     """The year each person became affiliated with each fund.
 
     A fund has no declared date: the affiliation cannot precede either the fund's
@@ -149,15 +145,11 @@ def role_events(cfg: PanelConfig, people: pl.DataFrame, *, year_rule: str = "len
     founding = (
         pl.concat(
             [
-                nullify(
-                    read_raw(cfg, "Company", ["CompanyID", "YearFounded"]), MISSING_TOKENS
-                ).select(
+                nullify(read_raw(cfg, "Company", ["CompanyID", "YearFounded"]), MISSING_TOKENS).select(
                     pl.col("CompanyID").alias("Entity"),
                     pl.col("YearFounded").cast(pl.Int64, strict=False).alias("Founding"),
                 ),
-                nullify(
-                    read_raw(cfg, "Investor", ["InvestorID", "YearFounded"]), MISSING_TOKENS
-                ).select(
+                nullify(read_raw(cfg, "Investor", ["InvestorID", "YearFounded"]), MISSING_TOKENS).select(
                     pl.col("InvestorID").alias("Entity"),
                     pl.col("YearFounded").cast(pl.Int64, strict=False).alias("Founding"),
                 ),
@@ -294,20 +286,15 @@ def check_experience_counts(
         between an empty and a filled counter.
     :raises ValueError: If a group does not reproduce its detail tables.
     """
-    last = (
-        experience.sort("PersonID", "year")
-        .group_by("PersonID")
-        .agg(pl.col(*COUNTERS_BY_GROUP).last())
-    )
+    last = experience.sort("PersonID", "year").group_by("PersonID").agg(pl.col(*COUNTERS_BY_GROUP).last())
     if undated is not None:
         # Undated roles of people with no dated role at all have no last row;
         # they enter with zero dated roles.
         dropped = undated.group_by("PersonID").agg(
             *[(pl.col("group") == g).sum().cast(pl.Int64).alias(f"undated_{g}") for g in COUNTERS_BY_GROUP]
         )
-        last = (
-            last.join(dropped, on="PersonID", how="full", coalesce=True)
-            .with_columns(pl.col(g).fill_null(0) + pl.col(f"undated_{g}").fill_null(0) for g in COUNTERS_BY_GROUP)
+        last = last.join(dropped, on="PersonID", how="full", coalesce=True).with_columns(
+            pl.col(g).fill_null(0) + pl.col(f"undated_{g}").fill_null(0) for g in COUNTERS_BY_GROUP
         )
     people = last.select("PersonID")
 
@@ -330,27 +317,25 @@ def check_experience_counts(
         )
     rows = rows.with_columns(pl.col("^rows_.*$").fill_null(0))
 
-    declared = nullify(
-        read_raw(cfg, "Person", ["PersonID", "FullName", *ROLE_COUNTERS]), MISSING_TOKENS
-    ).with_columns(to_num(c) for c in ROLE_COUNTERS)
-    comparison = (
-        people.join(declared, on="PersonID", how="left")
-        .join(rows, on="PersonID")
-        .join(last, on="PersonID")
+    declared = nullify(read_raw(cfg, "Person", ["PersonID", "FullName", *ROLE_COUNTERS]), MISSING_TOKENS).with_columns(
+        to_num(c) for c in ROLE_COUNTERS
     )
+    comparison = people.join(declared, on="PersonID", how="left").join(rows, on="PersonID").join(last, on="PersonID")
 
     for group, counters in COUNTERS_BY_GROUP.items():
-        wrong = comparison.filter(
-            pl.sum_horizontal([f"rows_{c}" for c in counters]) != pl.col(group)
-        ).height
+        wrong = comparison.filter(pl.sum_horizontal([f"rows_{c}" for c in counters]) != pl.col(group)).height
         if wrong:
             raise ValueError(f"{group}: {wrong} people whose last row differs from their tables")
 
     report = []
     if undated is not None:
         report.append(
-            pl.DataFrame({"counter": [f"undated {g}" for g in COUNTERS_BY_GROUP],
-                          "undated": [last[f"undated_{g}"].fill_null(0).sum() for g in COUNTERS_BY_GROUP]})
+            pl.DataFrame(
+                {
+                    "counter": [f"undated {g}" for g in COUNTERS_BY_GROUP],
+                    "undated": [last[f"undated_{g}"].fill_null(0).sum() for g in COUNTERS_BY_GROUP],
+                }
+            )
         )
     for counter in ROLE_COUNTERS:
         empty, n = pl.col(counter).is_null(), pl.col(f"rows_{counter}")
@@ -364,154 +349,3 @@ def check_experience_counts(
             )
         )
     return pl.concat(report, how="diagonal")
-
-
-def classify_studies(cfg: PanelConfig, rules: PanelRules) -> pl.DataFrame:
-    """Read the education table and classify each degree and each subject.
-
-    Where the subject is missing it is inferred from the name of the degree, and
-    only for the three cases where the name says it outright. If it is still
-    missing the field stays *null* rather than becoming "Other": the flags
-    downstream distinguish "no classifiable subject" from "a subject of no
-    particular area".
-
-    :param cfg: Pipeline paths.
-    :param rules: Domain rules; the degree and field patterns are read.
-    :return: One row per degree, with ``DegreeLevel`` and ``Field``.
-    """
-    studies = nullify(
-        read_raw(
-            cfg,
-            "PersonEducationRelation",
-            ["PersonID", "Degree", "Major_Concentration", "GraduatingYear"],
-        ),
-        MISSING_TOKENS,
-    )
-    studies = studies.with_columns(
-        first_match(rules.degree_rules, pl.col("Degree"), pl.lit("Other")).alias("DegreeLevel")
-    )
-    degree, subject = pl.col("Degree"), pl.col("Major_Concentration")
-    studies = studies.with_columns(
-        pl.when(subject.is_null() & degree.str.contains("(?i)law").fill_null(False))
-        .then(pl.lit("Law"))
-        .when(subject.is_null() & degree.str.contains("(?i)MBA").fill_null(False))
-        .then(pl.lit("Business"))
-        .when(subject.is_null() & degree.str.contains("(?i)Medicine").fill_null(False))
-        .then(pl.lit("Medicine"))
-        .otherwise(subject)
-        .alias("Major_Concentration")
-    )
-    return studies.with_columns(
-        pl.when(pl.col("Major_Concentration").is_null())
-        .then(None)
-        .otherwise(first_match(rules.field_rules, pl.col("Major_Concentration"), pl.lit("Other")))
-        .alias("Field")
-    )
-
-
-def _education_aggregate(rules: PanelRules) -> list[pl.Expr]:
-    """The aggregation of a set of degrees into one education profile.
-
-    Shared by the year-by-year table and by its check, so that the two cannot
-    describe the same person differently.
-
-    :param rules: Domain rules.
-    :return: The aggregation expressions.
-    """
-    level = (
-        pl.col("DegreeLevel")
-        .replace_strict(
-            {name: i + 1 for i, name in enumerate(rules.degree_hierarchy)}, default=None
-        )
-        .cast(pl.Int64)
-    )
-    # Guard: with no classifiable subject the flags stay null, not false. "We do
-    # not know" and "not of that area" are different things.
-    has_field = pl.col("Field").is_not_null().sum() > 0
-    return [
-        *[
-            pl.when(has_field).then(pl.col("Field").eq(value).any()).otherwise(None).alias(flag)
-            for flag, value in rules.field_flags.items()
-        ],
-        pl.col("GraduatingYear").cast(pl.Float64, strict=False).min().alias("Earliest_Year"),
-        level.max().alias("Highest_Degree"),
-    ]
-
-
-def education_by_year(
-    studies: pl.DataFrame, people: pl.DataFrame, rules: PanelRules
-) -> pl.DataFrame:
-    """The education of each person as of each year in which it changed.
-
-    For a given year only the degrees earned by then count, otherwise a master's
-    taken in 2018 would raise the education of the row of 2010. A degree with no
-    graduating year counts in every year, and one dated in the future counts in
-    none of the panel's.
-
-    Between two of a person's own years nothing changes, so only the years in
-    which something did are stored; the join by year downstream picks the most
-    recent one that is not later than the row.
-
-    :param studies: Output of :func:`classify_studies`.
-    :param people: Frame carrying the ``PersonID`` to cover.
-    :param rules: Domain rules.
-    :return: One row per (person, year), with the education as of that year.
-    """
-    degrees = studies.join(
-        people.select("PersonID").unique(), on="PersonID", how="semi"
-    ).with_columns(
-        pl.col("GraduatingYear").cast(pl.Int64, strict=False).fill_null(0).alias("degree_year")
-    )
-    points = degrees.select("PersonID", pl.col("degree_year").alias("year")).unique()
-    return (
-        points.join(degrees, on="PersonID")
-        .filter(pl.col("degree_year") <= pl.col("year"))
-        .group_by("PersonID", "year", maintain_order=True)
-        .agg(_education_aggregate(rules))
-        .sort("PersonID", "year")
-    )
-
-
-def check_education(
-    studies: pl.DataFrame, education: pl.DataFrame, people: pl.DataFrame, rules: PanelRules
-) -> int:
-    """Check the last year of each person against all of their degrees at once.
-
-    The last row of the year-by-year table holds, by construction, every degree of
-    that person whatever its year. It must therefore match the aggregation of all
-    of them, column by column: if it does not, building it by year lost or
-    duplicated something.
-
-    :param studies: Output of :func:`classify_studies`.
-    :param education: Output of :func:`education_by_year`.
-    :param people: Frame carrying the ``PersonID`` to cover.
-    :param rules: Domain rules.
-    :return: How many people have an education that changes over time.
-    :raises ValueError: If the last row does not reproduce the whole aggregation.
-    """
-    degrees = studies.join(
-        people.select("PersonID").unique(), on="PersonID", how="semi"
-    ).with_row_index("_order")
-    snapshot = (
-        degrees.sort("_order")
-        .group_by("PersonID", maintain_order=True)
-        .agg(_education_aggregate(rules))
-        .sort("PersonID")
-    )
-    last = (
-        education.sort("PersonID", "year")
-        .group_by("PersonID")
-        .agg(pl.all().exclude("year").last())
-        .sort("PersonID")
-    )
-    if not last.select(snapshot.columns).equals(snapshot):
-        different = [
-            c
-            for c in snapshot.columns[1:]
-            if snapshot.select("PersonID", c)
-            .join(last.select("PersonID", c), on="PersonID", suffix="_last")
-            .filter(pl.col(c).ne_missing(pl.col(f"{c}_last")))
-            .height
-        ]
-        raise ValueError(f"the last year does not match the whole aggregation: {different}")
-    return education.group_by("PersonID").agg(pl.len()).filter(pl.col("len") > 1).height
