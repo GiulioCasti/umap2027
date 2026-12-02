@@ -112,8 +112,13 @@ tabelle: si calcolano un trimestre o un blocco di eventi alla volta.
 ### 3. Candidati (`candidates.py`)
 
 - Tutti i round VC del trimestre della scelta, tranne gli altri round della stessa persona nel
-  trimestre e quelli delle aziende già nel suo portafoglio. Hanno tutti data ≥ `cut`, quindi
-  nessuno è in una storia.
+  trimestre, quelli delle aziende già nel suo portafoglio, e gli altri round dell'azienda scelta
+  nello stesso trimestre: sono doppioni, altre chiusure della stessa raccolta o il round
+  successivo a poche settimane, mai alternative indipendenti (0,5% delle aziende-trimestre). Hanno
+  tutti data ≥ `cut`, quindi nessuno è in una storia.
+- **Dentro il mandato** (`eval_sampler.within_mandate`, come variante): i negativi solo tra i round
+  con lo stesso stadio e paese del round scelto (`candidates.mandate`), per misurare quanto un
+  modello distingue round simili oltre a scartare quelli fuori stadio e paese.
 - **500 candidati per evento per tutti i modelli**: il round scelto + 499 negativi uniformi,
   estratti per evento con `seeds.candidates` (stesso campione per ogni modello e in ogni
   gruppo di eventi). L'addestramento usa lo stesso campione (`train_sampler`).

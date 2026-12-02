@@ -105,9 +105,22 @@ def test_metrics_by_group_split_the_same_positions():
 
 def test_groups_of_the_events():
     d = data()[("W1", "test")]
-    g = V.groups(d.events, d.tables["orgs"])
-    assert g.height == d.events.height and set(g.columns) == {"event_id", "investor_type", "history_band", "is_angel"}
-    assert g["history_band"].null_count() == 0
+    g = V.groups(d.events, d.tables)
+    assert g.height == d.events.height
+    assert set(g.columns) == {
+        "event_id",
+        "investor_type",
+        "history_band",
+        "is_angel",
+        "round_stage",
+        "is_lead",
+        "syndicate",
+    }
+    assert (
+        g["history_band"].null_count() == 0 and g["round_stage"].null_count() == 0 and g["syndicate"].null_count() == 0
+    )
+    chosen = d.events.join(d.tables["rounds"].select("round_id", "stage"), on="round_id").select("event_id", "stage")
+    assert g.join(chosen, on="event_id").select((pl.col("round_stage").cast(pl.String) == pl.col("stage")).all()).item()
 
 
 def test_validate_scores_the_validation_events():

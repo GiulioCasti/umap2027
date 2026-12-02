@@ -15,6 +15,7 @@ PIPELINE = apply_override(
     {
         "candidates": {
             "hard_definition": ["industry_group", "stage"],
+            "mandate": ["stage", "country"],
             "train_sampler": {"n_negatives": None, "hard_share": None},
             "eval_sampler": {"n_negatives": None},
         },
@@ -107,6 +108,50 @@ def test_exclusions_and_hard():
     t = tables_q2_2023()
     assert cands(t, PIPELINE, "R4") == {"R4": (True, False), "R6": (False, True), "R7": (False, False)}
     assert cands(t, PIPELINE, "R8") == {"R8": (True, False), "R6": (False, False), "R7": (False, False)}
+
+
+def test_other_rounds_of_the_chosen_company_are_not_candidates():
+    # R9: another round of C2 (the company of the chosen R4) in the same quarter -> left out
+    t = tables_q2_2023()
+    extra = (
+        t["rounds"]
+        .filter(pl.col("round_id") == "R4")
+        .with_columns(
+            pl.lit("R9").alias("round_id"), pl.lit(date(2023, 6, 1)).alias("date"), pl.lit("Early").alias("stage")
+        )
+    )
+    t["rounds"] = pl.concat([t["rounds"], extra])
+    assert set(cands(t, PIPELINE, "R4")) == {"R4", "R6", "R7"}
+    ev = E.build_events(t, PIPELINE)
+    c = C.build_candidates(ev, t, PIPELINE).join(t["rounds"].select("round_id", "company_id"), on="round_id")
+    chosen = c.filter(pl.col("is_chosen")).select("event_id", pl.col("company_id").alias("chosen_company"))
+    assert (
+        c.filter(~pl.col("is_chosen"))
+        .join(chosen, on="event_id")
+        .filter(pl.col("company_id") == pl.col("chosen_company"))
+        .is_empty()
+    )
+
+
+def test_mandate_and_within_mandate_sampling():
+    # R4 (C2: Seed, France); R6 (C3: Seed) in France -> in mandate; R7 (C4: Later, Spain) -> not
+    t = tables_q2_2023()
+    t["companies"] = t["companies"].with_columns(
+        pl.when(pl.col("company_id") == "C3").then(pl.lit("France")).otherwise(pl.col("country")).alias("country")
+    )
+    ev = E.build_events(t, PIPELINE).filter(
+        pl.col("round_id") == "R4", pl.col("window") == "W1", pl.col("split") == "test"
+    )
+    c = C.build_candidates(ev, t, PIPELINE)
+    assert dict(c.select("round_id", "in_mandate").iter_rows()) == {"R4": False, "R6": True, "R7": False}
+    within = apply_override(PIPELINE, {"candidates": {"eval_sampler": {"n_negatives": 5, "within_mandate": True}}})
+    assert C.sample_eval(c, within)["round_id"].to_list() == ["R4", "R6"]
+    assert (
+        C.sample_eval(c, apply_override(within, {"candidates": {"eval_sampler": {"within_mandate": False}}})).height
+        == 3
+    )
+    alone = c.with_columns(pl.lit(False).alias("in_mandate"))  # no other round in the mandate: the event is left out
+    assert C.sample_eval(alone, within).height == 0
 
 
 def test_jan1_rounds_not_candidates():

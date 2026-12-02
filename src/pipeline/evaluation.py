@@ -6,7 +6,8 @@
   bootstrap clustered by person (people are resampled, not events).
 - :func:`compare`: paired differences between two runs on the same events, 95% CI.
 - :func:`groups`, :func:`metrics_by_group`, :func:`compare_by_group`: the same, within groups of
-  events (investor type, history band, angel or not); the positions are the same, only split.
+  events (investor type, history band, angel or not; stage, lead and syndicate of the chosen round); the
+  positions are the same, only split.
 - :func:`run`: the protocol: ``fit(train, val)``, then (``refit``) ``fit(train + val,
   None)`` with the chosen settings, then positions on the test events.
 - :func:`save_run`: positions per event and the configuration used, in ``results/``.
@@ -26,6 +27,7 @@ from pipeline.events import SPLITS, history_band, with_investor_type
 from pipeline.histories import Histories
 from pipeline.models.base import ChoiceData, Ranker
 from pipeline.person_features import build_person_features
+from pipeline.schema import STAGES
 
 
 def _hit(k: int):
@@ -152,10 +154,45 @@ def compare(pos_a: pl.DataFrame, pos_b: pl.DataFrame, pipeline: dict[str, Any]) 
     return pl.DataFrame(rows, schema=["metric", "diff", "ci_low", "ci_high"], orient="row")
 
 
-def groups(events: pl.DataFrame, orgs: pl.DataFrame) -> pl.DataFrame:
-    """The groups of each event (one row per event): ``investor_type``, ``history_band`` (past rounds of
-    the person), ``is_angel``."""
-    return with_investor_type(events, orgs).select("event_id", "investor_type", history_band(), "is_angel")
+#: Bands of the number of investors in the chosen round (``groups``).
+SYNDICATE_BANDS = [(1, 1, "1"), (2, 3, "2–3"), (4, 6, "4–6"), (7, 10, "7–10"), (11, None, "11+")]
+
+
+def groups(events: pl.DataFrame, tables: dict[str, pl.DataFrame]) -> pl.DataFrame:
+    """The groups of each event, one row per event.
+
+    Of the person: ``investor_type``, ``history_band`` (past rounds), ``is_angel``. Of the chosen round,
+    for the analysis only (they read the answer, never a model input): ``round_stage``, ``is_lead`` (the
+    person's entity led it), ``syndicate`` (band of :data:`SYNDICATE_BANDS` of its investors in
+    ``org_rounds``; "0" when none is recorded).
+    """
+    n = tables["org_rounds"].group_by("round_id").agg(pl.len().alias("_n"))
+    band = pl.lit("0")
+    for lo, hi, label in reversed(SYNDICATE_BANDS):
+        band = (
+            pl.when(pl.col("_n") >= lo if hi is None else pl.col("_n").is_between(lo, hi))
+            .then(pl.lit(label))
+            .otherwise(band)
+        )
+    order = ["0", *[b[2] for b in SYNDICATE_BANDS]]
+    return (
+        with_investor_type(events, tables["orgs"])
+        .join(tables["rounds"].select("round_id", pl.col("stage").alias("round_stage")), on="round_id", how="left")
+        .join(
+            tables["person_rounds"].select("person_id", "round_id", "is_lead"), on=["person_id", "round_id"], how="left"
+        )
+        .join(n, on="round_id", how="left")
+        .with_columns(pl.col("_n").fill_null(0))
+        .select(
+            "event_id",
+            "investor_type",
+            history_band(),
+            "is_angel",
+            pl.col("round_stage").cast(pl.Enum(list(STAGES))),
+            "is_lead",
+            band.cast(pl.Enum(order)).alias("syndicate"),
+        )
+    )
 
 
 def _by_group(pos: pl.DataFrame, event_groups: pl.DataFrame, by: str):

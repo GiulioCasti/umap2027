@@ -25,7 +25,7 @@ SCORE_COLUMNS = ["event_id", "round_id", "score"]
 #: What a model must not see when it scores: the answer and what is defined from it.
 #: The answer, or what gives it away: hidden from :meth:`Ranker.score`. ``t`` is the chosen
 #: round's date (the rounds of the same day are a few dozen of ~3,000 candidates).
-LABEL_COLUMNS = {"events": ["round_id", "company_id", "t"], "candidates": ["is_chosen", "is_hard"]}
+LABEL_COLUMNS = {"events": ["round_id", "company_id", "t"], "candidates": ["is_chosen", "is_hard", "in_mandate"]}
 
 
 class ChoiceData:
@@ -59,7 +59,7 @@ class ChoiceData:
 
     @property
     def candidates(self) -> pl.DataFrame:
-        """``event_id``, ``round_id``, ``is_chosen``, ``is_hard`` (all quarters: large for test sets)."""
+        """``event_id``, ``round_id``, ``is_chosen``, ``is_hard``, ``in_mandate`` (all quarters: large for test sets)."""
         if self._candidates is None:
             self._candidates = pl.concat([b.candidates for b in self.batches()])
         return self._candidates

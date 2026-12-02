@@ -66,7 +66,10 @@ candidates:
   # drawn uniformly with one generator per event (seeds.candidates; the same sample for every
   # model, whatever the batch): 499 keeps the sets equal across windows (smallest quarter: 591
   # candidates). null = all candidates (the full evaluation, a final check on the test).
-  eval_sampler: {n_negatives: 499}
+  # within_mandate: draw the negatives only among the candidates in the chosen round's mandate
+  # (same values of every column of mandate): a stricter evaluation, run as a variant.
+  eval_sampler: {n_negatives: 499, within_mandate: false}
+  mandate: [stage, country]
   # What trained models learn from: the same draw (hard_share of the negatives hard; null =
   # uniform). With the values of eval_sampler, the training candidates are the evaluation ones.
   train_sampler: {n_negatives: 499, hard_share: null}
