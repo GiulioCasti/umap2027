@@ -5,10 +5,11 @@ peso di ciascuna fonte. Codice: `src/pipeline/models/moe.py`, classe `MoE`.
 
 ## Perché un peso per attributo
 
-Un naive Bayes per fonte somma i log-profili di tutti gli attributi con lo stesso peso.
-LightGBM, che pesa i singoli attributi, va molto più in alto. Il MoE lascia a ogni esperto **un
-peso per attributo** (e per decadimento), dentro una mistura: i pesi del gate restano la lettura
-della domanda, e più il distacco da LightGBM si riduce, più sono credibili.
+Sommare i log-profili di tutti gli attributi di una fonte con lo stesso peso tratta gli
+attributi come ugualmente informativi. LightGBM, che pesa i singoli attributi, va molto più in
+alto. Il MoE lascia a ogni esperto **un peso per attributo** (e per decadimento), dentro una
+mistura: i pesi del gate restano la lettura della domanda, e più il distacco da LightGBM si
+riduce, più sono credibili.
 
 ## Il modello
 
@@ -33,10 +34,10 @@ P(c) = Σ_s w_s(x) · P_s(c),  P_s(c) = softmax sui candidati dell'evento di Σ_
 
 ## Stima
 
-- **Partenza.** Ogni esperto è il suo naive Bayes a una temperatura β_s, la migliore su una
-  griglia per spiegare le scelte di training con quell'esperto da solo (`fit_betas`): θ parte da
-  β_s sulle colonne senza decadimento e da 0 sulle altre; il gate parte dal suo ottimo per quegli
-  esperti.
+- **Partenza.** Ogni esperto è la somma delle colonne della sua fonte senza decadimento, a una
+  temperatura β_s, la migliore su una griglia per spiegare le scelte di training con
+  quell'esperto da solo (`fit_betas`): θ parte da β_s sulle colonne senza decadimento e da 0
+  sulle altre; il gate parte dal suo ottimo per quegli esperti.
 - **Poi tutto insieme.** Si massimizza la verosimiglianza della mistura in θ e nel gate, meno
   `l2` · ‖W‖² e `l2_theta` · ‖θ − θ_0‖², con L-BFGS-B (vincolo θ ≥ 0) e gradienti analitici:
   per il gate w − r (r le responsabilità a posteriori), per θ_s
@@ -65,6 +66,7 @@ risposta.
 ## Scelte aperte
 
 - θ ≥ 0 invece di θ liberi (per la lettura degli esperti).
-- Partenza dai naive Bayes e penalità verso di loro, invece di partire da zero.
+- Partenza dalle somme delle colonne (tutti i θ di una fonte uguali) e penalità verso di loro,
+  invece di partire da zero.
 - Il mercato senza decadimento (non ha una storia della persona da far invecchiare).
 - Stima congiunta con L-BFGS invece di un EM a passi alterni.

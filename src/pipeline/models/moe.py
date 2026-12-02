@@ -1,4 +1,4 @@
-"""MoE: a mixture of naive-Bayes-like experts with a learned gate (its gate weights are the answer to the research question).
+"""MoE: a mixture of one expert per source with a learned gate (its gate weights are the answer to the research question).
 
 For an event with features x and a candidate c:
 
@@ -19,7 +19,7 @@ For an event with features x and a candidate c:
   (missing -> 0), one-hot ``investor_type`` and ``role_group`` (training categories; unseen
   -> all zero), or with ``encoding="frequency"`` each of the two as its share among the
   training events (unseen -> 0); numeric columns standardised on the training set.
-- **Start**: each expert is its naive Bayes at a temperature ``beta_s``
+- **Start**: each expert sums its source's match columns without decay, at a temperature ``beta_s``
   (the grid value of ``betas`` that best explains the training choices with expert s alone,
   on the events where s has a history: :func:`fit_betas`), so ``theta`` starts at ``beta_s``
   on the columns without decay and 0 elsewhere; the gate starts at its optimum for those
@@ -79,8 +79,8 @@ def fit_betas(C: np.ndarray, L: np.ndarray, available: np.ndarray, betas: np.nda
 
     :param C: Score of the chosen round (events x sources).
     :param L: log of the normaliser of each event, source and beta (events x sources x betas).
-    :param available: Where the source has a history (events x sources): a masked source's naive
-        Bayes is the market's, and would pull its temperature towards the market's.
+    :param available: Where the source has a history (events x sources): elsewhere the expert's profile
+        is the prior, which says nothing about the person, so those events do not set its temperature.
     """
     ll = ((betas[None, None, :] * C[:, :, None] - L) * available[:, :, None]).sum(0)  # sources x betas
     return [int(j) for j in ll.argmax(1)]
@@ -245,7 +245,7 @@ class MoE:
         X, mask = X[g], mask[g]
         k, dim = len(self.sources), X.shape[1]
 
-        # start: each expert its naive Bayes (columns without decay) at the best temperature
+        # start: each expert the sum of its columns without decay, at the best temperature
         base = {
             s: [c for c in self.columns[s] if c in [column_name(s, a) for a in attributes(train.pipeline)]]
             for s in self.sources
@@ -299,7 +299,7 @@ class MoE:
             self._last_loglik = float(total.sum())
             return float(loss), np.r_[grad_theta, grad_gate]
 
-        # the gate at its optimum for the starting experts (naive Bayes at their temperatures), then everything together
+        # the gate at its optimum for the starting experts (at their temperatures), then everything together
         x = np.r_[theta0, np.zeros(n_gate)]
         if n_gate:
             res = minimize(

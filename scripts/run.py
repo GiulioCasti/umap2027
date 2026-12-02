@@ -27,7 +27,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 COMMANDS = ("tables", "val", "ablations", "all", "test")
-MODELS = ("random", "NB", "LightGBM", "MoE")
+MODELS = ("random", "LightGBM", "MoE")
 
 
 class _Tee:

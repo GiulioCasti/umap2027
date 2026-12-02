@@ -5,7 +5,7 @@ La specifica è `docs/design.md` (passaggi, regole e motivi, regole temporali, s
 ## Struttura
 - `config/pipeline.yaml` — tutta la configurazione, una sezione per passaggio: `pitchbook`, `dates`, `windows`, `events`, `candidates`, `histories`, `person_features`, `features`, `sources`, `models` (per modello `params` fissi, `grid` della validazione, `quick`), `evaluation`, `seeds` (`candidates`, `models`, `bootstrap`). Varianti con `config.apply_override(pipeline, {...})` o `--override key.sub=value` (`config.parse_override`). `config/rules.yaml` — regole di dominio copiate.
 - `data/pitchbook/` — CSV grezzi (gitignored, mai versionati né ridistribuiti), letti solo dall'adattatore. `data/processed/<key>/` — le tabelle comuni di `store.load_common` (parquet, gitignored).
-- `docs/` — `design.md` (la specifica), `features.md` (feature: calcolo, distribuzioni, uso nei modelli), `moe.md`, `test_mover.md`, `dati.md` (le tabelle PitchBook).
+- `docs/` — `design.md` (la specifica), `features.md` (feature: calcolo, distribuzioni, uso nei modelli), `moe.md`, `test_mover.md` (mover e analisi congelata), `dati.md` (le tabelle PitchBook).
 - `scripts/run.py` — la riga di comando (`tables`, `val`, `ablations`, `all`, `test`; `--models`, `--windows`, `--quick`, `--override`, `--override-file`, `--out`); log in `log/` (gitignored). Non chiamarlo `pipeline.py`: ombreggerebbe il pacchetto.
 - `src/pipeline/`, un modulo per passaggio:
 
@@ -18,15 +18,15 @@ La specifica è `docs/design.md` (passaggi, regole e motivi, regole temporali, s
   | 4 storie | `histories.py` | `Histories.get/frame/batches/sizes`, `represented_org` |
   | 5 persona | `person_features.py` | `build_person_features` = `person_at_cut` → `past_rounds`, `roles`, `org_size` → `combine` |
   | 6 feature opzionali | `features/match.py`, `features/event.py` | `attributes` (da `features.match.attributes`), `reference_cuts`, `check_reference`, `round_attributes`, `market_prior`, `profile` (smussamento verso l'uniforme o il mercato, `features.match.prior`; kernel sugli attributi numerici), `match_features`; `event_features`, `category_frequencies` |
-  | 7 modelli, valutazione | `models/{base,baselines,lgbm,moe,split}.py`, `evaluation.py` | `ChoiceData`, `Ranker`; `RandomRanker`, `NaiveBayes`, `source_scores`; `LambdaRank` (il tetto tabellare); `MoE` (`source_weights`, `responsibilities`, `attribute_weights`); `SplitByAngel` (controllo di robustezza); `validate` (sviluppo), `run` (test finale), `evaluate`, `metrics`, `compare`, `bootstrap_mean`, `save_run` |
-  | esperimenti | `experiments.py` | `make_model(famiglia, impostazioni, pipeline)` (= `models.<famiglia>.params` + impostazioni + `seeds.models`), `references(pipeline)`, `grid`, `run_name`, `load_best`; `run_validation` (`<out>/val/`, `best.yaml`), `run_ablations` (`<out>/ablations/`), `run_test` (`<out>/test/`) |
+  | 7 modelli, valutazione | `models/{base,baselines,lgbm,moe,split}.py`, `evaluation.py` | `ChoiceData`, `Ranker`; `RandomRanker` (il riferimento); `LambdaRank` (il tetto tabellare); `MoE` (`source_weights`, `responsibilities`, `attribute_weights`); `SplitByAngel` (controllo di robustezza); `validate` (sviluppo), `run` (test finale), `evaluate`, `metrics`, `compare`, `bootstrap_mean`, `save_run` |
+  | esperimenti | `experiments.py` | `make_model(famiglia, impostazioni, pipeline)` (= `models.<famiglia>.params` + impostazioni + `seeds.models`), `references(pipeline)` (il punteggio casuale), `grid`, `run_name`, `load_best`; `run_validation` (`<out>/val/`, `best.yaml`), `run_ablations` (`<out>/ablations/`), `run_test` (`<out>/test/`) |
   | 8 leakage | `checks.py` | `run_checks` = `history_checks`, `cut_checks`, `visibility_checks`, `portfolio_report` |
   | salvataggio | `store.py` | `load_common`, `key` |
 
   `common/` e `adapters/pitchbook/{deals,people,team}.py` sono copiati da `the-future-is-not-a-feature` (solo le funzioni usate); `adapters/pitchbook/columns.py` dice quali colonne grezze si usano e perché le altre no.
 - Due notebook, per **capire** e verificare la pipeline e per i modelli:
   - `notebooks/01_dati.ipynb` — passaggi 1–5 dai CSV alle tabelle comuni (1.10 la startup di ogni round), 6 feature di corrispondenza, 7 cosa vede un modello e controlli di leakage; alla fine salva le tabelle comuni.
-  - `notebooks/02_modelli.ipynb` — dalle tabelle salvate: 1 riferimenti, 2 test sui mover, 3 LightGBM (griglia per coordinate dai valori di `models`), 4 MoE (θ, pesi del gate per tipo d'investitore e fascia, mover e stayer), 5 test sotto `ESEGUI_TEST`. I modelli si costruiscono solo con `X.make_model` / `X.references`.
+  - `notebooks/02_modelli.ipynb` — dalle tabelle salvate: 1 riferimento casuale, 2 LightGBM (griglia per coordinate dai valori di `models`), 3 MoE (θ, pesi del gate per tipo d'investitore e fascia, mover e stayer), 4 test sotto `ESEGUI_TEST`. I modelli si costruiscono solo con `X.make_model` / `X.references`.
 
   Ogni passaggio è **una chiamata a una funzione del pacchetto che fa un solo passaggio**, preceduta dalla spiegazione della regola e della scelta (markdown in italiano) e seguita dal risultato e da un controllo. Le funzioni composte (`load`, `build_person_rounds`, `build_events`, `build_person_features`) sono solo la catena di queste, e una cella **Verifica** controlla che diano lo stesso risultato. Chi aggiunge un passaggio lo espone come funzione e lo aggiunge al notebook. Dopo una modifica importante i notebook vanno rieseguiti per intero (`uv run jupyter nbconvert --to notebook --execute --inplace notebooks/01_dati.ipynb`, poi `02_modelli.ipynb`, in kernel puliti) e le letture riallineate ai numeri.
 - `tests/` — test su dati sintetici (`synthetic.make_tables`, `make_random_tables`, `RANDOM_PIPELINE`); nessuno legge PitchBook.
@@ -48,10 +48,13 @@ La specifica è `docs/design.md` (passaggi, regole e motivi, regole temporali, s
 - Frequency encoding delle categoriche: stesso MRR, pesi del gate meno leggibili; resta l'opzione `encoding=`.
 - Testo delle aziende (`Description`, `Keywords`): fotografia del 2024–25, tolto.
 
+## Analisi congelate
+- **Naive Bayes, ogni fonte da sola e test sui mover esterno al gate**: tolto il naive Bayes dal codice; come si faceva, i risultati e come riprenderla (MoE a una sola fonte; esperti addestrati su W1 2016–18 e valutati sul 2019–21) in `docs/test_mover.md`. Codice com'era nel commit `f6ef9ea`. Non riprenderla senza che lo chieda Giulio.
+
 ## Regole
 - Nel codice, negli script e nei notebook niente riferimenti alle conversazioni o alla storia dello sviluppo (date delle decisioni, "deciso con", versioni precedenti, P1, handoff): solo la regola e il suo motivo. Il pacchetto si chiama `pipeline`.
 - Codice, nomi, docstring del pacchetto in inglese; nel notebook markdown, commenti e nomi delle variabili in italiano; documentazione in italiano.
-- Le scelte (impostazioni, varianti, iperparametri) si fanno sulla **validazione** (`evaluation.validate`, `scripts/run.py val`, sezioni 1–4 di `02_modelli`); il test (`evaluation.run`, `scripts/run.py test`, sezione 5) solo a configurazione chiusa.
+- Le scelte (impostazioni, varianti, iperparametri) si fanno sulla **validazione** (`evaluation.validate`, `scripts/run.py val`, sezioni 1–3 di `02_modelli`); il test (`evaluation.run`, `scripts/run.py test`, sezione 4) solo a configurazione chiusa.
 - Impostazioni, griglie e seed solo in `config/pipeline.yaml`, mai scritti nel codice o nei notebook.
 - Polars come base; pandas solo dove un modello lo richiede.
 - Su disco solo le tabelle comuni (`data/processed/`) e i risultati (`results/`). Chi aggiunge codice che cambia le tabelle comuni lo aggiunge a `store.KEY_CODE` (o la sua sezione di configurazione a `KEY_SECTIONS`).

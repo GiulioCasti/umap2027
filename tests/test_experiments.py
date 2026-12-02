@@ -40,7 +40,7 @@ def test_parse_override():
 def test_experiments_smoke(setup, tmp_path):
     t, d = setup
     summary, best = X.run_validation(d, RANDOM_PIPELINE, ("W1",), tmp_path)
-    assert {"random", "NB person", "NB all", LGBM, "MoE l2_theta=1"} <= set(summary["model"])
+    assert set(summary["model"]) == {"random", LGBM, "MoE l2_theta=1"}
     assert best == X.load_best(tmp_path)
     assert set(best) == {"LightGBM", "MoE"} and best["LightGBM"]["n_estimators"] == 10
     assert (tmp_path / "val" / "summary.csv").exists()
@@ -64,16 +64,7 @@ def test_experiments_test_stage(setup, tmp_path):
     best = {"LightGBM": {"n_estimators": 10, "num_leaves": 7}, "MoE": {"l2_theta": 1.0}}
     out = X.run_test(d, t, RANDOM_PIPELINE, best, ("W1",), tmp_path)
     assert set(out["evaluation"]) == {"500 candidates", "all candidates"}
-    assert set(out["model"]) == {
-        "random",
-        "NB person",
-        "NB org",
-        "NB network",
-        "NB market",
-        "NB all",
-        "LightGBM",
-        "MoE",
-    }
+    assert set(out["model"]) == {"random", "LightGBM", "MoE"}
     assert (tmp_path / "test" / "summary.csv").exists() and (tmp_path / "test" / "W1" / "MoE" / "config.yaml").exists()
 
 
@@ -95,8 +86,8 @@ def test_experiments_models_filter_keeps_other_best(setup, tmp_path):
     }  # LightGBM kept from before
     abl = X.run_ablations(d, RANDOM_PIPELINE, best, ("W1",), tmp_path, models=("MoE",))
     assert set(abl["model"]) == {"MoE"}
-    out = X.run_test(d, t, RANDOM_PIPELINE, best, ("W1",), tmp_path, models=("NB", "MoE"))
-    assert set(out["model"]) == {"NB person", "NB org", "NB network", "NB market", "NB all", "MoE"}
+    out = X.run_test(d, t, RANDOM_PIPELINE, best, ("W1",), tmp_path, models=("random", "MoE"))
+    assert set(out["model"]) == {"random", "MoE"}
 
 
 def test_partial_run_keeps_other_summary_rows(setup, tmp_path):

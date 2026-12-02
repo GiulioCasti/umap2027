@@ -128,7 +128,6 @@ models:
   # 02_modelli). params = fixed settings; grid = the values tried on validation, every
   # combination, overriding params (the first window chooses: results/val/best.yaml);
   # quick = the grid of --quick, to check that everything runs.
-  NB: {decay: 0.0}                  # naive Bayes: decay of the history columns it sums
   LightGBM:
     params: {n_estimators: 500, num_leaves: 15, learning_rate: 0.05, min_data_in_leaf: 50, encoding: native}
     grid: {n_estimators: [50, 100, 200, 500, 1000], num_leaves: [15, 31, 63]}

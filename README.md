@@ -11,8 +11,8 @@ modello ordina i candidati usando le storie di quattro **fonti**: la **persona**
 che rappresenta, la **rete** dei suoi co-investitori abituali, il **mercato**. Il modello
 principale è un **mixture of experts** con un esperto per fonte: i pesi del suo gate dicono
 quanto ogni fonte conta, per tipo d'investitore e per esperienza. LightGBM LambdaRank è il tetto
-tabellare; un naive Bayes per fonte e un punteggio casuale sono i riferimenti. Un test sui
-**mover**, le persone che investono per un fondo nuovo, controlla la lettura dei pesi.
+tabellare; un punteggio casuale è il riferimento. I pesi del gate si controllano sui
+**mover**, le persone che investono per un fondo nuovo.
 
 **Il tempo prima di tutto.** Tutto ciò che un modello vede ha data precedente al primo giorno
 del trimestre della scelta (`cut`); nessuna fotografia del database al momento dell'estrazione
@@ -51,11 +51,11 @@ vecchia. Per far girare gli esperimenti su un'altra macchina basta copiare
 │   ├── design.md            # la specifica: passaggi, regole, regole temporali, scelte aperte
 │   ├── features.md          # tutte le feature: calcolo, distribuzioni, uso nei modelli
 │   ├── moe.md               # il MoE
-│   ├── test_mover.md        # il test sui mover
+│   ├── test_mover.md        # i mover e il controllo dei pesi del gate (con l'analisi congelata)
 │   └── dati.md              # le tabelle PitchBook
 ├── notebooks/
 │   ├── 01_dati.ipynb        # dai CSV alle tabelle comuni, passaggio per passaggio, e i controlli
-│   └── 02_modelli.ipynb     # dai dati salvati ai risultati: riferimenti, mover, LightGBM, MoE, test
+│   └── 02_modelli.ipynb     # dai dati salvati ai risultati: riferimento, LightGBM, MoE, test
 ├── scripts/
 │   └── run.py               # la riga di comando: tables, val, ablations, all, test
 ├── src/pipeline/            # il pacchetto, un modulo per passaggio
@@ -66,7 +66,7 @@ vecchia. Per far girare gli esperimenti su un'altra macchina basta copiare
 │   ├── histories.py         # 4  storie delle quattro fonti
 │   ├── person_features.py   # 5  caratteristiche della persona al taglio
 │   ├── features/            # 6  colonne di corrispondenza e caratteristiche dell'evento
-│   ├── models/              # 7  interfaccia, riferimenti, LightGBM, MoE
+│   ├── models/              # 7  interfaccia, riferimento casuale, LightGBM, MoE
 │   ├── evaluation.py        # 7  metriche, bootstrap, validate e run
 │   ├── experiments.py       #    griglie, ablazioni, test (usate da scripts/run.py)
 │   ├── checks.py            # 8  controlli di leakage
@@ -98,9 +98,9 @@ anche su un server.
 | Passaggio | Notebook | Comando | Tempo, memoria |
 |---|---|---|---|
 | CSV → tabelle comuni | `01_dati.ipynb` (fino alla fine, salva le tabelle) | `scripts/run.py tables` | ~10 s, 2 GB |
-| griglie sulla validazione | `02_modelli.ipynb`, sezioni 1–4 | `scripts/run.py val` | ~2,5 h per la griglia completa, qualche GB |
+| griglie sulla validazione | `02_modelli.ipynb`, sezioni 1–3 | `scripts/run.py val` | ~2,5 h per la griglia completa, qualche GB |
 | ablazioni (senza una fonte alla volta) | — | `scripts/run.py ablations` | |
-| test, a configurazione chiusa | `02_modelli.ipynb`, sezione 5 (`ESEGUI_TEST`) | `scripts/run.py test` | |
+| test, a configurazione chiusa | `02_modelli.ipynb`, sezione 4 (`ESEGUI_TEST`) | `scripts/run.py test` | |
 
 ```bash
 uv run python scripts/run.py tables

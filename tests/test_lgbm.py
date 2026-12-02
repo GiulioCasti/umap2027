@@ -4,7 +4,7 @@ import pytest
 from pipeline import evaluation as V
 from pipeline import events as E
 from pipeline.features.event import EVENT_CATEGORICAL, event_features
-from pipeline.models.baselines import NaiveBayes, RandomRanker, source_scores
+from pipeline.models.baselines import RandomRanker
 from pipeline.models.lgbm import LambdaRank
 from synthetic import RANDOM_PIPELINE, make_random_tables
 
@@ -21,14 +21,6 @@ def small(**kw):
 
 def mrr(pos):
     return (1 / pos["position"]).mean()
-
-
-def test_source_scores_match_naive_bayes(d):
-    b = next(d[("W1", "val")].batches())
-    s = source_scores(b, ("person", "org", "network", "market"))
-    for src in ("person", "org", "network", "market"):
-        nb = NaiveBayes((src,)).score(b).sort("event_id", "round_id")
-        assert (nb["score"] - s.sort("event_id", "round_id")[f"score_{src}"]).abs().max() < 1e-9
 
 
 def test_event_features_one_row_per_event(d):

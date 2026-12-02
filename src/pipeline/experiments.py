@@ -4,8 +4,7 @@ Three stages, all on the common 500 candidates per event. The models, their fixe
 and their grids come from the ``models`` section of the configuration, the seeds from
 ``seeds`` (:func:`make_model`, :func:`references`, :func:`grid`):
 
-- :func:`run_validation`: on each window's validation set, the reference models (random, naive
-  Bayes of each source and of all) and every combination of the grid of LightGBM and of the MoE.
+- :func:`run_validation`: on each window's validation set, the random score and every combination of the grid of LightGBM and of the MoE.
   The best settings of each family are those with the highest validation MRR of the first
   window (W1), as in ``02_modelli``; they are written to ``<out>/val/best.yaml``.
 - :func:`run_ablations`: LightGBM and the MoE with the best settings, without one source at a
@@ -37,19 +36,18 @@ import yaml
 from pipeline import evaluation as V
 from pipeline.config import apply_override
 from pipeline.models.base import ChoiceData
-from pipeline.models.baselines import NaiveBayes, RandomRanker
+from pipeline.models.baselines import RandomRanker
 from pipeline.models.lgbm import LambdaRank
 from pipeline.models.moe import MoE
 
-ALL = ("person", "org", "network", "market")
 #: The families with settings to choose (``models.<family>.grid``).
 FAMILIES = ("LightGBM", "MoE")
-#: What ``models`` can name: the random score, every naive Bayes, the two model families.
-MODEL_GROUPS = ("random", "NB", *FAMILIES)
+#: What ``models`` can name: the random score and the two model families.
+MODEL_GROUPS = ("random", *FAMILIES)
 
 
 def _group(name: str) -> str:
-    """The group of a model name: ``random``, ``NB``, ``LightGBM`` or ``MoE``."""
+    """The group of a model name: ``random``, ``LightGBM`` or ``MoE``."""
     return next(g for g in MODEL_GROUPS if name == g or name.startswith(g + " "))
 
 
@@ -60,14 +58,9 @@ def _check_models(models: tuple[str, ...]) -> None:
 
 
 def references(pipeline: dict[str, Any]) -> dict[str, Callable[[], Any]]:
-    """The reference models: random (``seeds.models``), the naive Bayes of each source and of all sources
-    (weights 0.25), with ``models.NB``."""
-    seed, nb = pipeline["seeds"]["models"], pipeline["models"]["NB"]
-    return {
-        "random": lambda: RandomRanker(seed),
-        **{f"NB {s}": (lambda s=s: NaiveBayes((s,), name=f"NB {s}", **nb)) for s in ALL},
-        "NB all": lambda: NaiveBayes(ALL, name="NB all", **nb),
-    }
+    """The reference model: the random score (``seeds.models``)."""
+    seed = pipeline["seeds"]["models"]
+    return {"random": lambda: RandomRanker(seed)}
 
 
 def make_model(family: str, settings: dict[str, Any], pipeline: dict[str, Any]) -> Any:

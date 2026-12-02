@@ -2,7 +2,7 @@
 
 Che cosa fa la pipeline, con quali regole e perché. Descrive il codice com'è: chi cambia una
 regola aggiorna questo file. Dettagli: le feature in [features.md](features.md), il MoE in
-[moe.md](moe.md), il test sui mover in [test_mover.md](test_mover.md), le tabelle PitchBook in
+[moe.md](moe.md), i mover in [test_mover.md](test_mover.md), le tabelle PitchBook in
 [dati.md](dati.md).
 
 ## Domanda e compito
@@ -151,7 +151,7 @@ solo i round prima del 1° gennaio dell'anno del taglio. Formula, kernel, distri
   `score` riceve solo `for_scoring()`, senza il round scelto né le etichette, e non riceve la
   data della scelta. Le tabelle restano intere per i modelli a grafo, che devono rispettare
   `date < cut` da sé.
-- **Modelli.** Casuale e naive Bayes per fonte (riferimenti), LightGBM LambdaRank (il tetto
+- **Modelli.** Il punteggio casuale (riferimento), LightGBM LambdaRank (il tetto
   tabellare), MoE (il modello da cui si legge la risposta, [moe.md](moe.md)), `SplitByAngel`
   (una copia del modello per gli angel e una per gli altri: controllo di robustezza). Parametri,
   griglie e seed: sezioni `models` e `seeds` della configurazione.

@@ -105,7 +105,6 @@ qualunque tipo.
 
 | Modello | Numeriche | Categoriche |
 |---|---|---|
-| Naive Bayes | nessuna | nessuna |
 | MoE (gate) | `n_person`, `n_org`, `n_network`, `org_size` in log(1+x); `years_since_last`; indicatore 0/1 di mancante per `org_size` e `years_since_last` (il mancante vale 0); tutte standardizzate sull'addestramento. **Non usa** `n_past_rounds` né `org_median_round_amount`. | one-hot: una colonna 0/1 per categoria vista in addestramento; `null` è una categoria a sé; una categoria mai vista vale tutti zeri |
 | LightGBM | tutte e 7, grezze (i mancanti restano mancanti) | categoriche native di LightGBM: codici interi del vocabolario dell'addestramento, gli alberi raggruppano le categorie da soli; null o mai vista = mancante |
 
@@ -274,14 +273,6 @@ colonne con decadimento 0,5 differiscono di ≤ 0,03 in ogni statistica, e per `
 
 ### C.4 Come le usano i modelli
 
-**Naive Bayes della fonte s** (`models/baselines.py`). Il punteggio di un candidato è la
-somma delle 7 colonne della fonte: `log Π_a P_s(a(c))`, con gli attributi trattati come
-indipendenti dato la fonte.
-
-- Il decadimento di default è 0; un'opzione permette di usare le colonne con decadimento.
-- Il mercato non ha decadimento.
-- Con più fonti (per esempio "NB tutte"), il punteggio è la media delle somme delle fonti.
-
 **MoE** (`models/moe.py`).
 
 - Ogni fonte è un esperto: `P_s(c) ∝ exp(Σ_j θ_sj · f_sj(c))`, normalizzato sui 500 candidati
@@ -291,7 +282,8 @@ indipendenti dato la fonte.
   I `θ` dicono quanto conta ogni attributo (`attribute_weights`).
 - Il gate (sezione A.3) dà a ogni fonte un peso `w_s(x)`, e la probabilità del candidato è
   `Σ_s w_s(x) · P_s(c)`.
-- Partenza: ogni esperto è il suo naive Bayes a una temperatura (`fit_betas`).
+- Partenza: ogni esperto è la somma delle sue colonne senza decadimento, `log Π_a P_s(a(c))`,
+  a una temperatura (`fit_betas`).
 - Adattamento congiunto di `θ` e del gate, con L-BFGS-B.
 
 **LightGBM LambdaRank** (`models/lgbm.py`). Le 49 colonne più le 9 caratteristiche
@@ -316,7 +308,7 @@ gate e in LightGBM, la sua dimensione di storia.
    contro il 6,4%. I round scelti sono quelli di cui PitchBook conosce gli investitori, e sono
    anche i più documentati. La colonna del mercato ne assorbe una parte.
 4. **Categorie rare.** `role_group: junior` (0,4%), Public Investor (0,7%), 22 settori su 42
-   sotto l'1%. Nel naive Bayes lo smussamento dà a ogni valore lo stesso peso `α/K`, raro o
+   sotto l'1%. Nei profili lo smussamento dà a ogni valore lo stesso peso `α/K`, raro o
    no: la rarità di un valore nel mercato sta solo nella colonna del mercato. Nel gate una
    categoria rara ha un peso stimato su pochi eventi.
 5. **Snapshot.** `investor_type` viene dal tipo di oggi dell'investitore (`PrimaryInvestorType`).
