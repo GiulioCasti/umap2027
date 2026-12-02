@@ -55,6 +55,12 @@ USED: dict[str, dict[str, str]] = {
     },
     "PersonAffiliatedFundRelation": {"PersonID": "person", "FundID": "fund", "InvestorID": "firm managing the fund"},
     "Fund": {"FundID": "fund id", "Vintage": "vintage (fund affiliation year)"},
+    "CompanyBoardTeamRelation": {
+        "CompanyID": "company of the team", "PersonID": "member of the team",
+        "FullTitle": "founder test (a founder without a start date is there from the founding year)",
+        "StartDate": "start of the spell in the team", "EndDate": "end of the spell (declared fact: used only if before the year of reference)",
+    },
+    "Person": {"PersonID": "person id", "Gender": "team_women (a fixed attribute of the person)"},
 }
 
 # (group, regex matched on the whole column name, reason)
@@ -114,6 +120,21 @@ DISCARDED: dict[str, list[tuple[str, str, str]]] = {
         TECHNICAL,
     ],
     "PersonAffiliatedFundRelation": [("names", r"InvestorName|FundName", NAMES), TECHNICAL],
+    "CompanyBoardTeamRelation": [
+        ("names and place", r"PersonName|RepresentingName|Location", NAMES),
+        ("board details", r"IsOnBoard|RoleOnBoard|RepresentingID", "management and board count alike as the team; whom a board member represents is not used"),
+        ("current or not", r"IsCurrent", "a 2024-25 snapshot: never used"),
+        TECHNICAL,
+    ],
+    "Person": [
+        ("names, contacts, address", r"FullName|LastName|FirstName|MiddleName|Prefix|Location|AddressLine.|City|State_Province|PostCode|Country|GlobalRegion|GlobalSubRegion",
+         f"{NAMES}, or contact details"),
+        ("primary company and position today", r"PrimaryCompany.*|PrimaryPosition.*", "the person's main role as of the extraction: a snapshot (roles come dated from PersonPositionRelation)"),
+        ("biography and education", r"Biography|University_Institution", "free text and education without dates: snapshots"),
+        ("role counters", r"CurrentPositionsCount|FormerPositionsCount|CurrentBoardSeatsCount|FormerBoardSeatsCount|CurrentAdvisoryRolesCount|FormerAdvisoryRolesCount|AffiliatedDealsCount|NumberOfAffiliatedFunds|RolesCount",
+         "totals as of the extraction; the experience is rebuilt year by year from the dated roles (people.experience_events)"),
+        TECHNICAL,
+    ],
     "Fund": [
         ("names, ids, place", r"FundName|FundFormerName|FundNo|FirstFund|Investor|InvestorWebsite|FundFamily|Domiciles|FundLocation|FundCity|FundState_Province|FundCountry|AdditionalNotes|SBICFund|FundAccessPoint",
          f"{NAMES}, or descriptive details; the managing firm comes from PersonAffiliatedFundRelation"),

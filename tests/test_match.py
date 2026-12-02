@@ -48,3 +48,39 @@ def test_check_reference():
     t = make_tables()
     check_reference(t, 2022)                               # cuts of 2022 use only R1
 
+
+
+STARTUP_PIPELINE = apply_override(PIPELINE, {"features": {"match": {
+    "attributes": ["sector", "path", "team_size", "team_women"], "kernel": {"team_size": 1.0}}}})
+
+
+def r4_features(pipeline):
+    """The match columns of R1 and R4 for P1's event in R4 (person history R1, R3)."""
+    t = make_tables()
+    ev = E.build_events(t, pipeline).filter(pl.col("window") == "W1", pl.col("split") == "test", pl.col("round_id") == "R4")
+    cands = pl.DataFrame({"event_id": ev["event_id"].to_list() * 2, "round_id": ["R1", "R4"]})
+    return {r["round_id"]: r for r in match_features(cands, ev, t, pipeline).iter_rows(named=True)}
+
+
+def test_startup_attributes():
+    a = {r["round_id"]: r for r in round_attributes(make_tables(), 2023, ("path", "team_size", "team_experience", "team_women")).iter_rows(named=True)}
+    assert (a["R1"]["path"], a["R1"]["team_size"], a["R1"]["team_women"]) == ("first", "2", "yes")
+    assert (a["R2"]["team_size"], a["R2"]["team_experience"], a["R2"]["team_women"]) == ("na", "na", "na")
+    assert a["R4"]["team_experience"] == "-2"              # -0.5 on a grid of step 0.25: bin -2
+
+
+def test_kernel_spreads_a_team_size_to_its_neighbours():
+    # person history: R1 (team 2), R3 (team 3); R4 has team 1: never in the history, but next to 2
+    f = r4_features(STARTUP_PIPELINE)
+    no_kernel = r4_features(apply_override(STARTUP_PIPELINE, {"features": {"match": {"kernel": {"team_size": 0.01}}}}))
+    assert f["R4"]["match_person_team_size"] > no_kernel["R4"]["match_person_team_size"]
+    assert f["R1"]["match_person_team_size"] < no_kernel["R1"]["match_person_team_size"]   # some of R1's mass moved away
+
+
+def test_uniform_prior():
+    f = r4_features(apply_override(STARTUP_PIPELINE, {"features": {"match": {"prior": "uniform"}}}))
+    # sector: 2 values (Software, Retail); history R1, R3 = Software -> Retail gets (0 + 2 * 1/2) / (2 + 2)
+    assert f["R4"]["match_person_sector"] == pytest.approx(math.log(1 / 4), rel=1e-6)
+    assert f["R1"]["match_person_sector"] == pytest.approx(math.log(3 / 4), rel=1e-6)
+    m = r4_features(STARTUP_PIPELINE)
+    assert f["R1"]["match_market_sector"] == pytest.approx(m["R1"]["match_market_sector"])   # the market itself is unchanged

@@ -17,6 +17,17 @@ pitchbook:
   #             one of their co-investors in the network history;
   #   org     = the group is the member's org (the "fund" source), as for a VC.
   angel_group: network
+  # The startup of each round as of the year before it (table startups, adapters/pitchbook/startups.py).
+  startups:
+    # Earlier deals of these types make the path "non_vc" (the survival study's flags Is_Accelerator,
+    # Is_Angel, Is_Grant, Is_SpinOff, Is_CrowdFunding, Is_Debt).
+    non_vc_types: ["Accelerator/Incubator", "Angel (individual)", "Grant", "Spin-Off", "Equity Crowdfunding",
+                   "Product Crowdfunding", "Debt - General", "Debt Conversion", "Mezzanine", "Convertible Debt",
+                   "Debt Refinancing", "Debt - PPP", "Debt Repayment", "Dividend Recapitalization", "Exit Financing",
+                   "Project Financing", "Share Repurchase", "Leveraged Recapitalization"]
+    # A founder is recognised from the job title (the assistant phrase is removed first).
+    founder_pattern: "founde|founding"
+    founder_assistant_pattern: "founders?'?s?'? associate"
   company_text: false        # Description + Keywords (2024-25 snapshot): off in the base version
 
 # Everything a model sees (histories, portfolio, market, features) is dated before the
@@ -88,7 +99,19 @@ features:
   # size, age) under each source's history, smoothed towards the market (alpha); decays: one
   # set of columns per decay rate (per year; 0 = no decay). Countries and size quintiles use
   # only the rounds before 1 January of the cut's year.
-  match: {sources: [person, org, network], alpha: 2.0, decays: [0.0, 0.5]}
+  match:
+    sources: [person, org, network]
+    alpha: 2.0
+    decays: [0.0, 0.5]
+    # Attributes of the candidate matched against the histories: the five of the round
+    # (sector, stage, country, size, age) and optionally the four of the startup as of the
+    # year before the round (path, team_size, team_experience, team_women; table startups).
+    attributes: [sector, stage, country, size, age, path, team_size]
+    # Bandwidth of the kernel that spreads each numeric attribute over its bins (its units).
+    kernel: {team_size: 1.0, team_experience: 0.25}
+    # What the profiles are smoothed towards: market (the market share of each value) or
+    # uniform (1 / number of values: the market stays only in its own source).
+    prior: uniform
 
 evaluation:
   bootstrap: 2000                # replicates of the bootstrap clustered by person

@@ -5,7 +5,7 @@
 them back. ``<key>`` is a hash of everything they depend on: the configuration sections
 :data:`KEY_SECTIONS`, ``config/rules.yaml`` and the code of :data:`KEY_CODE`. Changing any of them
 gives a new folder, so a saved copy is never stale. Candidates, histories and match features stay
-on demand: rebuilt in seconds, and far larger (500 candidates x 37 columns per event).
+on demand: rebuilt in seconds, and far larger (500 candidates x ~50 columns per event).
 """
 
 from __future__ import annotations

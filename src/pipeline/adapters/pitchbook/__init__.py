@@ -13,6 +13,7 @@ import polars as pl
 from pipeline import schema
 from pipeline.adapters.pitchbook import deals as _deals
 from pipeline.adapters.pitchbook import people as _people
+from pipeline.adapters.pitchbook import startups as _startups
 from pipeline.common.expressions import MISSING_TOKENS, nullify, parse_date
 from pipeline.common.io import read_raw
 from pipeline.config import PanelConfig, PanelRules, load_rules, panel_config
@@ -393,15 +394,17 @@ def load(pipeline: dict[str, Any]) -> dict[str, pl.DataFrame]:
     org_rounds = build_org_rounds(cfg, rounds)
     orgs = build_orgs(cfg, rules, pl.concat([org_rounds["org_id"], person_rounds["org_id"].drop_nulls()]))
     people = build_people(person_rounds)
+    companies = build_companies(cfg, rounds["company_id"].unique(), options)
     tables = {
         "rounds": rounds,
-        "companies": build_companies(cfg, rounds["company_id"].unique(), options),
+        "companies": companies,
         "people": people,
         "orgs": orgs,
         "person_rounds": person_rounds,
         "org_rounds": org_rounds,
         "affiliations": build_affiliations(cfg, people, orgs),
         "org_years": build_org_years(cfg, rules, orgs),
+        "startups": _startups.build_startups(cfg, rounds, companies, deals, options),
     }
     schema.validate(tables)
     tables["_companies_losing_rounds"] = _deals.companies_losing_rounds(deals, rules)

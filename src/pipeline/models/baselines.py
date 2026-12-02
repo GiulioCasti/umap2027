@@ -14,7 +14,7 @@ import numpy as np
 import polars as pl
 
 from pipeline.config import apply_override
-from pipeline.features.match import ATTRIBUTES, column_name, match_features
+from pipeline.features.match import attributes, column_name, match_features
 from pipeline.histories import SOURCES
 from pipeline.models.base import ChoiceData
 
@@ -59,6 +59,6 @@ def source_scores(data: ChoiceData, sources: tuple[str, ...], decay: float = 0.0
     p = apply_override(data.pipeline, {"features": {"match": {"sources": with_history, "decays": [decay]}}})
     f = match_features(data.candidates.select("event_id", "round_id"), data.events, data.tables, p, data.histories, dtype=pl.Float64)
     return f.select("event_id", "round_id", *[
-        pl.sum_horizontal([column_name(s, a, 0.0 if s == "market" else decay) for a in ATTRIBUTES]).alias(f"score_{s}")
+        pl.sum_horizontal([column_name(s, a, 0.0 if s == "market" else decay) for a in attributes(data.pipeline)]).alias(f"score_{s}")
         for s in sources
     ])

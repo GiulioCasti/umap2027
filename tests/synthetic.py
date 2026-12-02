@@ -63,9 +63,15 @@ def make_tables() -> dict[str, pl.DataFrame]:
          "median_round_amount": [1.5, 2.0, 2.0]},
         schema=S["org_years"],
     )
+    startups = pl.DataFrame(
+        {"round_id": ["R1", "R2", "R3", "R4"], "path": ["first", "first", "other", "non_vc"], "team_size": [2, None, 3, 1],
+         "team_experience": [0.1, None, 0.4, -0.5], "team_women": [True, None, False, False]},
+        schema=S["startups"],
+    )
     return {
         "rounds": rounds, "companies": companies, "people": people, "orgs": orgs,
         "person_rounds": person_rounds, "org_rounds": org_rounds, "affiliations": affiliations, "org_years": org_years,
+        "startups": startups,
     }
 
 
@@ -129,8 +135,16 @@ def make_random_tables(seed: int = 0) -> dict[str, pl.DataFrame]:
     counts = person_rounds.group_by("person_id").agg(pl.col("is_angel").sum().cast(pl.Int64).alias("n_angel_rounds"),
                                                      (~pl.col("is_angel")).sum().cast(pl.Int64).alias("n_other_rounds"))
     people = pl.DataFrame({"person_id": [f"P{p}" for p in range(n_people)]}).join(counts, on="person_id").select(list(S["people"]))
+    size = rng.integers(1, 8, n_rounds)
+    startups = pl.DataFrame({
+        "round_id": rounds["round_id"], "path": rng.choice(list(schema.PATHS), n_rounds).tolist(),
+        "team_size": [None if rng.random() < 0.1 else int(x) for x in size],
+        "team_experience": np.round(rng.normal(0, 1, n_rounds), 3).tolist(),
+        "team_women": (rng.random(n_rounds) < 0.3).tolist(),
+    }, schema=S["startups"]).with_columns(
+        pl.when(pl.col("team_size").is_null()).then(None).otherwise(pl.col(c)).alias(c) for c in ("team_experience", "team_women"))
     t = {"rounds": rounds, "companies": companies, "people": people, "orgs": orgs, "person_rounds": person_rounds,
-         "org_rounds": org_rounds, "affiliations": affiliations, "org_years": org_years}
+         "org_rounds": org_rounds, "affiliations": affiliations, "org_years": org_years, "startups": startups}
     schema.validate(t)
     return t
 

@@ -5,6 +5,7 @@ import pytest
 from pipeline import events as E
 from pipeline import evaluation as V
 from pipeline.features.event import event_features
+from pipeline.features.match import attributes
 from pipeline.models.base import SourceWeighted
 from pipeline.models.moe import MoE
 from synthetic import RANDOM_PIPELINE, make_random_tables
@@ -126,7 +127,8 @@ def test_moe_attribute_weights(fitted):
     a = fitted.attribute_weights()
     assert set(a.columns) == {"source", "column", "theta"}
     per_source = a.group_by("source").len()
-    assert dict(per_source.iter_rows()) == {"person": 10, "org": 10, "network": 10, "market": 5}   # decays 0 and 0.5; market none
+    k = len(attributes(RANDOM_PIPELINE))
+    assert dict(per_source.iter_rows()) == {"person": 2 * k, "org": 2 * k, "network": 2 * k, "market": k}   # decays 0 and 0.5; market none
 
 
 def test_moe_large_penalty_stays_at_start(d):
@@ -148,3 +150,13 @@ def test_moe_gradient(d):
     x = x0 + np.random.default_rng(0).uniform(0, 0.1, len(x0))
     err = check_grad(lambda z: f(z)[0], lambda z: f(z)[1], x)
     assert err / np.linalg.norm(f(x)[1]) < 1e-4
+
+
+def test_moe_frequency_encoding(d):
+    m = MoE(encoding="frequency")
+    m.fit(d[("W1", "train")], None)
+    assert m.categories == {}                                  # no one-hot columns
+    assert abs(sum(m.frequencies["investor_type"].values()) - 1) < 1e-9
+    b = next(d[("W1", "val")].batches())
+    b.person_features = b.person_features.with_columns(pl.lit("Never seen").alias("investor_type"))
+    assert m.score(b.for_scoring()).height == b.candidates.height   # unseen -> share 0

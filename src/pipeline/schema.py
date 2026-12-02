@@ -40,6 +40,9 @@ SCHEMA: dict[str, dict[str, pl.DataType]] = {
     # amount up to and including that year (rebuilt from dated rounds, never a
     # snapshot). Only years in which the org invested; use the latest year < t.year.
     "org_years": {"org_id": S, "year": I, "n_investments": I, "median_round_amount": F},
+    # The startup of a round as of the year before the round (every value dated by then):
+    # path = first | other | non_vc (earlier deals); team_* null = team unknown.
+    "startups": {"round_id": S, "path": S, "team_size": I, "team_experience": F, "team_women": B},
 }
 
 KEYS: dict[str, list[str]] = {
@@ -50,9 +53,11 @@ KEYS: dict[str, list[str]] = {
     "person_rounds": ["person_id", "round_id"],
     "org_rounds": ["org_id", "round_id"],
     "org_years": ["org_id", "year"],
+    "startups": ["round_id"],
 }
 
 STAGES = ("Angel", "Seed", "Early", "Later")
+PATHS = ("first", "other", "non_vc")
 
 # (child table, column, parent table, parent key)
 REFERENCES = [
@@ -65,6 +70,7 @@ REFERENCES = [
     ("affiliations", "person_id", "people", "person_id"),
     ("affiliations", "org_id", "orgs", "org_id"),
     ("org_years", "org_id", "orgs", "org_id"),
+    ("startups", "round_id", "rounds", "round_id"),
 ]
 
 
@@ -130,6 +136,9 @@ def validate(tables: dict[str, pl.DataFrame]) -> None:
         "person_rounds: angel round with an org_id": tables["person_rounds"]
         .filter(pl.col("is_angel") & pl.col("org_id").is_not_null())
         .height,
+        "startups: path outside PATHS": (~tables["startups"]["path"].is_in(PATHS)).sum(),
+        "startups: team_size <= 0 (unknown must be null)": (tables["startups"]["team_size"] <= 0).sum(),
+        "startups: team_experience NaN (unknown must be null)": tables["startups"]["team_experience"].is_nan().sum(),
         "affiliations: start_year null but not undated": tables["affiliations"]
         .filter(pl.col("start_year").is_null() != (pl.col("date_quality") == "undated"))
         .height,

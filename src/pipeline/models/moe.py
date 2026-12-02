@@ -17,7 +17,8 @@ For an event with features x and a candidate c:
   active source left (an ablation without person and market) keeps them all. ``x``: log1p of
   the three history sizes, ``years_since_last``, log1p(``org_size``) with a missing indicator
   (missing -> 0), one-hot ``investor_type`` and ``role_group`` (training categories; unseen
-  -> all zero); numeric columns standardised on the training set.
+  -> all zero), or with ``encoding="frequency"`` each of the two as its share among the
+  training events (unseen -> 0); numeric columns standardised on the training set.
 - **Start**: each expert is its naive Bayes at a temperature ``beta_s``
   (the grid value of ``betas`` that best explains the training choices with expert s alone,
   on the events where s has a history: :func:`fit_betas`), so ``theta`` starts at ``beta_s``
@@ -42,8 +43,8 @@ import polars as pl
 from scipy.optimize import minimize
 
 from pipeline.config import apply_override
-from pipeline.features.event import event_features
-from pipeline.features.match import ATTRIBUTES, column_name, match_features
+from pipeline.features.event import category_frequencies, event_features, frequency_encoded
+from pipeline.features.match import attributes, column_name, match_features
 from pipeline.histories import SOURCES
 from pipeline.models.base import ChoiceData
 
@@ -83,8 +84,10 @@ def fit_betas(C: np.ndarray, L: np.ndarray, available: np.ndarray, betas: np.nda
 
 class MoE:
     def __init__(self, l2: float = 1.0, l2_theta: float = 1.0, betas: np.ndarray | None = None,
-                 name: str = "MoE", keep_objective: bool = False):
-        self.l2, self.l2_theta, self.name, self.keep_objective = l2, l2_theta, name, keep_objective
+                 name: str = "MoE", keep_objective: bool = False, encoding: str = "onehot"):
+        if encoding not in ("onehot", "frequency"):
+            raise ValueError(f"encoding must be onehot or frequency, got {encoding!r}")
+        self.l2, self.l2_theta, self.name, self.keep_objective, self.encoding = l2, l2_theta, name, keep_objective, encoding
         self.betas = np.geomspace(0.01, 10, 31) if betas is None else np.asarray(betas, dtype=float)
         self.sources: tuple[str, ...] = SOURCES
         self.beta: dict[str, float] = {}
@@ -96,8 +99,9 @@ class MoE:
 
     def _set_columns(self, pipeline: dict) -> None:
         decays = [float(d) for d in pipeline["features"]["match"]["decays"]]
-        self.columns = {s: [column_name(s, a) for a in ATTRIBUTES] if s == "market"
-                        else [column_name(s, a, d) for d in decays for a in ATTRIBUTES] for s in self.sources}
+        names = attributes(pipeline)
+        self.columns = {s: [column_name(s, a) for a in names] if s == "market"
+                        else [column_name(s, a, d) for d in decays for a in names] for s in self.sources}
 
     def _features(self, data: ChoiceData, with_label: bool) -> pl.DataFrame:
         """The experts' match columns for ``data.candidates`` (float32), sorted by event and round."""
@@ -111,18 +115,22 @@ class MoE:
     def _gate_inputs(self, data: ChoiceData, fit: bool = False) -> tuple[pl.Series, np.ndarray, np.ndarray]:
         """``event_id``, design matrix X and availability mask (events x sources), sorted by event."""
         f = event_features(data).sort("event_id")
+        if fit and self.encoding == "frequency":
+            self.frequencies = category_frequencies(f)
         num = f.select(
             *[pl.col(f"n_{s}").fill_null(0).log1p().alias(f"n_{s}") for s in ("person", "org", "network")],
             pl.col("years_since_last").fill_null(0.0),
             pl.col("years_since_last").is_null().cast(pl.Float64).alias("years_missing"),
             pl.col("org_size").fill_null(0).log1p().alias("org_size"),
             pl.col("org_size").is_null().cast(pl.Float64).alias("org_size_missing"),
+            # frequency encoding: each category as its training share, standardised with the numeric columns
+            *([frequency_encoded(c, self.frequencies) for c in CATEGORICAL] if self.encoding == "frequency" else []),
         ).to_numpy().astype(float)
         cats = {c: f[c].fill_null("null") for c in CATEGORICAL}
         if fit:
             self.mean, self.std = num.mean(0), num.std(0)
             self.std[self.std == 0] = 1.0
-            self.categories = {c: sorted(v.unique().to_list()) for c, v in cats.items()}
+            self.categories = {c: sorted(v.unique().to_list()) for c, v in cats.items()} if self.encoding == "onehot" else {}
         onehot = [np.stack([(cats[c] == v).to_numpy() for v in vs], axis=1).astype(float) if vs else np.zeros((f.height, 0))
                   for c, vs in self.categories.items()]
         X = np.hstack([(num - self.mean) / self.std, *onehot])
@@ -181,7 +189,7 @@ class MoE:
         k, dim = len(self.sources), X.shape[1]
 
         # start: each expert its naive Bayes (columns without decay) at the best temperature
-        base = {s: [c for c in self.columns[s] if c in [column_name(s, a) for a in ATTRIBUTES]] for s in self.sources}
+        base = {s: [c for c in self.columns[s] if c in [column_name(s, a) for a in attributes(train.pipeline)]] for s in self.sources}
         S = np.stack([F[s][:, [self.columns[s].index(c) for c in base[s]]].sum(1, dtype=np.float64) for s in self.sources], axis=1)
         C = S[chosen]
         L = np.stack([_segment_logsumexp(beta * S, starts) for beta in self.betas], axis=2)
