@@ -1,10 +1,12 @@
 """Step 7: measure any ordering.
 
 - :func:`positions`: position of the chosen round = 1 + candidates with a higher
-  score + half of the ties; knows nothing about the model.
-- :func:`metrics`: HR@10, HR@100 and MRR as means over events, with the standard
-  error of a bootstrap clustered by person (people are resampled, not events).
+  score + half of the ties, and the number of candidates; knows nothing about the model.
+- :func:`metrics`: the :data:`METRICS` as means over events, with the standard error of a
+  bootstrap clustered by person (people are resampled, not events).
 - :func:`compare`: paired differences between two runs on the same events, 95% CI.
+- :func:`groups`, :func:`metrics_by_group`, :func:`compare_by_group`: the same, within groups of
+  events (investor type, history band, angel or not); the positions are the same, only split.
 - :func:`run`: the protocol: ``fit(train, val)``, then (``refit``) ``fit(train + val,
   None)`` with the chosen settings, then positions on the test events.
 - :func:`save_run`: positions per event and the configuration used, in ``results/``.
@@ -20,15 +22,30 @@ import polars as pl
 import yaml
 
 from pipeline.config import PROJECT_ROOT
-from pipeline.events import SPLITS
+from pipeline.events import SPLITS, history_band, with_investor_type
 from pipeline.histories import Histories
 from pipeline.models.base import ChoiceData, Ranker
 from pipeline.person_features import build_person_features
 
+
+def _hit(k: int):
+    return lambda p: (p["position"] <= k).cast(pl.Float64)
+
+
+#: Per-event value of each metric, from the positions (``position``, ``n_candidates``). With one chosen
+#: round per event: HR@k = chosen in the top k; NDCG@10 = 1 / log2(1 + position) in the top 10, else 0;
+#: MRR = 1 / position; AUC = 1 − (position − 1) / (n_candidates − 1), the share of the other candidates
+#: ranked below the chosen one (0.5 for a random score).
 METRICS = {
-    "HR@10": lambda r: (r <= 10).cast(pl.Float64),
-    "HR@100": lambda r: (r <= 100).cast(pl.Float64),
-    "MRR": lambda r: 1.0 / r,
+    "HR@1": _hit(1),
+    "HR@5": _hit(5),
+    "HR@10": _hit(10),
+    "HR@20": _hit(20),
+    "HR@50": _hit(50),
+    "HR@100": _hit(100),
+    "NDCG@10": lambda p: pl.Series(np.where(p["position"] <= 10, 1 / np.log2(1 + p["position"].to_numpy()), 0.0)),
+    "MRR": lambda p: 1.0 / p["position"],
+    "AUC": lambda p: 1 - (p["position"] - 1) / (p["n_candidates"] - 1),
 }
 
 
@@ -51,7 +68,7 @@ def build_choice_data(
 
 
 def positions(scores: pl.DataFrame, candidates: pl.DataFrame) -> pl.DataFrame:
-    """``event_id``, ``position`` of the chosen round among the event's candidates.
+    """``event_id``, ``position`` of the chosen round among the event's candidates, ``n_candidates``.
 
     :raises ValueError: If a candidate is not scored exactly once or has a null score.
     """
@@ -67,7 +84,8 @@ def positions(scores: pl.DataFrame, candidates: pl.DataFrame) -> pl.DataFrame:
         .agg(
             (1 + (pl.col("score") > pl.col("_c")).sum() + 0.5 * ((pl.col("score") == pl.col("_c")).sum() - 1))
             .cast(pl.Float64)
-            .alias("position")
+            .alias("position"),
+            pl.len().cast(pl.Int64).alias("n_candidates"),
         )
         .sort("event_id")
     )
@@ -77,7 +95,7 @@ def evaluate(model: Ranker, data: ChoiceData) -> pl.DataFrame:
     """Positions of the chosen rounds of ``data``, scoring one quarter at a time; the model
     sees each quarter through :meth:`ChoiceData.for_scoring` (no answer).
 
-    :return: ``event_id``, ``person_id``, ``position``.
+    :return: ``event_id``, ``person_id``, ``position``, ``n_candidates``.
     """
     parts = [positions(model.score(b.for_scoring()), b.candidates) for b in data.batches()]
     return data.events.select("event_id", "person_id").join(pl.concat(parts), on="event_id").sort("event_id")
@@ -110,7 +128,7 @@ def metrics(pos: pl.DataFrame, pipeline: dict[str, Any]) -> pl.DataFrame:
     opts = pipeline["evaluation"]
     rows = []
     for name, f in METRICS.items():
-        x = f(pos["position"])
+        x = f(pos)
         mean, reps = _bootstrap(pos["person_id"], x, opts["bootstrap"], pipeline["seeds"]["bootstrap"])
         rows.append((name, mean, float(reps.std()), float(x.std())))
     return pl.DataFrame(rows, schema=["metric", "mean", "se", "std_events"], orient="row")
@@ -124,15 +142,58 @@ def compare(pos_a: pl.DataFrame, pos_b: pl.DataFrame, pipeline: dict[str, Any]) 
     j = pos_a.join(pos_b.select("event_id", pl.col("position").alias("_b")), on="event_id")
     if not (j.height == pos_a.height == pos_b.height):
         raise ValueError("compare: the two runs are not on the same events")
+    b = j.with_columns(pl.col("_b").alias("position"))
     opts = pipeline["evaluation"]
     rows = []
     for name, f in METRICS.items():
-        mean, reps = _bootstrap(
-            j["person_id"], f(j["position"]) - f(j["_b"]), opts["bootstrap"], pipeline["seeds"]["bootstrap"]
-        )
+        mean, reps = _bootstrap(j["person_id"], f(j) - f(b), opts["bootstrap"], pipeline["seeds"]["bootstrap"])
         lo, hi = np.percentile(reps, [2.5, 97.5])
         rows.append((name, mean, float(lo), float(hi)))
     return pl.DataFrame(rows, schema=["metric", "diff", "ci_low", "ci_high"], orient="row")
+
+
+def groups(events: pl.DataFrame, orgs: pl.DataFrame) -> pl.DataFrame:
+    """The groups of each event (one row per event): ``investor_type``, ``history_band`` (past rounds of
+    the person), ``is_angel``."""
+    return with_investor_type(events, orgs).select("event_id", "investor_type", history_band(), "is_angel")
+
+
+def _by_group(pos: pl.DataFrame, event_groups: pl.DataFrame, by: str):
+    """``(value, rows)`` for each value of ``by``, in its order (the bands from the shortest history)."""
+    j = pos.join(event_groups.select("event_id", by), on="event_id")
+    for value in j[by].unique().sort().to_list():
+        yield value, j.filter(pl.col(by) == value)
+
+
+def metrics_by_group(pos: pl.DataFrame, event_groups: pl.DataFrame, by: str, pipeline: dict[str, Any]) -> pl.DataFrame:
+    """:func:`metrics` within each value of ``by`` (a column of :func:`groups`): ``by``, ``events``,
+    ``people``, ``metric``, ``mean``, ``se``. Small groups have wide errors: read ``people`` too."""
+    parts = [
+        metrics(g, pipeline).select(
+            pl.lit(value).alias(by),
+            pl.lit(g.height).alias("events"),
+            pl.lit(g["person_id"].n_unique()).alias("people"),
+            "metric",
+            "mean",
+            "se",
+        )
+        for value, g in _by_group(pos, event_groups, by)
+    ]
+    return pl.concat(parts)
+
+
+def compare_by_group(
+    pos_a: pl.DataFrame, pos_b: pl.DataFrame, event_groups: pl.DataFrame, by: str, pipeline: dict[str, Any]
+) -> pl.DataFrame:
+    """:func:`compare` (a − b) within each value of ``by``: ``by``, ``events``, ``metric``, ``diff``,
+    ``ci_low``, ``ci_high``."""
+    parts = []
+    for value, a in _by_group(pos_a, event_groups, by):
+        b = pos_b.join(a.select("event_id"), on="event_id")
+        parts.append(
+            compare(a.drop(by), b, pipeline).select(pl.lit(value).alias(by), pl.lit(a.height).alias("events"), pl.all())
+        )
+    return pl.concat(parts)
 
 
 def _checked(data: dict[tuple[str, str], ChoiceData], window: str) -> tuple[ChoiceData, ChoiceData, ChoiceData]:

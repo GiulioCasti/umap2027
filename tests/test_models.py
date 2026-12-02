@@ -46,7 +46,8 @@ def data(pipeline=PIPELINE):
 def test_positions_count_half_the_ties():
     cands = pl.DataFrame({"event_id": ["e"] * 4, "round_id": list("abcd"), "is_chosen": [False, True, False, False]})
     scores = cands.select("event_id", "round_id").with_columns(pl.Series("score", [3.0, 2.0, 2.0, 1.0]))
-    assert V.positions(scores, cands)["position"].item() == 2.5  # 1 + one higher + half of one tie
+    pos = V.positions(scores, cands)
+    assert pos["position"].item() == 2.5 and pos["n_candidates"].item() == 4  # 1 + one higher + half of one tie
     with pytest.raises(ValueError, match="exactly one"):
         V.positions(scores.head(3), cands)
 
@@ -71,13 +72,42 @@ def test_random_scores_every_candidate():
 
 
 def test_metrics_and_compare():
-    pos = pl.DataFrame({"event_id": ["a", "b", "c"], "person_id": ["p", "p", "q"], "position": [1.0, 20.0, 200.0]})
-    m = {r["metric"]: r for r in V.metrics(pos, PIPELINE).iter_rows(named=True)}
-    assert m["HR@10"]["mean"] == pytest.approx(1 / 3) and m["MRR"]["mean"] == pytest.approx((1 + 1 / 20 + 1 / 200) / 3)
+    pos = pl.DataFrame(
+        {"event_id": ["a", "b", "c"], "person_id": ["p", "p", "q"], "position": [1.0, 20.0, 200.0], "n_candidates": 500}
+    )
+    m = {r["metric"]: r["mean"] for r in V.metrics(pos, PIPELINE).iter_rows(named=True)}
+    assert m["HR@10"] == pytest.approx(1 / 3) and m["MRR"] == pytest.approx((1 + 1 / 20 + 1 / 200) / 3)
+    assert (
+        m["HR@1"] == pytest.approx(1 / 3) and m["HR@20"] == pytest.approx(2 / 3) and m["HR@100"] == pytest.approx(2 / 3)
+    )
+    assert m["NDCG@10"] == pytest.approx(1 / 3)  # only the first is in the top 10: 1 / log2(2) = 1
+    assert m["AUC"] == pytest.approx((1 + (1 - 19 / 499) + (1 - 199 / 499)) / 3)
     d = V.compare(pos, pos.with_columns(pl.lit(1.0).alias("position")), PIPELINE)
     assert d.filter(pl.col("metric") == "HR@10")["diff"].item() == pytest.approx(-2 / 3)
+    assert d.filter(pl.col("metric") == "AUC")["diff"].item() == pytest.approx(-(19 / 499 + 199 / 499) / 3)
     with pytest.raises(ValueError, match="same events"):
         V.compare(pos, pos.head(2), PIPELINE)
+
+
+def test_metrics_by_group_split_the_same_positions():
+    pos = pl.DataFrame(
+        {"event_id": list("abcd"), "person_id": list("ppqr"), "position": [1.0, 3.0, 10.0, 40.0], "n_candidates": 500}
+    )
+    groups = pl.DataFrame({"event_id": list("abcd"), "kind": ["x", "x", "y", "y"]})
+    by = V.metrics_by_group(pos, groups, "kind", PIPELINE).filter(pl.col("metric") == "MRR")
+    assert by["kind"].to_list() == ["x", "y"] and by["events"].to_list() == [2, 2] and by["people"].to_list() == [1, 2]
+    assert by["mean"].to_list() == pytest.approx([(1 + 1 / 3) / 2, (1 / 10 + 1 / 40) / 2])
+    d = V.compare_by_group(pos, pos.with_columns(pl.lit(1.0).alias("position")), groups, "kind", PIPELINE)
+    assert d.filter(pl.col("metric") == "MRR")["diff"].to_list() == pytest.approx(
+        [(1 / 3 - 1) / 2, (1 / 10 + 1 / 40 - 2) / 2]
+    )
+
+
+def test_groups_of_the_events():
+    d = data()[("W1", "test")]
+    g = V.groups(d.events, d.tables["orgs"])
+    assert g.height == d.events.height and set(g.columns) == {"event_id", "investor_type", "history_band", "is_angel"}
+    assert g["history_band"].null_count() == 0
 
 
 def test_validate_scores_the_validation_events():

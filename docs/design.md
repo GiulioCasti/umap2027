@@ -157,8 +157,13 @@ solo i round prima del 1° gennaio dell'anno del taglio. Formula, kernel, distri
   griglie e seed: sezioni `models` e `seeds` della configurazione. Ogni run va anche su Weights &
   Biases (`tracking.py`), raggruppata per variante; `results/` resta il riferimento.
 - **Metriche.** Posizione del round scelto = 1 + candidati con punteggio più alto + metà dei
-  pari; HR@10, HR@100, MRR con errore standard dal bootstrap a cluster per persona; confronti
-  appaiati con intervallo al 95%.
+  pari (`evaluation.METRICS`): HR@k per k = 1, 5, 10, 20, 50, 100; NDCG@10 = 1/log₂(1 + posizione)
+  se il round scelto è tra i primi 10; MRR = media di 1/posizione; AUC = quota degli altri
+  candidati messi sotto il round scelto (0,5 per il caso: guarda tutta la classifica). Errore
+  standard dal bootstrap a cluster per persona; confronti appaiati con intervallo al 95%. Le
+  stesse metriche per gruppo di eventi (tipo d'investitore, fascia di storia, angel o no:
+  `groups`, `metrics_by_group`, `compare_by_group`) dividono le stesse posizioni, senza modelli
+  nuovi.
 - **Validazione e test.** Ogni scelta si fa sulla validazione (`evaluation.validate`); il test
   (`evaluation.run`) solo a configurazione chiusa. Le impostazioni migliori sono quelle con
   l'MRR di validazione più alto su W1. Ablazioni = `active_sources` (senza una fonte alla volta).

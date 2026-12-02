@@ -106,7 +106,7 @@ def _row(window: str, model: str, pos: pl.DataFrame, pipeline: dict[str, Any], *
         "window": window,
         "model": model,
         "events": pos.height,
-        **{f"{k} {q}": m[k][q] for k in ("HR@10", "HR@100", "MRR") for q in ("mean", "se")},
+        **{f"{k} {q}": m[k][q] for k in V.METRICS for q in ("mean", "se")},
         **extra,
     }
 

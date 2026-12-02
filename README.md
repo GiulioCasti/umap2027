@@ -162,7 +162,7 @@ tabelle (pochi secondi).
 ```
 results/
 ├── val/
-│   ├── summary.csv          # una riga per (finestra, modello): HR@10, HR@100, MRR con errore standard
+│   ├── summary.csv          # una riga per (finestra, modello): HR@k, NDCG@10, MRR, AUC con errore standard
 │   ├── best.yaml            # le impostazioni scelte su W1, lette da ablations e test
 │   └── W1/<run>/, W2/<run>/ # positions.parquet (posizione del round scelto per evento) + config.yaml
 ├── ablations/               # stessa forma
