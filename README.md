@@ -100,7 +100,7 @@ anche su un server.
 | Passaggio | Notebook | Comando | Tempo, memoria |
 |---|---|---|---|
 | CSV → tabelle comuni | `01_dati.ipynb` (fino alla fine, salva le tabelle) | `scripts/run.py tables` | ~10 s, 2 GB |
-| esperimenti sulla validazione: casuale, LightGBM, MoE con le impostazioni scelte, W1 e W2, ablazioni | `02_modelli.ipynb`, sezioni 1–3 (senza ablazioni) | `scripts/run.py experiments` | ~2 h con le ablazioni, qualche GB |
+| esperimenti sulla validazione: casuale, LightGBM, MoE con le impostazioni scelte, W1 e W2, ablazioni se `sweeps.experiments.ablations` | `02_modelli.ipynb`, sezioni 1–3 (senza ablazioni) | `scripts/run.py experiments` | ~20 min, ~2 h con le ablazioni; qualche GB |
 | ricerca degli iperparametri, solo sulla validazione di W1 | — | `scripts/run.py search --model LightGBM` (o `MoE`) | ~1,5 h LightGBM, ~20 min MoE |
 | test, a configurazione chiusa | `02_modelli.ipynb`, sezione 4 (`ESEGUI_TEST`) | `scripts/run.py experiments --stage test` | |
 
