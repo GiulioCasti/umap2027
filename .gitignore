@@ -26,3 +26,4 @@ log/
 
 # Weights & Biases entity and project (template: .env.example)
 .env
+wandb/
