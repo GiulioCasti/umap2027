@@ -74,7 +74,7 @@ vecchi di 3 anni.
 | Feature | Categorie (quota degli eventi) |
 |---|---|
 | `investor_type` | Venture Capital 45,2% · Angel (individual) 37,9% · Corporate 7,9% · Private Equity 3,9% · Other 3,2% · Accelerator 1,1% · Public Investor 0,7% |
-| `role_group` | null 37,9% · partner 36,5% · unknown 15,8% · investment 7,8% · other 1,7% · junior 0,4% |
+| `role_group` | null 37,9% · partner 36,5% · unknown 15,8% · investment 8,2% · other 1,7% |
 
 **`investor_type`** (`events.with_investor_type`).
 
@@ -93,8 +93,8 @@ qualunque tipo.
 - I livelli di PitchBook (`PositionLevel`) sono raggruppati da `person_features.role_groups`
   in `config/pipeline.yaml`:
   - partner: Founder, Partner, Managing Director, CEO, …;
-  - investment: Principal, Director, Venture Partner, Vice President, …;
-  - junior: Associate, Analyst, …;
+  - investment: Principal, Director, Venture Partner, Vice President, …, e anche Associate e
+    Analyst (da soli sarebbero lo 0,4% degli eventi, troppo pochi per un peso del gate);
   - other: i livelli non elencati.
 - `null` = angel, senza fondo.
 - `unknown` = c'è un fondo, ma nessuna posizione datata. La mancanza non è casuale: dipende da
@@ -307,7 +307,7 @@ gate e in LightGBM, la sua dimensione di storia.
    dei round scelti; i round Angel il 10,5% contro il 5,7%; i team di una persona l'11,2%
    contro il 6,4%. I round scelti sono quelli di cui PitchBook conosce gli investitori, e sono
    anche i più documentati. La colonna del mercato ne assorbe una parte.
-4. **Categorie rare.** `role_group: junior` (0,4%), Public Investor (0,7%), 22 settori su 42
+4. **Categorie rare.** Public Investor (0,7%), 22 settori su 42
    sotto l'1%. Nei profili lo smussamento dà a ogni valore lo stesso peso `α/K`, raro o
    no: la rarità di un valore nel mercato sta solo nella colonna del mercato. Nel gate una
    categoria rara ha un peso stimato su pochi eventi.

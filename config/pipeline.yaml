@@ -94,7 +94,8 @@ histories:
 person_features:
   # Seniority groups of PersonPositionRelation.PositionLevel, most senior first (ties between
   # two positions of the same year go to the more senior). Levels listed nowhere -> "other"
-  # (generic "Executive", "Manager", C-level operations, advisors, board members).
+  # (generic "Executive", "Manager", C-level operations, advisors, board members). Associates and
+  # analysts are in "investment": on their own they are 0.4% of the events, too few for a gate weight.
   role_groups:
     partner: [Founder, Partner, Managing Partner, General Partner, Founding Partner, Senior Partner,
               Managing General Partner, Managing Director, Senior Managing Director, Chief Executive Officer,
@@ -102,8 +103,8 @@ person_features:
     investment: [Principal, Senior Principal, Investment Director, Director, Senior Director, Associate Director,
                  Executive Director, Venture Partner, Investment Partner, Associate Partner, Operating Partner,
                  Vice President, Senior Vice President, Executive Vice President, Head, Senior Investment Manager,
-                 Investment Manager, Fund Manager, Portfolio Manager, Investment Executive, Investment Officer]
-    junior: [Associate, Senior Associate, Analyst, Senior Analyst, Investment Analyst]
+                 Investment Manager, Fund Manager, Portfolio Manager, Investment Executive, Investment Officer,
+                 Associate, Senior Associate, Analyst, Senior Analyst, Investment Analyst]
 
 # ---------------------------------------------------------------- 6. match features
 features:
