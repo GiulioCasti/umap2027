@@ -26,6 +26,7 @@ def test_models_come_from_the_configuration():
     assert m.params["num_leaves"] == 3 and m.params["min_data_in_leaf"] == 1 and m.params["seed"] == 3
     assert m.n_estimators == 10  # params, not overridden
     assert X.make_model("MoE", {}, RANDOM_PIPELINE).l2_theta == 1.0
+    assert X.make_model("Attention", {"layers": 3}, RANDOM_PIPELINE).layers == 3
     assert X.make_model("random", {}, RANDOM_PIPELINE).name == "random"
     assert X.grid("LightGBM", RANDOM_PIPELINE) == [
         {"n_estimators": 5, "num_leaves": 7},
@@ -43,9 +44,9 @@ def test_the_lists_of_runs():
     exp = X.experiment_runs(RANDOM_PIPELINE, "val")
     names = [X.name(r) for r in exp]
     assert names[:3] == ["random", "LightGBM", "LightGBM without person"] and "MoE without market" in names
-    assert len(exp) == 1 + 2 * 5 and all(r["settings"] == {} for r in exp)  # experiments use the params
+    assert len(exp) == 1 + 3 * 5 and all(r["settings"] == {} for r in exp)  # experiments use the params
     no_abl = apply_override(RANDOM_PIPELINE, {"sweeps": {"experiments": {"ablations": False}}})
-    assert [X.name(r) for r in X.experiment_runs(no_abl, "test")] == ["random", "LightGBM", "MoE"]
+    assert [X.name(r) for r in X.experiment_runs(no_abl, "test")] == ["random", "LightGBM", "MoE", "Attention"]
 
 
 def test_execute_saves_positions_and_summary(setup, tmp_path):
@@ -74,7 +75,7 @@ def test_execute_test_stage(setup, tmp_path):
 
 def test_sweeps_hand_back_the_runs():
     exp = X.experiment_sweep(RANDOM_PIPELINE, "val", "main")
-    assert exp["method"] == "grid" and len(exp["parameters"]["run"]["values"]) == 11
+    assert exp["method"] == "grid" and len(exp["parameters"]["run"]["values"]) == 16
     config = {k: v.get("value") for k, v in exp["parameters"].items() if "value" in v}
     for value, run in zip(exp["parameters"]["run"]["values"], X.experiment_runs(RANDOM_PIPELINE), strict=True):
         assert X.run_from_sweep({**config, "run": value}, RANDOM_PIPELINE) == run

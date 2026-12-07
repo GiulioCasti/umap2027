@@ -1,7 +1,7 @@
 """The pipeline from the command line: the same functions as the notebooks, without the narration.
 
     uv run python scripts/run.py tables                         # common tables -> data/processed/<key>/
-    uv run python scripts/run.py experiments                    # W&B sweep: random, LightGBM, MoE with their
+    uv run python scripts/run.py experiments                    # W&B sweep: random, LightGBM, MoE, Attention with their
                                                                 #   params, every window, ablations -> results/val/
     uv run python scripts/run.py experiments --stage test       # the same on the test (closed configuration only)
     uv run python scripts/run.py search --model LightGBM        # W&B sweep: hyperparameter search on one window
@@ -56,7 +56,9 @@ class _Tee:
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("command", choices=COMMANDS)
-    ap.add_argument("--model", choices=("LightGBM", "MoE"), help="search: the family whose grid is searched")
+    ap.add_argument(
+        "--model", choices=("LightGBM", "MoE", "Attention"), help="search: the family whose grid is searched"
+    )
     ap.add_argument("--stage", choices=("val", "test"), default="val", help="experiments: val (default) or test")
     ap.add_argument("--sweep-id", help="join this W&B sweep instead of creating one (another machine)")
     ap.add_argument("--count", type=int, help="at most this many runs on this machine")

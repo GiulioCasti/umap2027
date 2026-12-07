@@ -1,13 +1,13 @@
 """The experiments of every model, without a notebook (``scripts/run.py``), as lists of runs.
 
 A **run** is one model fitted and scored once: ``stage``, ``window``, ``model`` (``random``,
-``LightGBM``, ``MoE``), its ``settings`` and the source left out (``without``: ``none`` or a
+``LightGBM``, ``MoE``, ``Attention``), its ``settings`` and the source left out (``without``: ``none`` or a
 source). Two lists, from the ``sweeps`` section of the configuration:
 
 - :func:`search_runs` (stage ``search``): the hyperparameter search of one family, every
   combination of ``models.<family>.grid``, on the validation of ``sweeps.search.window`` only.
-- :func:`experiment_runs` (stage ``val`` or ``test``): the random score, LightGBM and the MoE
-  with ``models.<family>.params`` (the chosen settings: after a search, copy the best point
+- :func:`experiment_runs` (stage ``val`` or ``test``): the random score, LightGBM, the MoE and
+  the transformer (``Attention``) with ``models.<family>.params`` (the chosen settings: after a search, copy the best point
   there), on every window of ``sweeps.experiments.windows``, with all sources and, with
   ``sweeps.experiments.ablations``, without one source at a time. ``test`` only at closed
   configuration: :func:`pipeline.evaluation.run` (refit on train + validation) and the same
@@ -34,6 +34,7 @@ import polars as pl
 
 from pipeline import evaluation as V
 from pipeline.config import apply_override
+from pipeline.models.attention import AttentionRanker
 from pipeline.models.base import ChoiceData
 from pipeline.models.baselines import RandomRanker
 from pipeline.models.lgbm import LambdaRank
@@ -41,7 +42,7 @@ from pipeline.models.moe import MoE
 from pipeline.tracking import metrics
 
 #: The families with settings to choose (``models.<family>.grid``).
-FAMILIES = ("LightGBM", "MoE")
+FAMILIES = ("LightGBM", "MoE", "Attention")
 STAGES = ("search", "val", "test")
 
 
@@ -52,8 +53,8 @@ def references(pipeline: dict[str, Any]) -> dict[str, Callable[[], Any]]:
 
 
 def make_model(family: str, settings: dict[str, Any], pipeline: dict[str, Any]) -> Any:
-    """``random``, or LightGBM / MoE with ``models.<family>.params`` updated by ``settings`` (a grid
-    point); LightGBM gets ``seeds.models``."""
+    """``random``, or LightGBM / MoE / Attention with ``models.<family>.params`` updated by ``settings``
+    (a grid point); LightGBM and Attention get ``seeds.models``."""
     if family == "random":
         return references(pipeline)["random"]()
     params = {**pipeline["models"][family]["params"], **settings}
@@ -61,6 +62,8 @@ def make_model(family: str, settings: dict[str, Any], pipeline: dict[str, Any]) 
         return LambdaRank(seed=pipeline["seeds"]["models"], name=family, **params)
     if family == "MoE":
         return MoE(name=family, **params)
+    if family == "Attention":
+        return AttentionRanker(seed=pipeline["seeds"]["models"], name=family, **params)
     raise ValueError(f"unknown model family {family}")
 
 
@@ -95,8 +98,8 @@ def search_runs(pipeline: dict[str, Any], family: str) -> list[dict[str, Any]]:
 
 
 def experiment_runs(pipeline: dict[str, Any], stage: str = "val") -> list[dict[str, Any]]:
-    """random, LightGBM and MoE with their ``params`` on every window of ``sweeps.experiments``; with
-    ``ablations``, LightGBM and MoE also without each source of ``sources``."""
+    """random and every family of :data:`FAMILIES` with their ``params`` on every window of
+    ``sweeps.experiments``; with ``ablations``, the families also without each source of ``sources``."""
     opts = pipeline["sweeps"]["experiments"]
     left_out = ["none", *(pipeline["sources"] if opts["ablations"] else [])]
     return [
