@@ -5,7 +5,7 @@ import pytest
 from pipeline import evaluation as V
 from pipeline import events as E
 from pipeline.experiments import make_model
-from pipeline.models.attention import ROUND_NUMERIC, TOKEN_SOURCES, padded, ple, prior_investors
+from pipeline.models.tokens import ROUND_NUMERIC, TOKEN_SOURCES, padded, ple, prior_investors
 from synthetic import RANDOM_PIPELINE, make_random_tables
 
 
@@ -62,7 +62,7 @@ def test_ablation_drops_tokens(d):
     m = small()
     m.fit(d[("W1", "train")], None, ("person", "market"))
     b = next(d[("W1", "val")].batches())
-    x = m._encode(b.for_scoring(), with_label=False)
+    x = m.tok.encode(b.for_scoring(), m.active, with_label=False)
     assert x["H_mask"].shape[1] == m.max_len["person"]
     assert set(np.unique(x["H_src"][x["H_mask"]])) <= {TOKEN_SOURCES.index("person")}
     assert m.score(b.for_scoring()).height == b.candidates.height
@@ -71,7 +71,7 @@ def test_ablation_drops_tokens(d):
 def test_without_market_zeroes_its_columns(d):
     m = small()
     m.fit(d[("W1", "train")], None, ("person", "org", "network"))
-    x = m._encode(next(d[("W1", "val")].batches()).for_scoring(), with_label=False)
+    x = m.tok.encode(next(d[("W1", "val")].batches()).for_scoring(), m.active, with_label=False)
     assert not x["C_mkt"].any()
 
 
@@ -80,7 +80,7 @@ def test_history_years_limits_tokens(d):
     m.history_years = 1
     m.fit(d[("W1", "train")], None)
     b = next(d[("W1", "val")].batches())
-    x = m._encode(b.for_scoring(), with_label=False)
+    x = m.tok.encode(b.for_scoring(), m.active, with_label=False)
     years = x["H_num"][..., ROUND_NUMERIC.index("years_before")][x["H_mask"]]
     assert years.max() <= 1.01
 
@@ -111,7 +111,7 @@ def test_ple():
 def test_candidate_has_no_lead_or_years_cell(d):
     m = small()
     m.fit(d[("W1", "train")], None)
-    x = m._encode(next(d[("W1", "val")].batches()).for_scoring(), with_label=False)
+    x = m.tok.encode(next(d[("W1", "val")].batches()).for_scoring(), m.active, with_label=False)
     on = x["C_mask"]
     assert (x["C_cat"][..., 4][on] == 0).all()
     assert not x["C_num_on"][..., ROUND_NUMERIC.index("years_before")][on].any()
