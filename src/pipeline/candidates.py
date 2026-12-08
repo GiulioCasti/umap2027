@@ -2,7 +2,9 @@
 
 The candidates of an event are every VC round of the same quarter, except the
 other rounds the same person invested in that quarter, the rounds of companies
-already in the person's portfolio before the cut, and the other rounds of the chosen
+already in the portfolio of the person or of the entity they represent in the chosen
+round before the cut (as in :func:`pipeline.events.new_investments`, where an investment
+there is a follow-on and never an event), and the other rounds of the chosen
 company in that quarter (a duplicate, another close of the same raise or the next round:
 never an independent alternative). The chosen round is always among them, exactly once,
 and every other candidate is of another company.
@@ -76,7 +78,7 @@ def build_candidates(
         pl.col("round_id").alias("_chosen"), *[pl.col(a).alias(f"_chosen_{a}") for a in attributes]
     )
     ev = (
-        events.select("event_id", "person_id", "quarter", "cut", pl.col("round_id").alias("_chosen"))
+        events.select("event_id", "person_id", "entity_id", "quarter", "cut", pl.col("round_id").alias("_chosen"))
         .join(chosen, on="_chosen", how="left")
         .join(
             tables["rounds"].select(pl.col("round_id").alias("_chosen"), pl.col("company_id").alias("_chosen_company")),
@@ -86,10 +88,23 @@ def build_candidates(
     pr = tables["person_rounds"].join(tables["rounds"].select("round_id", "company_id", "quarter"), on="round_id")
     # The person's own rounds of that quarter: chosen too, so they are not alternatives.
     own = pr.select("person_id", "quarter", "round_id").unique().with_columns(pl.lit(True).alias("_own"))
-    # The person's portfolio before the cut.
+    # The portfolio before the cut of the person and of the entity they represent in the chosen round.
+    company = tables["rounds"].select("round_id", "company_id")
+    entity = (
+        tables["org_rounds"]
+        .join(company, on="round_id")
+        .select(pl.col("org_id").alias("entity_id"), "company_id", "date")
+    )
     portfolio = (
-        ev.select("event_id", "person_id", "cut")
-        .join(pr.select("person_id", "company_id", "date"), on="person_id")
+        pl.concat(
+            [
+                ev.select("event_id", "cut", "person_id").join(
+                    pr.select("person_id", "company_id", "date"), on="person_id"
+                ),
+                ev.select("event_id", "cut", "entity_id").drop_nulls("entity_id").join(entity, on="entity_id"),
+            ],
+            how="diagonal",
+        )
         .filter(pl.col("date") < pl.col("cut"))
         .select("event_id", "company_id")
         .unique()

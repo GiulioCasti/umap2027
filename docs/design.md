@@ -112,7 +112,10 @@ tabelle: si calcolano un trimestre o un blocco di eventi alla volta.
 ### 3. Candidati (`candidates.py`)
 
 - Tutti i round VC del trimestre della scelta, tranne gli altri round della stessa persona nel
-  trimestre, quelli delle aziende già nel suo portafoglio, e gli altri round dell'azienda scelta
+  trimestre, quelli delle aziende già nel suo portafoglio o in quello dell'entità che rappresenta
+  nel round scelto (prima del `cut`: come negli eventi, dove un investimento lì è un follow-on e
+  mai un evento; se restassero, "il fondo ha già investito" separerebbe i negativi dal round
+  scelto per costruzione), e gli altri round dell'azienda scelta
   nello stesso trimestre: sono doppioni, altre chiusure della stessa raccolta o il round
   successivo a poche settimane, mai alternative indipendenti (0,5% delle aziende-trimestre). Hanno
   tutti data ≥ `cut`, quindi nessuno è in una storia.

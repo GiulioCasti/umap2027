@@ -110,6 +110,20 @@ def test_exclusions_and_hard():
     assert cands(t, PIPELINE, "R8") == {"R8": (True, False), "R6": (False, False), "R7": (False, False)}
 
 
+def test_fund_portfolio_not_candidates():
+    """R9 (C9, 2023Q2): O1 invested in C9 in R2 (org_rounds only, not through P1) -> not a candidate of R4."""
+    t = tables_q2_2023()
+    r9 = (
+        t["rounds"]
+        .filter(pl.col("round_id") == "R6")
+        .with_columns(pl.lit("R9").alias("round_id"), pl.lit("C9").alias("company_id"))
+    )
+    t["rounds"] = pl.concat([t["rounds"], r9])
+    assert "R9" not in cands(t, PIPELINE, "R4")
+    t["org_rounds"] = t["org_rounds"].filter(pl.col("round_id") != "R2")
+    assert "R9" in cands(t, PIPELINE, "R4")
+
+
 def test_other_rounds_of_the_chosen_company_are_not_candidates():
     # R9: another round of C2 (the company of the chosen R4) in the same quarter -> left out
     t = tables_q2_2023()
