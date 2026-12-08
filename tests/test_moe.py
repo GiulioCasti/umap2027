@@ -165,8 +165,8 @@ def test_moe_gradient(d):
 def test_moe_frequency_encoding(d):
     m = MoE(encoding="frequency")
     m.fit(d[("W1", "train")], None)
-    assert m.categories == {}  # no one-hot columns
-    assert abs(sum(m.frequencies["investor_type"].values()) - 1) < 1e-9
+    assert m.gate_inputs.categories == {}  # no one-hot columns
+    assert abs(sum(m.gate_inputs.frequencies["investor_type"].values()) - 1) < 1e-9
     b = next(d[("W1", "val")].batches())
     b.person_features = b.person_features.with_columns(pl.lit("Never seen").alias("investor_type"))
     assert m.score(b.for_scoring()).height == b.candidates.height  # unseen -> share 0

@@ -107,57 +107,22 @@ def fit_betas(C: np.ndarray, L: np.ndarray, available: np.ndarray, betas: np.nda
     return [int(j) for j in ll.argmax(1)]
 
 
-class MoE:
-    def __init__(
-        self,
-        l2: float = 1.0,
-        l2_theta: float = 1.0,
-        betas: np.ndarray | None = None,
-        name: str = "MoE",
-        keep_objective: bool = False,
-        encoding: str = "onehot",
-    ):
+class GateInputs:
+    """The inputs of a gate over the sources (the MoE's, shared by :mod:`.neural_moe`): ``x`` (see the module
+    docstring) and which sources an event can weigh. Means, standard deviations and categories from the
+    training events (``fit=True``)."""
+
+    def __init__(self, encoding: str = "onehot"):
         if encoding not in ("onehot", "frequency"):
             raise ValueError(f"encoding must be onehot or frequency, got {encoding!r}")
-        self.l2, self.l2_theta, self.name, self.keep_objective, self.encoding = (
-            l2,
-            l2_theta,
-            name,
-            keep_objective,
-            encoding,
-        )
-        self.betas = np.geomspace(0.01, 10, 31) if betas is None else np.asarray(betas, dtype=float)
-        self.sources: tuple[str, ...] = SOURCES
-        self.beta: dict[str, float] = {}
-        self.theta: dict[str, np.ndarray] = {}
-        self.theta_start: dict[str, np.ndarray] = {}
-        self.columns: dict[str, list[str]] = {}
+        self.encoding = encoding
+        self.categories: dict[str, list[str]] = {}
+        self.frequencies: dict[str, dict[str, float]] = {}
 
-    # ------------------------------------------------------------------ pieces
-
-    def _set_columns(self, pipeline: dict) -> None:
-        decays = [float(d) for d in pipeline["features"]["match"]["decays"]]
-        names = attributes(pipeline)
-        self.columns = {
-            s: [column_name(s, a) for a in names]
-            if s == "market"
-            else [column_name(s, a, d) for d in decays for a in names]
-            for s in self.sources
-        }
-
-    def _features(self, data: ChoiceData, with_label: bool) -> pl.DataFrame:
-        """The experts' match columns for ``data.candidates`` (float32), sorted by event and round."""
-        p = apply_override(
-            data.pipeline, {"features": {"match": {"sources": [s for s in self.sources if s != "market"]}}}
-        )
-        f = match_features(data.candidates.select("event_id", "round_id"), data.events, data.tables, p, data.histories)
-        f = f.select("event_id", "round_id", *[c for s in self.sources for c in self.columns[s]])
-        if with_label:
-            f = f.join(data.candidates.select("event_id", "round_id", "is_chosen"), on=["event_id", "round_id"])
-        return f.sort("event_id", "round_id")
-
-    def _gate_inputs(self, data: ChoiceData, fit: bool = False) -> tuple[pl.Series, np.ndarray, np.ndarray]:
-        """``event_id``, design matrix X and availability mask (events x sources), sorted by event."""
+    def __call__(
+        self, data: ChoiceData, sources: tuple[str, ...], fit: bool = False
+    ) -> tuple[pl.Series, np.ndarray, np.ndarray]:
+        """``event_id``, design matrix X and availability mask (events x ``sources``), sorted by event."""
         f = event_features(data).sort("event_id")
         if fit and self.encoding == "frequency":
             self.frequencies = category_frequencies(f)
@@ -196,9 +161,61 @@ class MoE:
             "network": f["n_network"].fill_null(0) > 0,
             "market": pl.Series([True] * f.height),
         }
-        mask = np.stack([available[s].to_numpy() for s in self.sources], axis=1)
+        mask = np.stack([available[s].to_numpy() for s in sources], axis=1)
         mask[~mask.any(1)] = True  # no active source has a history (an ablation): all unmasked, all are the market
         return f["event_id"], X, mask
+
+
+class MoE:
+    def __init__(
+        self,
+        l2: float = 1.0,
+        l2_theta: float = 1.0,
+        betas: np.ndarray | None = None,
+        name: str = "MoE",
+        keep_objective: bool = False,
+        encoding: str = "onehot",
+    ):
+        self.gate_inputs = GateInputs(encoding)
+        self.l2, self.l2_theta, self.name, self.keep_objective, self.encoding = (
+            l2,
+            l2_theta,
+            name,
+            keep_objective,
+            encoding,
+        )
+        self.betas = np.geomspace(0.01, 10, 31) if betas is None else np.asarray(betas, dtype=float)
+        self.sources: tuple[str, ...] = SOURCES
+        self.beta: dict[str, float] = {}
+        self.theta: dict[str, np.ndarray] = {}
+        self.theta_start: dict[str, np.ndarray] = {}
+        self.columns: dict[str, list[str]] = {}
+
+    # ------------------------------------------------------------------ pieces
+
+    def _set_columns(self, pipeline: dict) -> None:
+        decays = [float(d) for d in pipeline["features"]["match"]["decays"]]
+        names = attributes(pipeline)
+        self.columns = {
+            s: [column_name(s, a) for a in names]
+            if s == "market"
+            else [column_name(s, a, d) for d in decays for a in names]
+            for s in self.sources
+        }
+
+    def _features(self, data: ChoiceData, with_label: bool) -> pl.DataFrame:
+        """The experts' match columns for ``data.candidates`` (float32), sorted by event and round."""
+        p = apply_override(
+            data.pipeline, {"features": {"match": {"sources": [s for s in self.sources if s != "market"]}}}
+        )
+        f = match_features(data.candidates.select("event_id", "round_id"), data.events, data.tables, p, data.histories)
+        f = f.select("event_id", "round_id", *[c for s in self.sources for c in self.columns[s]])
+        if with_label:
+            f = f.join(data.candidates.select("event_id", "round_id", "is_chosen"), on=["event_id", "round_id"])
+        return f.sort("event_id", "round_id")
+
+    def _gate_inputs(self, data: ChoiceData, fit: bool = False) -> tuple[pl.Series, np.ndarray, np.ndarray]:
+        return self.gate_inputs(data, self.sources, fit)
 
     def _log_weights(self, X: np.ndarray, mask: np.ndarray) -> np.ndarray:
         """log w (events x sources), -inf where masked."""
