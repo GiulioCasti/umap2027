@@ -116,6 +116,7 @@ uv run python scripts/run.py tables
 uv run python scripts/run.py experiments                       # sweep: crea e lavora -> results/val/
 uv run python scripts/run.py experiments --sweep-id <id>       # un'altra macchina sullo stesso sweep
 uv run python scripts/run.py experiments --no-wandb --count 3  # in locale, le prime 3 run (prova)
+uv run python scripts/run.py experiments --override "sweeps.experiments.models=[NeuralMoE]"  # un solo modello
 uv run python scripts/run.py search --model MoE                # ricerca: alla fine stampa il punto migliore
 uv run python scripts/run.py experiments --stage test          # solo quando la configurazione è decisa
 ```

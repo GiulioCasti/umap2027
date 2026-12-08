@@ -53,6 +53,10 @@ def test_the_lists_of_runs():
         "NeuralMoE",
         "Attention",
     ]
+    one = apply_override(no_abl, {"sweeps": {"experiments": {"models": ["NeuralMoE"]}}})
+    assert [X.name(r) for r in X.experiment_runs(one)] == ["NeuralMoE"]
+    with pytest.raises(ValueError):
+        X.experiment_runs(apply_override(no_abl, {"sweeps": {"experiments": {"models": ["Neural"]}}}))
 
 
 def test_execute_saves_positions_and_summary(setup, tmp_path):

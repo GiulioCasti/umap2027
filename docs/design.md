@@ -162,8 +162,9 @@ solo i round prima del 1° gennaio dell'anno del taglio. Formula, kernel, distri
 - **Modelli.** Il punteggio casuale (riferimento), LightGBM LambdaRank (il tetto
   tabellare), MoE (il modello da cui si legge la risposta, [moe.md](moe.md)), `SplitByAngel`
   (una copia del modello per gli angel e una per gli altri: controllo di robustezza), `NeuralMoE`
-  (il MoE con un esperto transformer sulla storia di ogni fonte, solo attributi e niente
-  identificativi degli investitori, mercato lineare e gate del MoE: [neural_moe.md](neural_moe.md)),
+  (il MoE con un esperto transformer sulla storia di ogni fonte, attenzione alternata sulla riga e
+  sulla colonna e lettura del candidato colonna per colonna, solo attributi e niente identificativi
+  degli investitori, mercato lineare e gate del MoE: [neural_moe.md](neural_moe.md)),
   `Attention`
   (`models/attention.py`: un transformer su tutti i round passati di persona, fondo e rete. I token
   (`models/tokens.py`, comuni con `NeuralMoE`) sono celle, valore più identità della colonna, come nei modelli tabellari e relazionali recenti

@@ -6,8 +6,9 @@ source). Two lists, from the ``sweeps`` section of the configuration:
 
 - :func:`search_runs` (stage ``search``): the hyperparameter search of one family, every
   combination of ``models.<family>.grid``, on the validation of ``sweeps.search.window`` only.
-- :func:`experiment_runs` (stage ``val`` or ``test``): the random score, LightGBM, the MoE and
-  the MoE with transformer experts (``NeuralMoE``) and the transformer (``Attention``) with ``models.<family>.params`` (the chosen settings: after a search, copy the best point
+- :func:`experiment_runs` (stage ``val`` or ``test``): the models of ``sweeps.experiments.models`` (the
+  random score, LightGBM, the MoE, the MoE with transformer experts ``NeuralMoE``, the transformer
+  ``Attention``) with ``models.<family>.params`` (the chosen settings: after a search, copy the best point
   there), on every window of ``sweeps.experiments.windows``, with all sources and, with
   ``sweeps.experiments.ablations``, without one source at a time. ``test`` only at closed
   configuration: :func:`pipeline.evaluation.run` (refit on train + validation) and the same
@@ -101,14 +102,18 @@ def search_runs(pipeline: dict[str, Any], family: str) -> list[dict[str, Any]]:
 
 
 def experiment_runs(pipeline: dict[str, Any], stage: str = "val") -> list[dict[str, Any]]:
-    """random and every family of :data:`FAMILIES` with their ``params`` on every window of
-    ``sweeps.experiments``; with ``ablations``, the families also without each source of ``sources``."""
+    """The models of ``sweeps.experiments.models`` (``random`` and families of :data:`FAMILIES`) with their
+    ``params`` on every window of ``sweeps.experiments``; with ``ablations``, the families also without each
+    source of ``sources``."""
     opts = pipeline["sweeps"]["experiments"]
+    unknown = set(opts["models"]) - {"random", *FAMILIES}
+    if unknown:
+        raise ValueError(f"sweeps.experiments.models: unknown {sorted(unknown)}")
     left_out = ["none", *(pipeline["sources"] if opts["ablations"] else [])]
     return [
         _run(stage, w, m, without=x)
         for w in opts["windows"]
-        for m in ("random", *FAMILIES)
+        for m in opts["models"]
         for x in (["none"] if m == "random" else left_out)
     ]
 

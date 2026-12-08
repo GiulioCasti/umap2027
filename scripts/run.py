@@ -7,6 +7,7 @@
     uv run python scripts/run.py search --model LightGBM        # W&B sweep: hyperparameter search on one window
     uv run python scripts/run.py experiments --sweep-id ID      # another machine joins the same sweep
     uv run python scripts/run.py experiments --no-wandb         # the same runs, locally, one after the other
+    uv run python scripts/run.py experiments --override "sweeps.experiments.models=[NeuralMoE]"   # one model only
 
 The lists of runs are in experiments.py, the windows, the search window and method in the sweeps
 section of config/pipeline.yaml. Every W&B run is one model run; results/ keeps the positions and

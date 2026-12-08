@@ -12,12 +12,19 @@ reads as "how much this person follows that source".
   company age, team size, the stage as a number; years before the cut in the histories). **No
   investor ids**: with them the person's expert could learn "choose where my network already
   invested" and take the network's weight.
-- **Person, org, network experts**: ``[SUM_s]`` and the source's ``max_len[s]`` most recent rows go
-  through the source's own transformer encoder (``layers`` pre-norm layers, no causal mask: the whole
-  history is before the cut; no positional encoding: time is the ``years_before`` cell). The candidate
-  row, through the expert's own MLP, attends to the result (``[SUM_s]`` among the keys, so a one-round
-  history always has a place to look) and the score is bilinear, ``s_s(c) = c_s' W_s a_s(c) / sqrt(d)``:
-  no term of the candidate alone, which would learn popularity instead of reading the history.
+- **Person, org, network experts** (as TabPFN v2 / TabICL, every cell stays a token): the cells of a round
+  first attend to each other (``row_layers``, shared, :class:`.tokens.Cells`); then the source's own
+  ``layers`` pre-norm blocks over ``[SUM_s]`` and its ``max_len[s]`` most recent rows alternate the
+  attention on the **column** (each cell attends to the same column of the other rows) and on the
+  **row**. No causal mask (the whole history is before the cut) and no positional encoding: the time is
+  the ``years_before`` cell and a learned bias per head on it, added to the logits of every attention
+  on the column (each expert learns how much old rounds count). The history is the context, the
+  candidates are the test rows: each candidate cell, through the expert's own MLP, attends to the same
+  column of the history (``[SUM_s]`` among the keys, so a one-round history always has a place to look),
+  never to the other candidates; the score is bilinear per column and averaged over the candidate's
+  cells, ``s_s(c) = mean_f c_f' W_s a_f(c) / sqrt(d)``: the field-by-field comparison of the match
+  features, learned. No term of the candidate alone, which would learn popularity instead of reading
+  the history: the candidates read the history only there.
 - The **network** expert also sees how many of the person's usual co-investors invested in the
   candidate's company before the cut (``prior_network``, added to its copy of the candidate). The org
   has no such indicator: the companies of the org's portfolio are not candidates
@@ -25,6 +32,7 @@ reads as "how much this person follows that source".
 - **Market expert**: linear in the market match columns, ``s_M(c) = sum_j theta_j m_j(c)``, ``theta_j =
   softplus(phi_j) >= 0``: it stays "follow what is frequent in the market now". A flexible market would
   learn the average taste of the training investors and take weight from the sources with a history.
+  No weight decay on ``phi``: it would pull every ``theta`` down alike.
 - **Gate**: the MoE's (:class:`.moe.GateInputs`: same inputs, same masks; a source with an empty
   history has weight 0), ``w(x) = softmax(W x + b)``, starting uniform (W = 0).
 
@@ -55,28 +63,81 @@ from pipeline.features.match import attributes, column_name
 from pipeline.histories import SOURCES
 from pipeline.models.base import ChoiceData
 from pipeline.models.moe import GateInputs
-from pipeline.models.tokens import TOKEN_SOURCES, Cells, RoundTokenizer, rows
+from pipeline.models.tokens import TOKEN_SOURCES, Cells, RoundTokenizer, ple, row_tokens
 
 log = logging.getLogger(__name__)
+
+
+class _Attention(nn.Module):
+    """Multi-head attention of ``x`` (N, Lq, d) on ``mem`` (N, Lk, d), with an additive ``bias`` (N, heads, 1, Lk)
+    (-inf on the keys not to look at) or none."""
+
+    def __init__(self, d, heads, dropout):
+        super().__init__()
+        self.heads, self.dropout = heads, dropout
+        self.q, self.kv, self.out = nn.Linear(d, d), nn.Linear(d, 2 * d), nn.Linear(d, d)
+
+    def _split(self, x: torch.Tensor) -> torch.Tensor:
+        return x.unflatten(-1, (self.heads, -1)).transpose(1, 2)
+
+    def forward(self, x: torch.Tensor, mem: torch.Tensor, bias: torch.Tensor | None = None) -> torch.Tensor:
+        k, v = self.kv(mem).chunk(2, -1)
+        o = nn.functional.scaled_dot_product_attention(
+            self._split(self.q(x)),
+            self._split(k),
+            self._split(v),
+            attn_mask=bias,
+            dropout_p=self.dropout if self.training else 0.0,
+        )
+        return self.out(o.transpose(1, 2).flatten(-2))
+
+
+class _Block(nn.Module):
+    """One layer over a history of rows of cell tokens (B, R, T, d), pre-norm: attention on the column (each
+    cell looks at the same column of the other rows, with the time bias), then on the row (the cells of a
+    round look at each other), then a feed-forward on every token."""
+
+    def __init__(self, d, heads, dropout):
+        super().__init__()
+        self.col, self.row = _Attention(d, heads, dropout), _Attention(d, heads, dropout)
+        self.norms = nn.ModuleList(nn.LayerNorm(d) for _ in range(3))
+        self.ffn = nn.Sequential(nn.Linear(d, 2 * d), nn.GELU(), nn.Dropout(dropout), nn.Linear(2 * d, d))
+        self.drop = nn.Dropout(dropout)
+
+    def forward(self, x: torch.Tensor, bias: torch.Tensor) -> torch.Tensor:
+        """``bias``: (B, heads, R) the time bias of each row as a key (-inf = no row). Every cell of a history row
+        is there (a missing value has its own vector), so the row attention has no mask."""
+        B, R, T, d = x.shape
+        h = self.norms[0](x).transpose(1, 2).reshape(B * T, R, d)
+        cb = bias.unsqueeze(1).expand(-1, T, -1, -1).reshape(B * T, -1, 1, R)
+        x = x + self.drop(self.col(h, h, cb).reshape(B, T, R, d).transpose(1, 2))
+        h = self.norms[1](x).reshape(B * R, T, d)
+        x = x + self.drop(self.row(h, h).reshape(B, R, T, d))
+        return x + self.drop(self.ffn(self.norms[2](x)))
 
 
 class _Net(nn.Module):
     def __init__(self, tok: RoundTokenizer, sources, n_gate, d, layers, row_layers, heads, dropout):
         super().__init__()
-        self.sources, self.d = sources, d
+        self.sources, self.d, self.heads = sources, d, heads
         self.categorical, self.numeric, self.max_len = tok.categorical, tok.numeric, tok.max_len
+        self.years = 1 + len(self.categorical) + self.numeric.index("years_before")  # its token in a row
+        T = 1 + len(self.categorical) + len(self.numeric)
         self.history = [s for s in sources if s in TOKEN_SOURCES]
         self.cells = Cells(tok.cat_sizes, tok.edges, 1, d, row_layers, heads, dropout)
-        layer = nn.TransformerEncoderLayer(d, heads, 2 * d, dropout, batch_first=True, norm_first=True)
-        self.summary = nn.ParameterDict({s: nn.Parameter(torch.zeros(d)) for s in self.history})
-        self.enc = nn.ModuleDict(
-            {s: nn.TransformerEncoder(layer, layers, enable_nested_tensor=False) for s in self.history}
-        )
-        self.cand = nn.ModuleDict({s: nn.Sequential(nn.Linear(d, d), nn.GELU(), nn.Linear(d, d)) for s in self.history})
-        self.cross = nn.ModuleDict(
-            {s: nn.MultiheadAttention(d, heads, dropout=dropout, batch_first=True) for s in self.history}
-        )
-        self.bilinear = nn.ModuleDict({s: nn.Linear(d, d, bias=False) for s in self.history})
+        n_years = len(tok.edges["years_before"]) - 1
+        hs = self.history
+        self.summary = nn.ParameterDict({s: nn.Parameter(0.02 * torch.randn(T, d)) for s in hs})
+        self.blocks = nn.ModuleDict({s: nn.ModuleList(_Block(d, heads, dropout) for _ in range(layers)) for s in hs})
+        self.norm = nn.ModuleDict({s: nn.LayerNorm(d) for s in hs})
+        self.time = nn.ModuleDict({s: nn.Linear(n_years, heads) for s in hs})
+        self.time_summary = nn.ParameterDict({s: nn.Parameter(torch.zeros(heads)) for s in hs})
+        for s in hs:
+            nn.init.zeros_(self.time[s].weight)
+            nn.init.zeros_(self.time[s].bias)
+        self.cand = nn.ModuleDict({s: nn.Sequential(nn.Linear(d, d), nn.GELU(), nn.Linear(d, d)) for s in hs})
+        self.read = nn.ModuleDict({s: _Attention(d, heads, dropout) for s in hs})
+        self.bilinear = nn.ModuleDict({s: nn.Linear(d, d, bias=False) for s in hs})
         self.phi = nn.Parameter(torch.zeros(tok.n_market))
         self.gate = nn.Linear(n_gate, len(sources))
         nn.init.zeros_(self.gate.weight)
@@ -85,34 +146,49 @@ class _Net(nn.Module):
     def theta(self) -> torch.Tensor:
         return nn.functional.softplus(self.phi)
 
-    def _history(self, h: torch.Tensor, b: dict, s: str) -> tuple[torch.Tensor, torch.Tensor]:
-        """``[SUM_s]`` and the rows of source ``s`` (packed after the earlier sources): (B, 1 + max_len, d), mask."""
+    def _history(self, h: torch.Tensor, b: dict, s: str):
+        """The rows of source ``s`` (packed after the earlier sources) after its ``[SUM_s]`` row, through its
+        blocks: tokens (B, 1 + max_len, T, d) and each row's time bias as a key (B, heads, 1 + max_len)."""
         j = TOKEN_SOURCES.index(s)
         mine = b["H_mask"] & (b["H_src"] == j)
         offset = (b["H_mask"] & (b["H_src"] < j)).sum(1, keepdim=True)
         k = torch.arange(self.max_len[s], device=h.device)
         valid = k < mine.sum(1, keepdim=True)
         idx = (offset + k).clamp(max=h.shape[1] - 1)
-        rows_s = h.gather(1, idx.unsqueeze(-1).expand(-1, -1, self.d)) * valid.unsqueeze(-1)
-        one = torch.ones(h.shape[0], 1, dtype=torch.bool, device=h.device)
-        return torch.cat([self.summary[s].expand(h.shape[0], 1, -1), rows_s], 1), torch.cat([one, valid], 1)
+        B, _, T, d = h.shape
+        x = h.gather(1, idx[..., None, None].expand(-1, -1, T, d)) * valid[..., None, None]
+        years = b["H_num"][..., self.numeric.index("years_before")].gather(1, idx)
+        bias = self.time[s](ple(years, self.cells.edges_years_before)).masked_fill(~valid[..., None], float("-inf"))
+        bias = torch.cat([self.time_summary[s].expand(B, 1, -1), bias], 1).transpose(1, 2)
+        x = torch.cat([self.summary[s].expand(B, 1, T, d), x], 1)
+        for block in self.blocks[s]:
+            x = block(x, bias)
+        return self.norm[s](x), bias
 
     def experts(self, b: dict) -> torch.Tensor:
         """log P_s(c): (B, candidates, sources), -inf on padded candidates."""
-        c = rows(self.cells, b, "C_", b["C_mask"], "prior_investor", self.categorical, self.numeric)
+        c, c_on = row_tokens(self.cells, b, "C_", b["C_mask"], self.categorical, self.numeric)
+        c_on[..., 0] = True
         if self.history:
-            h = rows(self.cells, b, "H_", b["H_mask"], "coinvestor", self.categorical, self.numeric)
+            h, _ = row_tokens(self.cells, b, "H_", b["H_mask"], self.categorical, self.numeric)
         out = []
         for s in self.sources:
             if s == "market":
                 score = b["C_mkt"] @ self.theta()
             else:
-                x, m = self._history(h, b, s)
-                x = self.enc[s](x, src_key_padding_mask=~m)
-                q = c + self.cells.numeric_cell("prior_network", b["C_prior_network"]) if s == "network" else c
+                x, bias = self._history(h, b, s)
+                q = c
+                if s == "network":
+                    prior = self.cells.numeric_cell("prior_network", b["C_prior_network"])
+                    q = torch.cat([q[:, :, :1] + prior.unsqueeze(2), q[:, :, 1:]], 2)
                 q = self.cand[s](q)
-                a, _ = self.cross[s](q, x, x, key_padding_mask=~m, need_weights=False)
-                score = (q * self.bilinear[s](a)).sum(-1) / math.sqrt(self.d)
+                B, K, T, d = q.shape
+                R = x.shape[1]
+                cb = bias.unsqueeze(1).expand(-1, T, -1, -1).reshape(B * T, -1, 1, R)
+                a = self.read[s](q.transpose(1, 2).reshape(B * T, K, d), x.transpose(1, 2).reshape(B * T, R, d), cb)
+                a = a.reshape(B, T, K, d).transpose(1, 2)
+                per_column = (q * self.bilinear[s](a)).sum(-1) / math.sqrt(d)  # (B, K, T)
+                score = (per_column * c_on).sum(-1) / c_on.sum(-1)
             out.append(torch.log_softmax(score.masked_fill(~b["C_mask"], float("-inf")), -1))
         return torch.stack(out, -1)
 
@@ -225,7 +301,10 @@ class NeuralMoE:
         self.net = _Net(
             self.tok, self.sources, t["G_x"].shape[1], self.d, self.layers, self.row_layers, self.heads, self.dropout
         ).to(self.device)
-        opt = torch.optim.AdamW(self.net.parameters(), lr=self.lr, weight_decay=self.weight_decay)
+        decayed = [p for n, p in self.net.named_parameters() if n != "phi"]
+        # no decay on the market's phi: it would pull every theta down alike, not towards what the data says
+        groups = [{"params": decayed}, {"params": [self.net.phi], "weight_decay": 0.0}]
+        opt = torch.optim.AdamW(groups, lr=self.lr, weight_decay=self.weight_decay)
         curve = []
         for epoch in range(self.warmup_epochs + epochs):
             warmup = epoch < self.warmup_epochs

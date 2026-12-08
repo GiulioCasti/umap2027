@@ -172,7 +172,12 @@ class Cells(nn.Module):
 
     def forward(self, cat: dict, num: dict, num_on: dict, inv: torch.Tensor | None, inv_column: str) -> torch.Tensor:
         """``cat``/``num``/``num_on``: column -> (N,) values (num NaN = missing, num_on False = no cell);
-        ``inv``: (N, K) investor codes (0 = no cell), None = no investor cells. Returns (N, d)."""
+        ``inv``: (N, K) investor codes (0 = no cell), None = no investor cells. Returns the row tokens (N, d)."""
+        return self.tokens(cat, num, num_on, inv, inv_column)[0][:, 0]
+
+    def tokens(self, cat: dict, num: dict, num_on: dict, inv: torch.Tensor | None, inv_column: str):
+        """Every token after the row attention, ``[ROW]`` first then the cells in the order of ``cat``, ``num``
+        (then the investors): (N, 1 + cells, d), and which are cells (N, 1 + cells)."""
         cells, on = [], []
         for c, v in cat.items():
             cells.append(self.cat[c](v) + self.column.weight[COLUMNS.index(c)])
@@ -186,19 +191,35 @@ class Cells(nn.Module):
         if inv is not None:
             x.append(self.inv(inv) + self.column.weight[COLUMNS.index(inv_column)])
             mask.append(inv != PAD)
-        return self.enc(torch.cat(x, 1), src_key_padding_mask=~torch.cat(mask, 1))[:, 0]
+        mask = torch.cat(mask, 1)
+        return self.enc(torch.cat(x, 1), src_key_padding_mask=~mask), mask
+
+
+def _inputs(b: dict, prefix: str, mask: torch.Tensor, cat_cols, num_cols):
+    cat = {c: b[f"{prefix}cat"][..., i][mask] for i, c in enumerate(cat_cols)}
+    num = {c: b[f"{prefix}num"][..., i][mask] for i, c in enumerate(num_cols)}
+    on = {c: b[f"{prefix}num_on"][..., i][mask] for i, c in enumerate(num_cols)}
+    return cat, num, on
 
 
 def rows(cells: Cells, b: dict, prefix: str, mask: torch.Tensor, inv_column: str, cat_cols, num_cols) -> torch.Tensor:
     """The row vectors of the rows of ``mask`` (the others zero): (B, R, d)."""
     out = torch.zeros(*mask.shape, cells.row.shape[0], device=mask.device)
     if mask.any():
-        cat = {c: b[f"{prefix}cat"][..., i][mask] for i, c in enumerate(cat_cols)}
-        num = {c: b[f"{prefix}num"][..., i][mask] for i, c in enumerate(num_cols)}
-        on = {c: b[f"{prefix}num_on"][..., i][mask] for i, c in enumerate(num_cols)}
         inv = b.get(f"{prefix}inv")
-        out[mask] = cells(cat, num, on, None if inv is None else inv[mask], inv_column)
+        out[mask] = cells(*_inputs(b, prefix, mask, cat_cols, num_cols), None if inv is None else inv[mask], inv_column)
     return out
+
+
+def row_tokens(cells: Cells, b: dict, prefix: str, mask: torch.Tensor, cat_cols, num_cols):
+    """Every token of the rows of ``mask``, without investor cells: (B, R, 1 + cells, d) (zero on the other
+    rows) and which are cells (B, R, 1 + cells) (False on the other rows)."""
+    n = 1 + len(cat_cols) + len(num_cols)
+    out = torch.zeros(*mask.shape, n, cells.row.shape[0], device=mask.device)
+    on = torch.zeros(*mask.shape, n, dtype=torch.bool, device=mask.device)
+    if mask.any():
+        out[mask], on[mask] = cells.tokens(*_inputs(b, prefix, mask, cat_cols, num_cols), None, "")
+    return out, on
 
 
 class RoundTokenizer:

@@ -34,15 +34,26 @@ log P(c) = logsumexp_s ( log w_s(x) + log P_s(c) ),  P_s = softmax sui candidati
   stesso tokenizer serve storie e candidati, così stanno nello stesso spazio.
 - **Niente identificativi degli investitori.** Con gli ID l'esperto persona potrebbe imparare
   "scegli dove ha già investito la mia rete" e prendersi il peso della rete.
-- **Esperti di storia (persona, fondo, rete).** Un encoder per fonte (`layers` strati pre-norm) legge
-  [SUM_s] e le `max_len[s]` righe più recenti della fonte:
+- **Esperti di storia (persona, fondo, rete).** Come in TabPFN v2 e TabICL, ogni cella resta un token
+  per tutta la rete:
+  - prima le celle di un round si guardano tra loro (`row_layers`, comune a tutti gli esperti);
+  - poi ogni fonte ha `layers` blocchi propri (pre-norm) su [SUM_s] e le sue `max_len[s]` righe più
+    recenti. Ogni blocco fa l'attenzione sulla **colonna** (ogni cella guarda la stessa colonna degli altri
+    round: il settore i settori, il paese i paesi), poi quella sulla **riga** (le celle dello stesso round),
+    poi un feed-forward;
   - niente maschera causale: tutta la storia è prima del taglio;
-  - niente posizione: il tempo lo porta la cella degli anni prima del taglio.
+  - niente posizione. Il tempo entra due volte: come cella degli anni prima del taglio, e come bias appreso
+    per testa sugli anni prima del taglio, sommato ai logit di ogni attenzione sulla colonna (come il bias
+    temporale di HSTU e la codifica temporale di TIN). Così ogni esperto impara quanto contano i round
+    vecchi.
 
-  Il candidato passa per un MLP dell'esperto e guarda la storia con la cross-attention; [SUM_s] è
-  tra le chiavi, così una storia di un round ha sempre un posto dove guardare. Il punteggio è
-  bilineare, s_s(c) = c̃ᵀ W_s a_s(c) / √d, senza termini del solo candidato: uno così imparerebbe la
-  popolarità invece di leggere la storia.
+  La storia è il contesto, i candidati sono le righe di test. Ogni cella del candidato, dopo un MLP
+  dell'esperto, guarda la stessa colonna della storia ([SUM_s] è tra le chiavi, così una storia di un round
+  ha sempre un posto dove guardare) e mai gli altri candidati. Il punteggio è bilineare per colonna e
+  mediato sulle celle del candidato, s_s(c) = media_f c̃_fᵀ W_s a_f(c) / √d: è il confronto campo per campo
+  delle feature di corrispondenza, imparato. I candidati guardano la storia solo in questa lettura, e il
+  punteggio non ha termini del solo candidato: uno così imparerebbe la popolarità invece di leggere la
+  storia.
 - **Rete: chi ha già investito.** L'esperto rete vede anche quanti co-investitori abituali della
   persona hanno già investito nell'azienda candidata prima del taglio (`prior_network`, log1p del
   conteggio, PLE). Entra solo nella sua copia del candidato, sommato al vettore della riga.
@@ -53,6 +64,7 @@ log P(c) = logsumexp_s ( log w_s(x) + log P_s(c) ),  P_s = softmax sui candidati
   θ_j = softplus(φ_j) ≥ 0: resta "segui ciò che è frequente nel mercato ora". Un mercato flessibile
   imparerebbe il gusto medio degli investitori dell'addestramento e toglierebbe peso alle fonti con
   una storia.
+  Niente weight decay su φ: abbasserebbe tutti i θ allo stesso modo, invece di farli scegliere ai dati.
 - **Gate.** È quello del MoE: stessi ingressi (`moe.GateInputs`) e stesse maschere. Una fonte con la
   storia vuota ha peso 0; un evento senza fonti attive non vuote le tiene tutte.
   w(x) = softmax(W x + b), che parte uniforme (W = 0, b = 0).
@@ -107,6 +119,7 @@ Che `prior_network` usi solo round dell'azienda con data < `cut` è un test
 - con una sola fonte, la miscela coincide con l'esperto;
 - θ del mercato ≥ 0;
 - nessun array di investitori; `prior_network` cambia solo l'esperto rete;
+- cambiare un candidato non cambia i punteggi degli altri (i candidati non si guardano tra loro);
 - stesso seme, stesse posizioni;
 - placebo: sui dati sintetici, dove ogni persona ha un gruppo preferito, l'MRR dell'esperto persona
   scende con le storie mescolate;
@@ -120,6 +133,8 @@ Che `prior_network` usi solo round dell'azienda con data < `cut` è un test
 - Mercato lineare con θ ≥ 0 invece di un MLP.
 - Gate solo sulle caratteristiche x, per la confrontabilità con il MoE.
 - Encoder separati per fonte invece che condivisi.
+- Candidati che guardano la storia solo nella lettura finale, non in ogni blocco: il punteggio resta senza
+  termini del solo candidato.
 - Valori categorici rari: un'eventuale soglia sotto cui un valore diventa "altro".
 - Si implementano solo queste scelte: le alternative (MLP, celle degli investitori, gate con i
   riassunti) non sono opzioni del codice, per non moltiplicare gli esperimenti.
@@ -133,6 +148,10 @@ Che `prior_network` usi solo round dell'azienda con data < `cut` è un test
 - Riga poi sequenza: Padhi et al., *Tabular Transformers for Modeling Multivariate Time Series*,
   ICASSP 2021. Pre-norm: Xiong et al., *On Layer Normalization in the Transformer Architecture*,
   ICML 2020.
+- Attenzione alternata su riga e colonna, storia come contesto: Hollmann et al., *Accurate predictions on
+  small data with a tabular foundation model* (TabPFN v2), Nature 2025; Qu et al., *TabICL*, ICML 2025.
+- Tempo come bias nei logit: Zhai et al. (HSTU, sotto); Zhou et al., *Temporal Interest Network for User
+  Response Prediction*, WWW 2024.
 - Sequenze: Kang, McAuley, *Self-Attentive Sequential Recommendation*, ICDM 2018; Li, Wang, McAuley,
   *Time Interval Aware Self-Attention for Sequential Recommendation*, WSDM 2020; Klenitskiy, Vasilev,
   *Turning Dross Into Gold Loss: is BERT4Rec really better than SASRec?*, RecSys 2023; Zhai et al.,

@@ -124,3 +124,18 @@ def test_prior_network_only_before_cut(d, t):
         .filter(pl.col("company_id") == company, pl.col("d") < cut, pl.col("org_id").is_in(coinv.implode()))
     )
     assert (got == before["org_id"].n_unique()).all()  # every round of the company: the same rounds before the cut
+
+
+def test_candidates_do_not_look_at_each_other(d, fitted):
+    t = fitted._arrays(next(d[("W1", "val")].batches()).for_scoring(), with_label=False)
+    b = fitted._batch(t, np.arange(len(t["C_mask"])))
+    other = dict(b, C_num=b["C_num"].clone())
+    other["C_num"][:, 0] += 5.0  # change only the first candidate of every event
+    fitted.net.eval()
+    with torch.no_grad():
+        a, z = fitted.net.experts(b), fitted.net.experts(other)
+    on = b["C_mask"][:, 1:] & b["C_mask"][:, 1:2]
+    # log-softmax shifts every candidate alike: the gaps between the other candidates stay the same
+    gap = lambda s: s[:, 1:] - s[:, 1:2]  # noqa: E731
+    assert torch.allclose(gap(a)[on], gap(z)[on], atol=1e-4)
+    assert not torch.allclose(a[:, 0], z[:, 0], atol=1e-4)
