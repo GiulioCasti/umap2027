@@ -9,7 +9,7 @@ Each W&B run carries:
   items that made the variant;
 - the whole configuration (``pipeline``), to filter on any setting;
 - the metrics of :func:`pipeline.evaluation.metrics` with their standard errors, and the seconds;
-- for the MoE, the θ of the experts and the mean gate weights by investor type.
+- for the MoE and the NeuralMoE, the θ of the experts and the mean gate weights by investor type.
 
 ``results/`` stays the record: the positions per event are never uploaded. Entity and project come
 from ``.env`` (``entity=``, ``project=``, as in ``.env.example``), else from ``tracking`` in the
@@ -31,8 +31,7 @@ from dotenv import load_dotenv
 from pipeline import evaluation as V
 from pipeline import events as E
 from pipeline.config import PROJECT_ROOT
-from pipeline.models.base import ChoiceData
-from pipeline.models.moe import MoE
+from pipeline.models.base import ChoiceData, SourceWeighted
 
 
 def _commit() -> str | None:
@@ -62,8 +61,9 @@ def metrics(pos: pl.DataFrame, pipeline: dict[str, Any], prefix: str = "") -> di
 
 
 def moe_tables(model: Any, data: ChoiceData) -> dict[str, pl.DataFrame]:
-    """For a MoE: its θ and its mean gate weights by investor type on ``data`` (empty for other models)."""
-    if not isinstance(model, MoE):
+    """For a model with a gate (MoE, NeuralMoE): its θ and its mean gate weights by investor type on ``data``
+    (empty for other models)."""
+    if not isinstance(model, SourceWeighted):
         return {}
     types = E.with_investor_type(data.events, data.tables["orgs"]).select("event_id", "investor_type")
     gate = (
@@ -73,7 +73,8 @@ def moe_tables(model: Any, data: ChoiceData) -> dict[str, pl.DataFrame]:
         .agg(pl.len().alias("events"), pl.col("^w_.*$").mean())
         .sort("events", descending=True)
     )
-    return {"theta": model.attribute_weights(), "gate_by_investor_type": gate}
+    theta = {"theta": model.attribute_weights()} if hasattr(model, "attribute_weights") else {}
+    return {**theta, "gate_by_investor_type": gate}
 
 
 class WandbTracker:

@@ -137,7 +137,14 @@ class Histories:
             rows = rows.join(self._own_rounds(ev), on=["event_id", "round_id"], how="anti")
         return rows
 
-    def _network(self, ev: pl.DataFrame) -> pl.DataFrame:
+    def coinvestors(self, event_ids: pl.Series | list[str]) -> pl.DataFrame:
+        """``event_id``, ``org_id``: the usual co-investors of each event's person (the orgs of the network)."""
+        ev = self.events.filter(pl.col("event_id").is_in(pl.Series(event_ids).implode()))
+        return self._coinvestors(ev).select("event_id", pl.col("other_id").alias("org_id"))
+
+    def _coinvestors(self, ev: pl.DataFrame) -> pl.DataFrame:
+        """``event_id``, ``other_id``, ``cut``: the orgs with at least ``min_shared_rounds`` of the person's rounds
+        in the ``window_years`` before the cut."""
         net = self.opts["network"]
         shared = (
             ev.join(self.person_rounds.rename({"entity_id": "_round_entity"}), on="person_id")
@@ -147,22 +154,25 @@ class Histories:
             .select("event_id", "cut", "person_id", "entity_id", "org_at_t", "round_id", "_round_entity")
         )
         others = self.org_rounds.select("round_id", pl.col("org_id").alias("other_id"))
-        rounds_of = self.org_rounds.rename({"org_id": "other_id"})
         # never the investor the person acts for: in that round, at the event, at t
         not_self = (
             pl.col("other_id").ne_missing(pl.col("_round_entity"))
             & pl.col("other_id").ne_missing(pl.col("entity_id"))
             & pl.col("other_id").ne_missing(pl.col("org_at_t"))
         )
-        coinvestors = (
+        return (
             shared.join(others, on="round_id")
             .filter(not_self)
             .group_by("event_id", "other_id", "cut")
             .agg(pl.col("round_id").n_unique().alias("shared"))
             .filter(pl.col("shared") >= net["min_shared_rounds"])
         )
+
+    def _network(self, ev: pl.DataFrame) -> pl.DataFrame:
+        rounds_of = self.org_rounds.rename({"org_id": "other_id"})
         return (
-            coinvestors.join(rounds_of.select("other_id", "round_id", "date", "is_lead"), on="other_id")
+            self._coinvestors(ev)
+            .join(rounds_of.select("other_id", "round_id", "date", "is_lead"), on="other_id")
             .filter(pl.col("date") < pl.col("cut"))
             .join(self._own_rounds(ev), on=["event_id", "round_id"], how="anti")
             # a round of two co-investors counts once; lead if any of them was

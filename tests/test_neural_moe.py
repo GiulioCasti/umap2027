@@ -1,0 +1,126 @@
+import numpy as np
+import polars as pl
+import pytest
+import torch
+
+from pipeline import evaluation as V
+from pipeline import events as E
+from pipeline.experiments import make_model
+from pipeline.features.event import event_features
+from pipeline.models.base import SourceWeighted
+from pipeline.models.tokens import prior_network
+from synthetic import RANDOM_PIPELINE, make_random_tables
+
+W = ["w_person", "w_org", "w_network", "w_market"]
+
+
+@pytest.fixture(scope="module")
+def t():
+    return make_random_tables()
+
+
+@pytest.fixture(scope="module")
+def d(t):
+    return V.build_choice_data(E.build_events(t, RANDOM_PIPELINE), t, RANDOM_PIPELINE)
+
+
+def small(**kw):
+    return make_model("NeuralMoE", kw, RANDOM_PIPELINE)
+
+
+@pytest.fixture(scope="module")
+def fitted(d):
+    m = small()
+    m.fit(d[("W1", "train")], None)
+    return m
+
+
+def test_validate_scores_every_event(d):
+    pos = V.validate(small(), d, "W1")
+    assert set(pos["event_id"]) == set(d[("W1", "val")].events["event_id"]) and pos["position"].min() >= 1
+
+
+def test_scores_every_candidate_without_the_answer(d, fitted):
+    b = next(d[("W1", "val")].batches())
+    s = fitted.score(b.for_scoring())
+    assert s.height == b.candidates.height and s["score"].is_finite().all()
+    assert s["score"].equals(fitted.score(b)["score"])  # the labels, when there, change nothing
+
+
+def test_gate_weights(d, fitted):
+    assert isinstance(fitted, SourceWeighted)
+    val = d[("W1", "val")]
+    w = fitted.source_weights(val).join(event_features(val), on="event_id")
+    assert w.height == val.events.height
+    assert (w.select(pl.sum_horizontal(W)).to_series() - 1).abs().max() < 1e-5
+    assert w.filter(pl.col("n_org") == 0)["w_org"].max() == 0
+    assert w.filter(pl.col("n_person") == 0)["w_person"].max() in (0, None)
+    r = fitted.responsibilities(val)
+    assert r.height == val.events.height
+    assert (r.select(pl.sum_horizontal("^r_.*$")).to_series() - 1).abs().max() < 1e-5
+
+
+def test_inactive_source_and_single_source(d):
+    m = small()
+    m.fit(d[("W1", "train")], None, ("person", "market"))
+    w = m.source_weights(d[("W1", "val")])
+    assert (w.select("w_org", "w_network").to_numpy() == 0).all()
+    one = small()
+    one.fit(d[("W1", "train")], None, ("person",))
+    b = next(d[("W1", "val")].batches()).for_scoring()
+    assert np.allclose(one.score(b)["score"], one.expert_scores(b, "person")["score"], atol=1e-5)
+
+
+def test_market_theta_non_negative(fitted):
+    th = fitted.attribute_weights()
+    assert th.height == len(fitted.columns) and (th["theta"] >= 0).all()
+
+
+def test_no_investor_ids_and_prior_network_only_in_network(d, fitted):
+    t = fitted._arrays(next(d[("W1", "val")].batches()).for_scoring(), with_label=False)
+    assert not [k for k in t if k.endswith("_inv")]
+    b = fitted._batch(t, np.arange(len(t["C_mask"])))
+    other = dict(b, C_prior_network=torch.rand_like(b["C_prior_network"]) * 3)
+    fitted.net.eval()
+    with torch.no_grad():
+        a, z = fitted.net.experts(b), fitted.net.experts(other)
+    on = b["C_mask"]
+    changed = [(a[..., j][on] - z[..., j][on]).abs().max().item() > 1e-6 for j in range(len(fitted.sources))]
+    assert changed == [s == "network" for s in fitted.sources]
+
+
+def test_deterministic(d, fitted):
+    m = small()
+    m.fit(d[("W1", "train")], None)
+    b = next(d[("W1", "val")].batches()).for_scoring()
+    assert np.allclose(m.score(b)["score"], fitted.score(b)["score"])
+
+
+def test_placebo_person(d):
+    # trained enough to read the person's favourite group (the tiny default barely moves the scores)
+    m = small(lr=0.01, max_epochs=6, warmup_epochs=4, d_model=16, early_stopping_quarters=0)
+    m.fit(d[("W1", "train")], None)
+    p = m.placebo(d[("W1", "test")], "person")
+    assert p["events"] > 0 and p["true"] > p["shuffled"]
+
+
+def test_prior_network_only_before_cut(d, t):
+    h = d[("W1", "val")].histories
+    ev = d[("W1", "val")].events
+    co = h.coinvestors(ev["event_id"])
+    e = co.row(0, named=True)
+    cut = ev.filter(pl.col("event_id") == e["event_id"])["cut"][0]
+    rounds = t["rounds"].join(t["org_rounds"].filter(pl.col("org_id") == e["org_id"]), on="round_id")
+    company = rounds["company_id"][0]
+    cand = t["rounds"].filter(pl.col("company_id") == company).sort("date")
+    rows = pl.DataFrame(
+        {"event_id": [e["event_id"]] * cand.height, "round_id": cand["round_id"], "cut": [cut] * cand.height}
+    )
+    got = prior_network(rows, t, h)
+    coinv = co.filter(pl.col("event_id") == e["event_id"])["org_id"]
+    before = (
+        t["org_rounds"]
+        .join(t["rounds"].select("round_id", "company_id", pl.col("date").alias("d")), on="round_id")
+        .filter(pl.col("company_id") == company, pl.col("d") < cut, pl.col("org_id").is_in(coinv.implode()))
+    )
+    assert (got == before["org_id"].n_unique()).all()  # every round of the company: the same rounds before the cut

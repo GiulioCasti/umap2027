@@ -44,9 +44,15 @@ def test_the_lists_of_runs():
     exp = X.experiment_runs(RANDOM_PIPELINE, "val")
     names = [X.name(r) for r in exp]
     assert names[:3] == ["random", "LightGBM", "LightGBM without person"] and "MoE without market" in names
-    assert len(exp) == 1 + 3 * 5 and all(r["settings"] == {} for r in exp)  # experiments use the params
+    assert len(exp) == 1 + 4 * 5 and all(r["settings"] == {} for r in exp)  # experiments use the params
     no_abl = apply_override(RANDOM_PIPELINE, {"sweeps": {"experiments": {"ablations": False}}})
-    assert [X.name(r) for r in X.experiment_runs(no_abl, "test")] == ["random", "LightGBM", "MoE", "Attention"]
+    assert [X.name(r) for r in X.experiment_runs(no_abl, "test")] == [
+        "random",
+        "LightGBM",
+        "MoE",
+        "NeuralMoE",
+        "Attention",
+    ]
 
 
 def test_execute_saves_positions_and_summary(setup, tmp_path):
@@ -75,7 +81,7 @@ def test_execute_test_stage(setup, tmp_path):
 
 def test_sweeps_hand_back_the_runs():
     exp = X.experiment_sweep(RANDOM_PIPELINE, "val", "main")
-    assert exp["method"] == "grid" and len(exp["parameters"]["run"]["values"]) == 16
+    assert exp["method"] == "grid" and len(exp["parameters"]["run"]["values"]) == 21
     config = {k: v.get("value") for k, v in exp["parameters"].items() if "value" in v}
     for value, run in zip(exp["parameters"]["run"]["values"], X.experiment_runs(RANDOM_PIPELINE), strict=True):
         assert X.run_from_sweep({**config, "run": value}, RANDOM_PIPELINE) == run

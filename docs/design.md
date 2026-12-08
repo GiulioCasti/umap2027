@@ -161,12 +161,15 @@ solo i round prima del 1° gennaio dell'anno del taglio. Formula, kernel, distri
   `date < cut` da sé.
 - **Modelli.** Il punteggio casuale (riferimento), LightGBM LambdaRank (il tetto
   tabellare), MoE (il modello da cui si legge la risposta, [moe.md](moe.md)), `SplitByAngel`
-  (una copia del modello per gli angel e una per gli altri: controllo di robustezza), `Attention`
+  (una copia del modello per gli angel e una per gli altri: controllo di robustezza), `NeuralMoE`
+  (il MoE con un esperto transformer sulla storia di ogni fonte, solo attributi e niente
+  identificativi degli investitori, mercato lineare e gate del MoE: [neural_moe.md](neural_moe.md)),
+  `Attention`
   (`models/attention.py`: un transformer su tutti i round passati di persona, fondo e rete. I token
-  sono celle, valore più identità della colonna, come nei modelli tabellari e relazionali recenti
+  (`models/tokens.py`, comuni con `NeuralMoE`) sono celle, valore più identità della colonna, come nei modelli tabellari e relazionali recenti
   (Relational Transformer, TabPFN, FT-Transformer): settore, stadio, paese, percorso, lead; importo,
   età dell'azienda, team, anni prima del taglio con il *piecewise linear encoding*; un fondo
-  co-investitore per cella. Attenzione prima dentro il round, poi tra i round con l'etichetta della
+  co-investitore per cella, prima i lead e poi i più attivi. Attenzione prima dentro il round, poi tra i round con l'etichetta della
   fonte e la riga della persona. Il candidato è una riga con le stesse celle e i fondi dei round
   precedenti dell'azienda, mai quelli del round candidato; il mercato resta un riassunto. Storia
   senza limite d'anni con `history_years: null`, ma gli eventi restano quelli di

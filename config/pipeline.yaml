@@ -137,6 +137,29 @@ models:
   MoE:
     params: {l2: 1.0, l2_theta: 0.1, encoding: onehot}   # l2 = gate penalty, l2_theta = experts' pull to the start
     grid: {l2_theta: [0.1, 1.0, 10.0]}
+  NeuralMoE:
+    # The MoE with one transformer expert per source with a history (person, org, network) over its own
+    # rounds, a linear market expert with non-negative weights and the MoE's gate
+    # (src/pipeline/models/neural_moe.py, docs/neural_moe.md). Rows carry attributes only (no investor
+    # ids); the network expert also sees how many usual co-investors already invested in the company.
+    # max_epochs = joint epochs (chosen on the last early_stopping_quarters training quarters), after
+    # warmup_epochs of each expert alone.
+    params:
+      d_model: 64
+      layers: 2
+      row_layers: 1
+      heads: 4
+      dropout: 0.1
+      lr: 0.001
+      weight_decay: 0.0001
+      batch_size: 64
+      max_epochs: 8
+      warmup_epochs: 2
+      early_stopping_quarters: 4
+      history_years: null
+      max_len: {person: 64, org: 128, network: 128}
+      ple_bins: 8
+    grid: {d_model: [64, 128], layers: [1, 2], dropout: [0.1, 0.3]}
   Attention:
     # One transformer over the rounds of person, org and network (src/pipeline/models/attention.py).
     # Tokens are cells (value + column), attention inside each round (row_layers) and then across the
@@ -167,8 +190,8 @@ sweeps:
   # Hyperparameter search (scripts/run.py search --model LightGBM|MoE): models.<family>.grid on the
   # validation of one window only; W&B picks the points (method: grid, random or bayes).
   search: {window: W1, method: grid}
-  # Experiments (scripts/run.py experiments [--stage test]): random, LightGBM and MoE with their params,
-  # on these windows; with ablations, LightGBM and MoE also without one source at a time.
+  # Experiments (scripts/run.py experiments [--stage test]): random and every model with its params,
+  # on these windows; with ablations, the models also without one source at a time.
   experiments: {windows: [W1, W2], ablations: false}
 
 evaluation:

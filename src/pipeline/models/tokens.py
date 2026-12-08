@@ -41,8 +41,18 @@ PAD, UNSEEN = 0, 1
 #: The cells of a round (history and candidate rows); a candidate has no lead and no years before the cut.
 ROUND_CATEGORICAL = ("sector", "stage", "country", "path", "lead")
 ROUND_NUMERIC = ("amount", "company_age", "team_size", "years_before")
-#: Column ids: the round cells, the two investor columns, the person's cells.
-COLUMNS = (*ROUND_CATEGORICAL, *ROUND_NUMERIC, "coinvestor", "prior_investor", *EVENT_CATEGORICAL, *EVENT_NUMERIC)
+#: Column ids: the round cells, the two investor columns, the person's cells, the stage as a number and how
+#: many of the person's usual co-investors already invested in the candidate's company (:mod:`.neural_moe`).
+COLUMNS = (
+    *ROUND_CATEGORICAL,
+    *ROUND_NUMERIC,
+    "coinvestor",
+    "prior_investor",
+    *EVENT_CATEGORICAL,
+    *EVENT_NUMERIC,
+    "stage_rank",
+    "prior_network",
+)
 
 
 def padded(lists: pl.Series, width: int) -> np.ndarray:
@@ -71,6 +81,34 @@ def prior_investors(candidates: pl.DataFrame, tables: dict[str, pl.DataFrame], c
         .join(codes, on="org_id")
         .group_by("row")
         .agg(pl.col("code").unique().sort().alias("inv"))
+    )
+
+
+def prior_network(candidates: pl.DataFrame, tables: dict[str, pl.DataFrame], histories) -> np.ndarray:
+    """For each row of ``candidates`` (``event_id``, ``round_id``, ``cut``): how many of the event's person's
+    usual co-investors (:meth:`Histories.coinvestors`) invested in the candidate's company in a round dated
+    before the cut. Never the candidate round (dated at or after the cut)."""
+    rounds = tables["rounds"].select("round_id", "company_id", "date")
+    held = (
+        candidates.select("event_id", "round_id", "cut")
+        .unique()
+        .join(rounds.select("round_id", "company_id"), on="round_id")
+        .join(
+            rounds.select("company_id", pl.col("round_id").alias("prev"), pl.col("date").alias("prev_date")),
+            on="company_id",
+        )
+        .filter(pl.col("prev_date") < pl.col("cut"))
+        .join(tables["org_rounds"].select(pl.col("round_id").alias("prev"), "org_id"), on="prev")
+        .join(histories.coinvestors(candidates["event_id"].unique()), on=["event_id", "org_id"])
+        .group_by("event_id", "round_id")
+        .agg(pl.col("org_id").n_unique().alias("n"))
+    )
+    return (
+        candidates.select("event_id", "round_id")
+        .join(held, on=["event_id", "round_id"], how="left", maintain_order="left")["n"]
+        .fill_null(0)
+        .cast(pl.Float32)
+        .to_numpy()
     )
 
 
@@ -132,9 +170,9 @@ class Cells(nn.Module):
         x = torch.where(torch.isnan(v).unsqueeze(-1), self.missing[c].expand_as(x), x)
         return x + self.column.weight[COLUMNS.index(c)]
 
-    def forward(self, cat: dict, num: dict, num_on: dict, inv: torch.Tensor, inv_column: str) -> torch.Tensor:
+    def forward(self, cat: dict, num: dict, num_on: dict, inv: torch.Tensor | None, inv_column: str) -> torch.Tensor:
         """``cat``/``num``/``num_on``: column -> (N,) values (num NaN = missing, num_on False = no cell);
-        ``inv``: (N, K) investor codes (0 = no cell). Returns (N, d)."""
+        ``inv``: (N, K) investor codes (0 = no cell), None = no investor cells. Returns (N, d)."""
         cells, on = [], []
         for c, v in cat.items():
             cells.append(self.cat[c](v) + self.column.weight[COLUMNS.index(c)])
@@ -142,17 +180,13 @@ class Cells(nn.Module):
         for c, v in num.items():
             cells.append(self.numeric_cell(c, v))
             on.append(num_on[c])
-        n = inv.shape[0]
-        x = torch.cat(
-            [
-                self.row.expand(n, 1, -1),
-                torch.stack(cells, 1),
-                self.inv(inv) + self.column.weight[COLUMNS.index(inv_column)],
-            ],
-            1,
-        )
-        mask = torch.cat([torch.ones(n, 1, dtype=torch.bool, device=inv.device), torch.stack(on, 1), inv != PAD], 1)
-        return self.enc(x, src_key_padding_mask=~mask)[:, 0]
+        n = cells[0].shape[0]
+        x = [self.row.expand(n, 1, -1), torch.stack(cells, 1)]
+        mask = [torch.ones(n, 1, dtype=torch.bool, device=x[1].device), torch.stack(on, 1)]
+        if inv is not None:
+            x.append(self.inv(inv) + self.column.weight[COLUMNS.index(inv_column)])
+            mask.append(inv != PAD)
+        return self.enc(torch.cat(x, 1), src_key_padding_mask=~torch.cat(mask, 1))[:, 0]
 
 
 def rows(cells: Cells, b: dict, prefix: str, mask: torch.Tensor, inv_column: str, cat_cols, num_cols) -> torch.Tensor:
@@ -162,13 +196,23 @@ def rows(cells: Cells, b: dict, prefix: str, mask: torch.Tensor, inv_column: str
         cat = {c: b[f"{prefix}cat"][..., i][mask] for i, c in enumerate(cat_cols)}
         num = {c: b[f"{prefix}num"][..., i][mask] for i, c in enumerate(num_cols)}
         on = {c: b[f"{prefix}num_on"][..., i][mask] for i, c in enumerate(num_cols)}
-        out[mask] = cells(cat, num, on, b[f"{prefix}inv"][mask], inv_column)
+        inv = b.get(f"{prefix}inv")
+        out[mask] = cells(cat, num, on, None if inv is None else inv[mask], inv_column)
     return out
 
 
 class RoundTokenizer:
     """Vocabularies, investor codes and bin edges (:meth:`learn`, training only) and the arrays of a
-    quarter (:meth:`encode`)."""
+    quarter (:meth:`encode`).
+
+    :param investors: Co-investing orgs as cells (history rows) and the orgs of the company's earlier
+        rounds (candidate rows); False = no investor cells.
+    :param lead: The lead cell of a history row.
+    :param stage_ordinal: The stage also as a number (``stage_rank``: its place in
+        ``pitchbook.round_types``, Angel < Seed < Early < Later), besides its category.
+    :param network_prior: ``C_prior_network``: log1p of how many of the person's usual co-investors
+        (:meth:`Histories.coinvestors`) invested in the candidate's company before the cut.
+    """
 
     def __init__(
         self,
@@ -177,9 +221,16 @@ class RoundTokenizer:
         max_investors: int = 8,
         min_investor_rounds: int = 5,
         ple_bins: int = 8,
+        investors: bool = True,
+        lead: bool = True,
+        stage_ordinal: bool = False,
+        network_prior: bool = False,
     ):
         self.max_len, self.history_years = max_len, history_years
         self.max_investors, self.min_investor_rounds, self.ple_bins = max_investors, min_investor_rounds, ple_bins
+        self.investors, self.network_prior = investors, network_prior
+        self.categorical = tuple(c for c in ROUND_CATEGORICAL if lead or c != "lead")
+        self.numeric = (*ROUND_NUMERIC[:-1], *(["stage_rank"] if stage_ordinal else []), ROUND_NUMERIC[-1])
 
     # ------------------------------------------------------------------ vocabularies (training only)
 
@@ -190,6 +241,12 @@ class RoundTokenizer:
         last_cut = train.events["cut"].max()
         self.n_market = len(attributes(train.pipeline))
         self.rounds = round_cells(tables)
+        if "stage_rank" in self.numeric:
+            order = list(dict.fromkeys(train.pipeline["pitchbook"]["round_types"].values()))
+            rank = {v: float(i) for i, v in enumerate(order)}
+            self.rounds = self.rounds.with_columns(
+                pl.col("stage").replace_strict(rank, default=None, return_dtype=pl.Float64).alias("stage_rank")
+            )
         seen = self.rounds.filter(pl.col("date") < last_cut)
         self.vocab = {c: self._codes_of(seen[c]) for c in ROUND_CATEGORICAL if c != "lead"}
         self.vocab["lead"] = {"false": 2, "true": 3, "null": 4}
@@ -217,7 +274,7 @@ class RoundTokenizer:
         )
         ev = event_features(train)
         self.vocab.update({c: self._codes_of(ev[c]) for c in EVENT_CATEGORICAL})
-        values = {c: seen[c] for c in ROUND_NUMERIC if c != "years_before"}
+        values = {c: seen[c] for c in self.numeric if c != "years_before"}
         values["years_before"] = (last_cut - seen["date"]).dt.total_days() / 365.25
         values |= {c: self._signed_log(ev[c]) for c in EVENT_NUMERIC}
         self.edges = {c: self._edges(v) for c, v in values.items()}
@@ -269,7 +326,7 @@ class RoundTokenizer:
             .with_columns(pl.int_range(pl.len(), dtype=pl.Int64).alias("e"))
         )
         n, K = ev.height, self.max_investors
-        nc, nn_ = len(ROUND_CATEGORICAL), len(ROUND_NUMERIC)
+        nc, nn_ = len(self.categorical), len(self.numeric)
         sources = [s for s in TOKEN_SOURCES if s in active]
         L = sum(self.max_len[s] for s in sources)
         histories = copy.copy(data.histories)
@@ -284,8 +341,8 @@ class RoundTokenizer:
             "H_cat": np.zeros((n, L, nc), np.int32),
             "H_num": np.zeros((n, L, nn_), np.float32),
             "H_num_on": np.zeros((n, L, nn_), bool),
-            "H_inv": np.zeros((n, L, K), np.int32),
             "H_src": np.zeros((n, L), np.int64),
+            **({"H_inv": np.zeros((n, L, K), np.int32)} if self.investors else {}),
             "H_mask": np.zeros((n, L), bool),
         }
         if parts:
@@ -302,10 +359,11 @@ class RoundTokenizer:
                 .with_columns(pl.int_range(pl.len()).over("e").alias("pos"))
             )
             e, p = h["e"].to_numpy(), h["pos"].to_numpy()
-            H["H_cat"][e, p] = self._cat(h, ROUND_CATEGORICAL)
-            H["H_num"][e, p] = h.select(pl.col(ROUND_NUMERIC).cast(pl.Float32).fill_null(float("nan"))).to_numpy()
+            H["H_cat"][e, p] = self._cat(h, self.categorical)
+            H["H_num"][e, p] = h.select(pl.col(self.numeric).cast(pl.Float32).fill_null(float("nan"))).to_numpy()
             H["H_num_on"][e, p] = True
-            H["H_inv"][e, p] = padded(h["inv"], K)
+            if self.investors:
+                H["H_inv"][e, p] = padded(h["inv"], K)
             H["H_src"][e, p] = h["src"].to_numpy()
             H["H_mask"][e, p] = True
 
@@ -322,8 +380,9 @@ class RoundTokenizer:
                 pl.lit(None, pl.Float64).alias("years_before"),
             )
         )
-        c = c.join(prior_investors(c, tables, self.investor_codes), on="row", how="left", maintain_order="left")
-        c = c.with_columns(pl.col("inv").list.head(K))
+        if self.investors:
+            c = c.join(prior_investors(c, tables, self.investor_codes), on="row", how="left", maintain_order="left")
+            c = c.with_columns(pl.col("inv").list.head(K))
         if "market" in active:
             p = apply_override(data.pipeline, {"features": {"match": {"sources": []}}})
             mk = match_features(c.select("event_id", "round_id"), data.events, tables, p, data.histories)
@@ -338,16 +397,21 @@ class RoundTokenizer:
             "C_cat": np.zeros((n, Kc, nc), np.int32),
             "C_num": np.zeros((n, Kc, nn_), np.float32),
             "C_num_on": np.zeros((n, Kc, nn_), bool),
-            "C_inv": np.zeros((n, Kc, K), np.int32),
             "C_mkt": np.zeros((n, Kc, self.n_market), np.float32),
             "C_mask": np.zeros((n, Kc), bool),
         }
-        cat = self._cat(c, ROUND_CATEGORICAL)
-        cat[:, ROUND_CATEGORICAL.index("lead")] = PAD  # a candidate has no lead cell
+        cat = self._cat(c, self.categorical)
+        if "lead" in self.categorical:
+            cat[:, self.categorical.index("lead")] = PAD  # a candidate has no lead cell
         C["C_cat"][e, p] = cat
-        C["C_num"][e, p] = c.select(pl.col(ROUND_NUMERIC).cast(pl.Float32).fill_null(float("nan"))).to_numpy()
-        C["C_num_on"][e, p] = np.array([col != "years_before" for col in ROUND_NUMERIC])
-        C["C_inv"][e, p] = padded(c["inv"], K)
+        C["C_num"][e, p] = c.select(pl.col(self.numeric).cast(pl.Float32).fill_null(float("nan"))).to_numpy()
+        C["C_num_on"][e, p] = np.array([col != "years_before" for col in self.numeric])
+        if self.investors:
+            C["C_inv"] = np.zeros((n, Kc, K), np.int32)
+            C["C_inv"][e, p] = padded(c["inv"], K)
+        if self.network_prior:
+            C["C_prior_network"] = np.zeros((n, Kc), np.float32)
+            C["C_prior_network"][e, p] = np.log1p(prior_network(c, tables, data.histories))
         C["C_mkt"][e, p] = market
         C["C_mask"][e, p] = True
 
@@ -360,7 +424,7 @@ class RoundTokenizer:
                 -1,
             ),
             "U_num_on": np.ones((n, len(EVENT_NUMERIC)), bool),
-            "U_inv": np.zeros((n, 1), np.int32),
+            **({"U_inv": np.zeros((n, 1), np.int32)} if self.investors else {}),
         }
         out = {
             **H,
