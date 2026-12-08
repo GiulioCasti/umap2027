@@ -116,3 +116,29 @@ def test_candidate_has_no_lead_or_years_cell(d):
     assert (x["C_cat"][..., 4][on] == 0).all()
     assert not x["C_num_on"][..., ROUND_NUMERIC.index("years_before")][on].any()
     assert x["C_num_on"][..., ROUND_NUMERIC.index("amount")][on].all()
+
+
+def test_investor_order_leads_then_most_active(d, t):
+    import copy
+
+    from pipeline.models.tokens import RoundTokenizer
+
+    train = copy.copy(d[("W1", "train")])
+    last = train.events["cut"].max()
+    n = t["org_rounds"].filter(pl.col("date") < last).group_by("org_id").agg(pl.col("round_id").n_unique().alias("n"))
+    rare = n.sort(["n", "org_id"]).row(0, named=True)["org_id"]  # the least active org leads all its rounds
+    org_rounds = t["org_rounds"].with_columns((pl.col("org_id") == rare).alias("is_lead"))
+    train.tables = {**t, "org_rounds": org_rounds}
+    tok = RoundTokenizer({"person": 4, "org": 4, "network": 4}, max_investors=2, min_investor_rounds=1)
+    tok.learn(train)
+    codes = tok.investor_codes.join(n, on="org_id").sort("code")
+    assert codes["n"].is_sorted(descending=True)  # code 2 = the org with most rounds
+    coded = org_rounds.join(tok.investor_codes, on="org_id")
+    rare_code = coded.filter(pl.col("org_id") == rare)["code"][0]
+    checked = 0
+    for r in tok.round_investors.iter_rows(named=True):
+        x = coded.filter(pl.col("round_id") == r["round_id"])
+        want = sorted(x["code"].to_list(), key=lambda c: (c != rare_code, c))[:2]
+        assert r["inv"] == want
+        checked += x.height > 2 and rare_code in x["code"].to_list()
+    assert checked  # some round with more orgs than kept, the lead among them

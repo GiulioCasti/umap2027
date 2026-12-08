@@ -143,7 +143,8 @@ models:
     # rounds (layers); numbers by piecewise linear encoding on ple_bins quantile bins. history_years:
     # null = all the past (the events still need a round in the histories.history_years before the
     # cut); max_len = the most recent rounds kept per source; investors = orgs with at least
-    # min_investor_rounds rounds before the last training cut, at most max_investors per round.
+    # min_investor_rounds rounds before the last training cut, at most max_investors per round (leads
+    # first, then the orgs with more rounds).
     params:
       d_model: 64
       layers: 2

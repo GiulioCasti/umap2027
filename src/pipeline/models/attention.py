@@ -9,7 +9,7 @@ row) and then across the rows of an event.
   stage, country, path, lead (categories); amount, company age, team size, years before the cut
   (numbers: piecewise linear encoding on ``ple_bins`` bins from training quantiles, a learned vector
   when missing); one cell per co-investing org (the orgs with at least ``min_investor_rounds`` rounds
-  before the last training cut, at most ``max_investors`` per round).
+  before the last training cut, at most ``max_investors`` per round: leads first, then the most active).
 - The **person row**: :func:`event_features` (numbers and categories), tokenized the same way.
 - A **candidate row**: the same cells as a history row, without lead and years before the cut, and
   with the orgs of its company's rounds dated before the cut as cells (never the investors of the

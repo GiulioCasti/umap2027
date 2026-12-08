@@ -12,9 +12,11 @@ row per event:
 
 - ``H_*``: the history rows of person, org and network (the ``max_len`` most recent per source,
   packed by source, ``H_src`` the source), each a past round: sector, stage, country, path, lead;
-  amount, company age, team size, years before the cut; its co-investing orgs;
+  amount, company age, team size, years before the cut; its co-investing orgs (at most ``max_investors``:
+  the leads first, then the orgs with more rounds before the last training cut);
 - ``C_*``: the candidate rows, the same cells without lead and years before the cut, the orgs of the
-  company's rounds dated before the cut (never the candidate round), and the market match columns;
+  company's rounds dated before the cut (never the candidate round; the orgs with more rounds first),
+  and the market match columns;
 - ``U_*``: the person row (:func:`event_features`).
 """
 
@@ -197,15 +199,21 @@ class RoundTokenizer:
             .group_by("org_id")
             .agg(pl.col("round_id").n_unique().alias("n"))
             .filter(pl.col("n") >= self.min_investor_rounds)
-            .sort("org_id")
+            .sort(["n", "org_id"], descending=[True, False])
         )
+        # codes by number of rounds (most first): a list cut at max_investors keeps the most active orgs
         self.investor_codes = counts.select("org_id", pl.int_range(2, counts.height + 2, dtype=pl.Int32).alias("code"))
         self.round_investors = (
             tables["org_rounds"]
-            .select("round_id", "org_id")
+            .select("round_id", "org_id", pl.col("is_lead").fill_null(False))
             .join(self.investor_codes, on="org_id")
             .group_by("round_id")
-            .agg(pl.col("code").unique().sort().head(self.max_investors).alias("inv"))
+            .agg(
+                pl.col("code")
+                .sort_by(["is_lead", "code"], descending=[True, False])
+                .head(self.max_investors)
+                .alias("inv")
+            )
         )
         ev = event_features(train)
         self.vocab.update({c: self._codes_of(ev[c]) for c in EVENT_CATEGORICAL})
