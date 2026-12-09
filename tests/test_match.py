@@ -8,6 +8,7 @@ from pipeline.config import apply_override
 from pipeline.features.match import PRIOR_EPS, check_reference, match_features, round_attributes
 from synthetic import make_tables
 from test_histories import PIPELINE as HISTORIES_PIPELINE
+from test_histories import event_of
 
 PIPELINE = apply_override(
     HISTORIES_PIPELINE,
@@ -16,6 +17,12 @@ PIPELINE = apply_override(
         "features": {"match": {"sources": ["person", "org"], "alpha": 2.0, "decays": [0.0, 0.5]}},
     },
 )
+
+
+def _event_r4(t, p):
+    """The event of P1's choice R4 (W1 test)."""
+    ev = E.build_events(t, p)
+    return ev.filter(pl.col("event_id") == event_of(ev, "R4"))
 
 
 def attrs(year):
@@ -35,9 +42,7 @@ def test_match_columns():
     # event: P1 in R4 (2023-06-01); person history R1, R3 (both Software); market [2021-06-01,
     # 2023-06-01) = R2 (Retail), R3 (Software)
     t = make_tables()
-    ev = E.build_events(t, PIPELINE).filter(
-        pl.col("window") == "W1", pl.col("split") == "test", pl.col("round_id") == "R4"
-    )
+    ev = _event_r4(t, PIPELINE)
     cands = pl.DataFrame({"event_id": ev["event_id"].to_list() * 2, "round_id": ["R1", "R4"]})
     f = {r["round_id"]: r for r in match_features(cands, ev, t, PIPELINE).iter_rows(named=True)}
     p_sw = (1 + PRIOR_EPS * 2) / (2 * (1 + PRIOR_EPS * 2))  # 2 sector values in the data
@@ -71,9 +76,7 @@ STARTUP_PIPELINE = apply_override(
 def r4_features(pipeline):
     """The match columns of R1 and R4 for P1's event in R4 (person history R1, R3)."""
     t = make_tables()
-    ev = E.build_events(t, pipeline).filter(
-        pl.col("window") == "W1", pl.col("split") == "test", pl.col("round_id") == "R4"
-    )
+    ev = _event_r4(t, pipeline)
     cands = pl.DataFrame({"event_id": ev["event_id"].to_list() * 2, "round_id": ["R1", "R4"]})
     return {r["round_id"]: r for r in match_features(cands, ev, t, pipeline).iter_rows(named=True)}
 

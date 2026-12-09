@@ -6,9 +6,9 @@ portfolio: worth knowing, not an error).
 
 - histories: no round of person, org or network dated at or after the cut (the
   market is built on ``[cut - months, cut)`` and its bounds are checked);
-- the chosen round never in a history of the event;
-- events: ``cut <= t``, and no candidate dated before the cut (it would be in the
-  histories, while the chosen round never is);
+- a chosen round never in a history of its event;
+- events: ``cut <= t`` for every chosen round, and no candidate dated before the cut (it would be in
+  the histories, while a chosen round never is);
 - person features: no information at or after the cut (:func:`check_person_features`);
 - match features: countries and quintiles never use a round on or after the
   reference date (:func:`check_reference`, every cut year);
@@ -24,6 +24,7 @@ import re
 import polars as pl
 
 from pipeline import candidates as C
+from pipeline.events import chosen
 from pipeline.features.match import check_reference
 from pipeline.models.base import LABEL_COLUMNS, ChoiceData
 from pipeline.person_features import build_person_features
@@ -38,14 +39,16 @@ OUTCOME_PATTERN = re.compile(
 
 
 def history_checks(data: ChoiceData) -> dict[str, int]:
-    """Histories: no round at or after the cut, never the chosen round; the market window ends at the cut."""
+    """Histories: no round at or after the cut, never a chosen round; the market window ends at the cut."""
     out = {"history rounds at or after the cut": 0, "chosen round in a history": 0}
-    ev = data.events.select("event_id", "cut", pl.col("round_id").alias("_chosen"))
+    ev = data.events.select("event_id", "cut")
+    picks = chosen(data.events).select("event_id", "round_id")
     for source in ("person", "org", "network"):
         for f in data.histories.batches(source, data.events["event_id"]):  # frame() itself raises on a late row
-            j = f.join(ev, on="event_id")
-            out["history rounds at or after the cut"] += j.filter(pl.col("date") >= pl.col("cut")).height
-            out["chosen round in a history"] += j.filter(pl.col("round_id") == pl.col("_chosen")).height
+            out["history rounds at or after the cut"] += (
+                f.join(ev, on="event_id").filter(pl.col("date") >= pl.col("cut")).height
+            )
+            out["chosen round in a history"] += f.join(picks, on=["event_id", "round_id"]).height
     months = data.pipeline["histories"]["market_months"]
     start = data.events.select(pl.col("cut").dt.offset_by(f"-{months}mo"))["cut"]
     out["market window not ending at the cut"] = int((start >= data.events["cut"]).sum())
@@ -76,7 +79,8 @@ def visibility_checks(data: ChoiceData) -> dict[str, int]:
 
 
 def cut_checks(data: ChoiceData) -> dict[str, int]:
-    """``cut <= t``, person features and match cuts before the cut, no candidate dated before the cut."""
+    """``cut <= t`` for every chosen round, person features and match cuts before the cut, no candidate dated
+    before the cut."""
     build_person_features(data.events, data.tables, data.pipeline)  # raises on late information
     bad = 0
     for year in data.events["cut"].dt.year().unique().to_list():
@@ -93,7 +97,7 @@ def cut_checks(data: ChoiceData) -> dict[str, int]:
     )
     early = data.events.join(first, on="quarter").filter(pl.col("_first") < pl.col("cut")).height
     return {
-        "cut after t": int((data.events["cut"] > data.events["t"]).sum()),
+        "cut after t": chosen(data.events).filter(pl.col("cut") > pl.col("t")).height,
         "cut years with leaking match cuts": bad,
         "events with candidates dated before the cut": early,
     }
@@ -111,7 +115,7 @@ def portfolio_report(data: ChoiceData) -> dict[str, int]:
         .unique()
     )
     held = held.join(data.events.select("event_id"), on="event_id")
-    chosen = data.events.select("event_id", "company_id").join(held, on=["event_id", "company_id"]).height
+    n_chosen = chosen(data.events).select("event_id", "company_id").join(held, on=["event_id", "company_id"]).height
     n_cand = n_total = 0
     company = data.tables["rounds"].select("round_id", "company_id")
     for b in data.batches():
@@ -119,7 +123,7 @@ def portfolio_report(data: ChoiceData) -> dict[str, int]:
         n_total += others.height
         n_cand += others.join(company, on="round_id").join(held, on=["event_id", "company_id"]).height
     return {
-        "chosen company already in the fund's portfolio": chosen,
+        "chosen company already in the fund's portfolio": n_chosen,
         "candidates already in the fund's portfolio": n_cand,
         "candidates (not chosen), total": n_total,
     }

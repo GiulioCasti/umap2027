@@ -8,6 +8,7 @@ from pipeline.config import apply_override
 from pipeline.person_features import build_person_features, check_person_features
 from synthetic import make_tables
 from test_histories import PIPELINE as HISTORIES_PIPELINE
+from test_histories import event_of
 
 PIPELINE = apply_override(
     HISTORIES_PIPELINE,
@@ -19,14 +20,11 @@ def features(p, round_id="R4", window="W1", split="test"):
     t = make_tables()
     ev = E.build_events(t, p)
     f = build_person_features(ev, t, p)
-    eid = ev.filter(pl.col("window") == window, pl.col("split") == split, pl.col("round_id") == round_id)[
-        "event_id"
-    ].item()
-    return f.filter(pl.col("event_id") == eid).row(0, named=True)
+    return f.filter(pl.col("event_id") == event_of(ev, round_id, window, split)).row(0, named=True)
 
 
 def test_features_at_quarter():
-    # P1 in R4 (2023-06-01) for O1: past rounds R1, R3; Principal at O1 since 2015 (the
+    # P1 in 2023Q2 (chose R4): past rounds R1, R3; org at the cut O1 (R3); Principal at O1 since 2015 (the
     # undated Partner row is never used); O1 measured at 2022, not 2023
     f = features(PIPELINE)
     assert f["investor_type"] == "Venture Capital"
@@ -37,7 +35,7 @@ def test_features_at_quarter():
 
 
 def test_angel_has_no_org_measures():
-    f = features(PIPELINE, round_id="R2")  # P2 as angel, 2022-01-01: W1 test
+    f = features(PIPELINE, round_id="R2")  # P2, only as an angel: no org at the cut
     assert f["investor_type"] == "Angel (individual)"
     assert f["org_size"] is None and f["n_past_rounds"] == 0
     assert f["role_group"] is None  # no org: no role group at all
@@ -49,8 +47,8 @@ def test_org_without_datable_role_is_unknown():
     t = make_tables()
     t["affiliations"] = t["affiliations"].with_columns(pl.col("start_year").replace(2015, 2024))
     ev = E.build_events(t, p)
-    f = build_person_features(ev, t, p).join(ev.select("event_id", "round_id", "split", "window"), on="event_id")
-    row = f.filter(pl.col("window") == "W1", pl.col("split") == "test", pl.col("round_id") == "R4").row(0, named=True)
+    f = build_person_features(ev, t, p)
+    row = f.filter(pl.col("event_id") == event_of(ev, "R4")).row(0, named=True)
     assert row["role_group"] == "unknown"
 
 
@@ -68,3 +66,16 @@ def test_check_rejects_late_information():
     )
     with pytest.raises(ValueError, match="last round not before.*role started.*org measures"):
         check_person_features(bad)
+
+
+def test_investor_type_at_the_cut_not_from_the_choice():
+    # P1 (org at the cut O1) chooses R4 as an angel: still a VC at the cut
+    t = make_tables()
+    r4 = pl.col("round_id") == "R4"
+    t["person_rounds"] = t["person_rounds"].with_columns(
+        pl.when(r4).then(None).otherwise(pl.col("org_id")).alias("org_id"),
+        (pl.col("is_angel") | r4).alias("is_angel"),
+    )
+    ev = E.build_events(t, PIPELINE)
+    f = build_person_features(ev, t, PIPELINE).filter(pl.col("event_id") == event_of(ev, "R4")).row(0, named=True)
+    assert f["investor_type"] == "Venture Capital" and f["org_at_t"] == "O1"

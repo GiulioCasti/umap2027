@@ -5,8 +5,8 @@ Codice della pipeline e degli esperimenti per un articolo a UMAP 2027.
 **Domanda.** Quanto è autonoma dal fondo e dalla rete di co-investitori la persona che investe
 (partner VC o angel)?
 
-**Compito.** Ogni nuovo investimento di una persona in un'azienda è una scelta tra i round VC
-dello stesso trimestre (500 candidati per evento: il round scelto e 499 estratti a caso). Un
+**Compito.** Per ogni persona e trimestre in cui investe, i suoi nuovi investimenti sono le scelte
+tra i round VC dello stesso trimestre (tutti i candidati del trimestre, 1.800–3.700). Un
 modello ordina i candidati usando le storie di quattro **fonti**: la **persona**, il **fondo**
 che rappresenta, la **rete** dei suoi co-investitori abituali, il **mercato**. Il modello
 principale è un **mixture of experts** con un esperto per fonte: i pesi del suo gate dicono
@@ -55,7 +55,7 @@ vecchia. Per far girare gli esperimenti su un'altra macchina basta copiare
 │   └── dati.md              # le tabelle PitchBook
 ├── notebooks/
 │   ├── 01_dati.ipynb        # dai CSV alle tabelle comuni, passaggio per passaggio, e i controlli
-│   └── 02_modelli.ipynb     # dai dati salvati ai risultati: riferimento, LightGBM, MoE, test
+│   └── 02_modelli.ipynb     # dai dati salvati ai risultati: riferimento, LightGBM, NeuralMoE, test
 ├── scripts/
 │   └── run.py               # la riga di comando: tables, val, ablations, all, test
 ├── src/pipeline/            # il pacchetto, un modulo per passaggio
@@ -66,7 +66,7 @@ vecchia. Per far girare gli esperimenti su un'altra macchina basta copiare
 │   ├── histories.py         # 4  storie delle quattro fonti
 │   ├── person_features.py   # 5  caratteristiche della persona al taglio
 │   ├── features/            # 6  colonne di corrispondenza e caratteristiche dell'evento
-│   ├── models/              # 7  interfaccia, riferimento casuale, LightGBM, MoE
+│   ├── models/              # 7  interfaccia, riferimento casuale, LightGBM, NeuralMoE, Attention (MoE lineare fuori dagli esperimenti)
 │   ├── evaluation.py        # 7  metriche, bootstrap, validate e run
 │   ├── experiments.py       #    griglie, ablazioni, test (usate da scripts/run.py)
 │   ├── checks.py            # 8  controlli di leakage
@@ -100,8 +100,8 @@ anche su un server.
 | Passaggio | Notebook | Comando | Tempo, memoria |
 |---|---|---|---|
 | CSV → tabelle comuni | `01_dati.ipynb` (fino alla fine, salva le tabelle) | `scripts/run.py tables` | ~10 s, 2 GB |
-| esperimenti sulla validazione: casuale, LightGBM, MoE con le impostazioni scelte, W1 e W2, ablazioni se `sweeps.experiments.ablations` | `02_modelli.ipynb`, sezioni 1–3 (senza ablazioni) | `scripts/run.py experiments` | ~20 min, ~2 h con le ablazioni; qualche GB |
-| ricerca degli iperparametri, solo sulla validazione di W1 | — | `scripts/run.py search --model LightGBM` (o `MoE`) | ~1,5 h LightGBM, ~20 min MoE |
+| esperimenti sulla validazione: casuale, LightGBM, NeuralMoE, Attention con le impostazioni scelte (il MoE lineare non gira più), W1 e W2, ablazioni se `sweeps.experiments.ablations` | `02_modelli.ipynb`, sezioni 1–3 (senza ablazioni) | `scripts/run.py experiments` | ~20 min, ~2 h con le ablazioni; qualche GB |
+| ricerca degli iperparametri, solo sulla validazione di W1, su 499 negativi per evento | — | `scripts/run.py search --model LightGBM` (o `NeuralMoE`, `Attention`) | ~1 h LightGBM; i neurali sul server con la GPU |
 | test, a configurazione chiusa | `02_modelli.ipynb`, sezione 4 (`ESEGUI_TEST`) | `scripts/run.py experiments --stage test` | |
 
 Esperimenti e ricerca sono **sweep di Weights & Biases**: la lista delle run sta in
@@ -117,7 +117,7 @@ uv run python scripts/run.py experiments                       # sweep: crea e l
 uv run python scripts/run.py experiments --sweep-id <id>       # un'altra macchina sullo stesso sweep
 uv run python scripts/run.py experiments --no-wandb --count 3  # in locale, le prime 3 run (prova)
 uv run python scripts/run.py experiments --override "sweeps.experiments.models=[NeuralMoE]"  # un solo modello
-uv run python scripts/run.py search --model MoE                # ricerca: alla fine stampa il punto migliore
+uv run python scripts/run.py search --model NeuralMoE          # ricerca: alla fine stampa il punto migliore
 uv run python scripts/run.py experiments --stage test          # solo quando la configurazione è decisa
 ```
 
@@ -148,7 +148,7 @@ uv run wandb login
   `results/` e per il notebook), il tipo di job il passo (`val`, `ablations`, `test`);
 - la **configurazione** contiene tutta `pipeline.yaml`, la macchina, il commit del codice (con
   `-dirty` se ci sono modifiche non committate), l'origine (`cli` o `notebook`) e gli `--override`;
-- si registrano metriche ed errori standard, i secondi e, per il MoE, i θ e i pesi medi del gate per
+- si registrano metriche ed errori standard, i secondi e, per il NeuralMoE, i θ del mercato e i pesi medi del gate per
   tipo d'investitore.
 
 Si spegne con `--no-wandb` (riga di comando) o `USE_WANDB = False` (prima cella di `02_modelli`).
@@ -177,10 +177,10 @@ tabelle (pochi secondi).
 results/
 ├── val/
 │   ├── summary.csv          # una riga per (finestra, modello): HR@k, NDCG@10, MRR, AUC con errore standard
-│   └── W1/<run>/, W2/<run>/ # positions.parquet (posizione del round scelto per evento) + config.yaml;
-│                            #   <run> = random, LightGBM, MoE, LightGBM_without_org, ...
+│   └── W1/<run>/, W2/<run>/ # positions.parquet (punteggio e posizione di ogni round scelto) + config.yaml;
+│                            #   <run> = random, LightGBM, NeuralMoE, LightGBM_without_org, ...
 ├── search/                  # stessa forma: un punto della griglia per run, su W1
-├── test/                    # stessa forma, con la valutazione su 500 e su tutti i candidati
+├── test/                    # stessa forma
 └── variants/<nome>/         # le varianti, ciascuna con la sua val/ (e search/, test/)
 ```
 
@@ -191,7 +191,7 @@ bootstrap a cluster per persona).
 ## Verifiche
 
 - **Controlli di leakage** (`src/pipeline/checks.py`), a ogni run di `validate` e `run`: nessun
-  round delle storie dal taglio in poi, il round scelto mai in una storia, nessuna informazione
+  round delle storie dal taglio in poi, un round scelto mai in una storia, nessuna informazione
   della persona o delle feature dal taglio in poi, nessuna colonna di esito o etichetta tra
   quelle che un modello vede.
 - **Verifiche nei notebook**: le funzioni composte (`load_tables`, `build_events`,

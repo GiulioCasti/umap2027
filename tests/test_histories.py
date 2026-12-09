@@ -14,7 +14,7 @@ PIPELINE = apply_override(
     EVENTS_PIPELINE,
     {
         "histories": {
-            "org_at_t": "event",
+            "org_at_t": "last_round",
             "org_includes_person": False,
             "network": {"min_shared_rounds": 2, "window_years": 3},
             "market_months": 12,
@@ -84,17 +84,22 @@ def tables_with_coinvestor():
     return t
 
 
+def event_of(ev, round_id, window="W1", split="test"):
+    """The event holding the choice ``round_id`` in ``window``/``split``."""
+    c = ev.explode("choices").unnest("choices")
+    return c.filter(pl.col("window") == window, pl.col("split") == split, pl.col("round_id") == round_id)[
+        "event_id"
+    ].item()
+
+
 def history(p, source, window="W1", split="test", round_id="R4"):
     t = tables_with_coinvestor()
     ev = E.build_events(t, p)
-    eid = ev.filter(pl.col("window") == window, pl.col("split") == split, pl.col("round_id") == round_id)[
-        "event_id"
-    ].item()
-    return set(Histories(ev, t, p).get(source, eid)["round_id"])
+    return set(Histories(ev, t, p).get(source, event_of(ev, round_id, window, split))["round_id"])
 
 
 def test_four_sources_cut_at_quarter():
-    # event: P1 in R4 (2023-06-01), representing O1; cut 2023-04-01
+    # event: P1 in 2023Q2 (chose R4 on 2023-06-01); cut 2023-04-01; P1's org at the cut: O1 (R3, its last round)
     assert history(PIPELINE, "person") == {"R1", "R3"}
     assert history(PIPELINE, "org") == {"R2"}  # O1's rounds before t, without P1's own
     assert history(PIPELINE, "network") == {"R9"}  # A3: 2 shared rounds in 3 years; shared ones out, R10 after t
@@ -120,7 +125,7 @@ def test_angel_through_group_has_the_group_in_network():
         (pl.col("is_angel") | p1).alias("is_angel"),
     )
     ev = E.build_events(t, p)
-    eid = ev.filter(pl.col("window") == "W1", pl.col("split") == "test", pl.col("round_id") == "R4")["event_id"].item()
+    eid = event_of(ev, "R4")
     H = Histories(ev, t, p)
     assert set(H.get("network", eid)["round_id"]) == {"R2", "R9"}
     assert H.get("org", eid).height == 0
@@ -140,7 +145,7 @@ def test_org_from_affiliation():
     p = apply_override(PIPELINE, {"histories": {"org_at_t": "affiliation"}})
     t = tables_with_coinvestor()
     h = Histories(E.build_events(t, p), t, p)
-    assert h.events.filter(pl.col("event_id") == "W1|P1|R4")["org_at_t"].item() == "O1"  # P1 at O1 since 2015
+    assert h.events.filter(pl.col("event_id") == "W1|P1|2023Q2")["org_at_t"].item() == "O1"  # P1 at O1 since 2015
     assert h.events.filter(pl.col("person_id") == "P2")["org_at_t"].is_null().all()
 
 
@@ -169,3 +174,41 @@ def test_history_years_keeps_only_the_recent_rounds():
     assert history(p, "person") == {"R3"}
     assert history(p, "org") == set()
     assert history(p, "market") == history(PIPELINE, "market")
+
+
+def test_max_len_keeps_the_most_recent_rounds():
+    t = tables_with_coinvestor()
+    ev = E.build_events(t, PIPELINE)
+    full = Histories(ev, t, PIPELINE, {"years": None, "max_len": None})
+    capped = Histories(ev, t, PIPELINE, {"years": None, "max_len": {"person": 1, "org": 1, "network": 1}})
+    for source in ("person", "org", "network"):
+        f, c = full.frame(source, ev["event_id"]), capped.frame(source, ev["event_id"])
+        assert c.group_by("event_id").len()["len"].max() == 1
+        latest = f.sort("date", "round_id", descending=True).group_by("event_id").first()
+        assert (
+            c.select("event_id", "round_id")
+            .sort("event_id")
+            .equals(latest.select("event_id", "round_id").sort("event_id"))
+        )
+    assert capped.frame("market", ev["event_id"]).equals(full.frame("market", ev["event_id"]))
+
+
+def test_org_at_the_cut_is_the_last_round_not_the_chosen_one():
+    # P1 chooses R4 for a new fund O2: the org at the cut stays O1, from P1's last round with an org (R3)
+    t = tables_with_coinvestor()
+    r4 = (pl.col("person_id") == "P1") & (pl.col("round_id") == "R4")
+    t["person_rounds"] = t["person_rounds"].with_columns(
+        pl.when(r4).then(pl.lit("O2")).otherwise(pl.col("entity_id")).alias("entity_id"),
+        pl.when(r4).then(pl.lit("O2")).otherwise(pl.col("org_id")).alias("org_id"),
+    )
+    ev = E.build_events(t, PIPELINE)
+    h = Histories(ev, t, PIPELINE)
+    eid = event_of(ev, "R4")
+    assert h.events.filter(pl.col("event_id") == eid)["org_at_t"].item() == "O1"
+    assert set(h.get("org", eid)["round_id"]) == {"R2"}  # O1's rounds, never O2's
+    # ties on the last date: the smallest org id
+    same_day = pl.DataFrame({"person_id": ["P9", "P9"], "date": [date(2022, 2, 1)] * 2, "org_id": ["O7", "O3"]})
+    from pipeline.histories import org_of_last_round
+
+    got = org_of_last_round(pl.DataFrame({"person_id": ["P9"], "cut": [date(2022, 4, 1)]}), same_day)
+    assert got.to_list() == ["O3"]

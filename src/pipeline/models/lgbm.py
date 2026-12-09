@@ -1,9 +1,11 @@
 """LightGBM LambdaRank: the tabular reference ("ceiling") model.
 
-Every candidate is a row with the match columns of the active sources (step 6, with the
-decays of ``features.match``; the market columns when the market is active) and the
-event's features (:func:`pipeline.features.event.event_features`; the history sizes of the
-active sources only). One query group per event, label = chosen. It learns from the
+Every candidate is a row with the match columns of the active sources (step 6; the market columns
+when the market is active), the candidate's own attributes (:mod:`pipeline.features.candidate`, the
+same values the transformers read as cells: ``cand_*``), ``prior_network`` (how many of the person's
+usual co-investors already invested in the candidate's company; not there without the network) and the
+event's features (:func:`pipeline.features.event.event_features`, without ``n_past_rounds``: the same
+rounds as ``n_person``; the history sizes of the active sources only). One query group per event, label = chosen. It learns from the
 training candidates of ``candidates.train_sampler`` (499 uniform negatives), a quarter at
 a time, and has no early stopping: ``n_estimators`` and the other settings are chosen on
 the validation set like any other setting, so the validated and the tested model are
@@ -17,6 +19,7 @@ import numpy as np
 import polars as pl
 
 from pipeline.config import apply_override
+from pipeline.features.candidate import prior_network, round_cells
 from pipeline.features.event import (
     EVENT_CATEGORICAL,
     EVENT_NUMERIC,
@@ -27,6 +30,11 @@ from pipeline.features.event import (
 from pipeline.features.match import match_features
 from pipeline.histories import SOURCES
 from pipeline.models.base import ChoiceData
+
+#: The candidate's own attributes, as columns ``cand_<name>``.
+CANDIDATE_CATEGORICAL = ("sector", "stage", "country", "path")
+CANDIDATE_NUMERIC = ("amount", "company_age", "team_size", "stage_rank")
+CATEGORICAL = [*EVENT_CATEGORICAL, *[f"cand_{c}" for c in CANDIDATE_CATEGORICAL]]
 
 
 class LambdaRank:
@@ -66,23 +74,38 @@ class LambdaRank:
         f = match_features(data.candidates.select("event_id", "round_id"), data.events, data.tables, p, data.histories)
         if "market" not in self.active:
             f = f.drop(pl.selectors.starts_with("match_market_"))
-        ev = event_features(data).drop([f"n_{s}" for s in ("person", "org", "network") if s not in self.active])
+        # n_past_rounds: the same rounds as n_person, which every model reads
+        drop = ["n_past_rounds", *[f"n_{s}" for s in ("person", "org", "network") if s not in self.active]]
+        ev = event_features(data).drop(drop)
         ev = ev.with_columns(pl.col([c for c in EVENT_NUMERIC if c in ev.columns]).cast(pl.Float32))
-        return f.join(ev, on="event_id", how="left").sort("event_id", "round_id")
+        cells = round_cells(data.tables, data.pipeline).select(
+            "round_id",
+            *[pl.col(c).alias(f"cand_{c}") for c in CANDIDATE_CATEGORICAL],
+            *[pl.col(c).cast(pl.Float32).alias(f"cand_{c}") for c in CANDIDATE_NUMERIC],
+        )
+        f = f.join(ev, on="event_id", how="left").join(cells, on="round_id", how="left")
+        if "network" in self.active:
+            c = data.candidates.select("event_id", "round_id").join(
+                data.events.select("event_id", "cut"), on="event_id", maintain_order="left"
+            )
+            prior = pl.Series("prior_network", prior_network(c, data.tables, data.histories), dtype=pl.Float32)
+            f = f.join(c.select("event_id", "round_id", prior), on=["event_id", "round_id"], how="left")
+        return f.sort("event_id", "round_id")
+
+    def _native(self) -> list[str]:
+        """The categorical columns read as LightGBM categories (the event's only by share with ``frequency``)."""
+        return CATEGORICAL if self.encoding == "native" else CATEGORICAL[len(EVENT_CATEGORICAL) :]
 
     def _matrix(self, df: pl.DataFrame) -> np.ndarray:
         """``feature_names`` as float32; categories as codes of the training vocabulary, unseen or null -> missing
-        (``native``), or as their training share (``frequency``, unseen -> 0)."""
+        (``native``); with ``frequency`` the event's categories as their training share (unseen -> 0)."""
         if self.encoding == "frequency":
-            return (
-                df.with_columns(frequency_encoded(c, self.frequencies) for c in EVENT_CATEGORICAL)
-                .select(pl.col(self.feature_names).cast(pl.Float32))
-                .to_numpy()
-            )
+            df = df.with_columns(frequency_encoded(c, self.frequencies) for c in EVENT_CATEGORICAL)
         cats = [
-            pl.col(c).replace_strict(v, list(range(len(v))), default=None, return_dtype=pl.Int32).alias(c)
-            for c, v in self.categories.items()
-        ]
+            pl.col(c).replace_strict(self.categories[c], list(range(len(self.categories[c]))), default=None,
+                                     return_dtype=pl.Int32).alias(c)
+            for c in self._native()
+        ]  # fmt: skip
         return df.with_columns(cats).select(pl.col(self.feature_names).cast(pl.Float32)).to_numpy()
 
     def fit(self, train: ChoiceData, val: ChoiceData | None, active_sources: tuple[str, ...] = SOURCES) -> None:
@@ -97,8 +120,7 @@ class LambdaRank:
         if not parts:
             raise ValueError("LambdaRank: no training events")
         self.categories = {
-            c: sorted(pl.concat([p[c].drop_nulls().unique() for p in parts]).unique().to_list())
-            for c in EVENT_CATEGORICAL
+            c: sorted(pl.concat([p[c].drop_nulls().unique() for p in parts]).unique().to_list()) for c in CATEGORICAL
         }
         self.frequencies = category_frequencies(
             pl.concat([p.unique("event_id").select(EVENT_CATEGORICAL) for p in parts])
@@ -106,7 +128,9 @@ class LambdaRank:
         self.feature_names = (
             [c for c in parts[0].columns if c.startswith("match_")]
             + [c for c in EVENT_NUMERIC if c in parts[0].columns]
-            + EVENT_CATEGORICAL
+            + [f"cand_{c}" for c in CANDIDATE_NUMERIC]
+            + [c for c in ("prior_network",) if c in parts[0].columns]
+            + CATEGORICAL
         )
         X, label, group = [], [], []
         while parts:
@@ -119,7 +143,7 @@ class LambdaRank:
             label=np.concatenate(label),
             group=np.concatenate(group),
             feature_name=self.feature_names,
-            categorical_feature=EVENT_CATEGORICAL if self.encoding == "native" else [],
+            categorical_feature=self._native(),
         )
         del X
         self.booster = lgb.train(self.params, ds, num_boost_round=self.n_estimators)
@@ -131,9 +155,13 @@ class LambdaRank:
         )
 
     def importance_by_source(self) -> dict[str, float]:
-        """Total gain of the features of each source (``match_<source>_*``, ``n_<source>``); the rest is ``event``."""
+        """Total gain of the features of each source (``match_<source>_*``, ``n_<source>``, ``prior_network`` for the
+        network), of the candidate alone (``cand_*``); the rest is ``event``."""
         out: dict[str, float] = {}
         for name, gain in zip(self.feature_names, self.booster.feature_importance("gain"), strict=True):
-            source = next((s for s in SOURCES if name.startswith((f"match_{s}_", f"n_{s}"))), "event")
+            source = next((s for s in SOURCES if name.startswith((f"match_{s}_", f"n_{s}"))), None)
+            source = source or (
+                "network" if name == "prior_network" else "candidate" if name.startswith("cand_") else "event"
+            )
             out[source] = out.get(source, 0.0) + float(gain)
         return out

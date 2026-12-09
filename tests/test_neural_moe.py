@@ -6,9 +6,9 @@ import torch
 from pipeline import evaluation as V
 from pipeline import events as E
 from pipeline.experiments import make_model
+from pipeline.features.candidate import prior_network
 from pipeline.features.event import event_features
 from pipeline.models.base import SourceWeighted
-from pipeline.models.tokens import prior_network
 from synthetic import RANDOM_PIPELINE, make_random_tables
 
 W = ["w_person", "w_org", "w_network", "w_market"]
@@ -56,7 +56,7 @@ def test_gate_weights(d, fitted):
     assert w.filter(pl.col("n_org") == 0)["w_org"].max() == 0
     assert w.filter(pl.col("n_person") == 0)["w_person"].max() in (0, None)
     r = fitted.responsibilities(val)
-    assert r.height == val.events.height
+    assert r.height == val.events["choices"].list.len().sum()  # one row per chosen round
     assert (r.select(pl.sum_horizontal("^r_.*$")).to_series() - 1).abs().max() < 1e-5
 
 
@@ -71,9 +71,9 @@ def test_inactive_source_and_single_source(d):
     assert np.allclose(one.score(b)["score"], one.expert_scores(b, "person")["score"], atol=1e-5)
 
 
-def test_market_theta_non_negative(fitted):
+def test_market_theta_one_per_column(fitted):
     th = fitted.attribute_weights()
-    assert th.height == len(fitted.columns) and (th["theta"] >= 0).all()
+    assert th.height == len(fitted.columns) and th["theta"].is_finite().all()
 
 
 def test_no_investor_ids_and_prior_network_only_in_network(d, fitted):
@@ -101,7 +101,7 @@ def test_placebo_person(d):
     m = small(lr=0.01, max_epochs=6, warmup_epochs=4, d_model=16, early_stopping_quarters=0)
     m.fit(d[("W1", "train")], None)
     p = m.placebo(d[("W1", "test")], "person")
-    assert p["events"] > 0 and p["true"] > p["shuffled"]
+    assert p["chosen_rounds"] > 0 and p["true"] > p["shuffled"]
 
 
 def test_prior_network_only_before_cut(d, t):

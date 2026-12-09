@@ -41,7 +41,6 @@ from pipeline.models.baselines import RandomRanker
 from pipeline.models.lgbm import LambdaRank
 from pipeline.models.moe import MoE
 from pipeline.models.neural_moe import NeuralMoE
-from pipeline.tracking import metrics
 
 #: The families with settings to choose (``models.<family>.grid``).
 FAMILIES = ("LightGBM", "MoE", "NeuralMoE", "Attention")
@@ -126,7 +125,8 @@ def _row(run: dict[str, Any], pos: pl.DataFrame, pipeline: dict[str, Any], **ext
     return {
         "window": run["window"],
         "model": name(run),
-        "events": pos.height,
+        "events": pos["event_id"].n_unique(),
+        "chosen_rounds": pos.height,
         **{f"{k} {q}": m[k][q] for k in V.METRICS for q in ("mean", "se")},
         "settings": json.dumps(run["settings"]),
         **extra,
@@ -154,9 +154,15 @@ def execute(
     out: Path | str = "results",
     log: Callable[..., None] | None = None,
 ) -> list[dict[str, Any]]:
-    """Fit and score one run, save its positions and its summary rows; ``log(pos, model, data, extra)`` (a
-    W&B run) receives the result. Returns the summary rows (two for ``test``: 500 and all candidates)."""
+    """Fit and score one run, save its positions and its summary row; ``log(pos, model, data, extra)`` (a
+    W&B run) receives the result. The candidates of ``candidates.eval_sampler`` (all of them), but a sample of
+    ``sweeps.search.n_negatives`` in the hyperparameter search (the chosen point is then run on all of them).
+    Returns the summary rows."""
     stage, window = run["stage"], run["window"]
+    if stage == "search":
+        n = pipeline["sweeps"]["search"]["n_negatives"]
+        pipeline = apply_override(pipeline, {"candidates": {"eval_sampler": {"n_negatives": n}}})
+        data = {k: ChoiceData(d.events, tables, pipeline, d.histories, d.person_features) for k, d in data.items()}
     model = make_model(run["model"], run["settings"], pipeline)
     active = tuple(s for s in pipeline["sources"] if s != run["without"])
     start = time.time()
@@ -169,13 +175,9 @@ def execute(
         name(run).replace(" ", "_"), pos, pipeline, root=Path(out) / stage / window, stage=stage, model=name(run),
         window=window, settings=run["settings"], active_sources=list(active),
     )  # fmt: skip
-    rows = [_row(run, pos, pipeline, evaluation="500 candidates")]
+    n = pipeline["candidates"]["eval_sampler"]["n_negatives"]
+    rows = [_row(run, pos, pipeline, evaluation="all candidates" if n is None else f"{n} negatives")]
     scored = data[(window, "test" if stage == "test" else "val")]
-    if stage == "test":  # the same fitted model on all the candidates of the quarter
-        full = apply_override(pipeline, {"candidates": {"eval_sampler": {"n_negatives": None}}})
-        pos_full = V.evaluate(model, ChoiceData(scored.events, tables, full, scored.histories, scored.person_features))
-        rows.append(_row(run, pos_full, pipeline, evaluation="all candidates"))
-        extra |= metrics(pos_full, pipeline, "all candidates/")
     _write_summary(rows, Path(out) / stage / "summary.csv")
     if log:
         log(pos, model, scored, extra)

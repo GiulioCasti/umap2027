@@ -280,7 +280,12 @@ def match_features(
     H = (
         histories
         if histories is not None
-        else Histories(events.filter(pl.col("event_id").is_in(ids.implode())), tables, pipeline)
+        else Histories(
+            events.filter(pl.col("event_id").is_in(ids.implode())),
+            tables,
+            pipeline,
+            pipeline["features"].get("history"),
+        )
     )
     histories_of = {s: H.frame(s, ev["event_id"]).select("event_id", "round_id", "date") for s in opts["sources"]}
     out = []

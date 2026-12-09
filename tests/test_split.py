@@ -15,6 +15,12 @@ def d():
     return V.build_choice_data(E.build_events(t, RANDOM_PIPELINE), t, RANDOM_PIPELINE)
 
 
+def angel(data):
+    """Whether each event's person has no org at the cut, in the order of ``data.events``."""
+    a = data.person_features.filter(pl.col("investor_type") == "Angel (individual)")["event_id"].implode()
+    return data.events["event_id"].is_in(a)
+
+
 @pytest.fixture(scope="module")
 def fitted(d):
     m = SplitByAngel(MoE)
@@ -23,11 +29,11 @@ def fitted(d):
 
 
 def test_split_trains_one_model_per_group(fitted, d):
-    train = d[("W1", "train")].events
+    a = angel(d[("W1", "train")])
     assert set(fitted.models) == {True, False}
     assert fitted.models[True].sources == ("person", "network", "market")  # angels have no org
     assert fitted.models[False].sources == ("person", "org", "network", "market")
-    assert fitted.n_train == {True: train["is_angel"].sum(), False: (~train["is_angel"]).sum()}
+    assert fitted.n_train == {True: a.sum(), False: (~a).sum()}
 
 
 def test_split_scores_each_event_with_its_model(fitted, d):
@@ -35,7 +41,7 @@ def test_split_scores_each_event_with_its_model(fitted, d):
     s = fitted.score(b).sort("event_id", "round_id")
     assert s.height == b.candidates.height
     for is_angel, m in fitted.models.items():
-        part = b.subset(b.events.filter(pl.col("is_angel") == is_angel))
+        part = b.subset(b.events.filter(angel(b) == is_angel))
         if part.events.height:
             mine = s.join(part.candidates.select("event_id", "round_id"), on=["event_id", "round_id"]).sort(
                 "event_id", "round_id"
@@ -52,4 +58,4 @@ def test_split_validate_and_weights(fitted, d):
         w.select(pl.sum_horizontal("w_person", "w_org", "w_network", "w_market")).to_series() - 1
     ).abs().max() < 1e-9
     r = fitted.responsibilities(d[("W1", "val")])
-    assert r.height == w.height
+    assert r.height == d[("W1", "val")].events["choices"].list.len().sum()  # one row per chosen round

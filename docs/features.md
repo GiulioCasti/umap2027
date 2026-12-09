@@ -78,8 +78,11 @@ vecchi di 3 anni.
 
 **`investor_type`** (`events.with_investor_type`).
 
-- "Angel (individual)" se la persona investe da sé.
-- Altrimenti è la categoria del fondo che rappresenta: `PrimaryInvestorType` di PitchBook,
+Si legge al taglio, mai dalle scelte (D1, D1b):
+
+- "Angel (individual)" se la persona non ha un fondo al taglio (il fondo del suo ultimo round con un
+  fondo prima del taglio).
+- Altrimenti è la categoria di quel fondo: `PrimaryInvestorType` di PitchBook,
   raggruppato da `investor_categories` in `config/rules.yaml`. Per esempio Corporate Venture
   Capital diventa Venture Capital, Family Office diventa Private Equity.
 - È il tipo del fondo oggi, cioè uno snapshot: cambia raramente, ma non è datato.
@@ -105,8 +108,8 @@ qualunque tipo.
 
 | Modello | Numeriche | Categoriche |
 |---|---|---|
-| MoE (gate) | `n_person`, `n_org`, `n_network`, `org_size` in log(1+x); `years_since_last`; indicatore 0/1 di mancante per `org_size` e `years_since_last` (il mancante vale 0); tutte standardizzate sull'addestramento. **Non usa** `n_past_rounds` né `org_median_round_amount`. | one-hot: una colonna 0/1 per categoria vista in addestramento; `null` è una categoria a sé; una categoria mai vista vale tutti zeri |
-| LightGBM | tutte e 7, grezze (i mancanti restano mancanti) | categoriche native di LightGBM: codici interi del vocabolario dell'addestramento, gli alberi raggruppano le categorie da soli; null o mai vista = mancante |
+| MoE (gate) | `n_person`, `n_org`, `n_network`, `org_size` in log(1+x); `years_since_last`; indicatore 0/1 di mancante per `org_size` e `years_since_last` (il mancante vale 0); `org_median_round_amount` in log(1+x) con il suo indicatore di mancante; tutte standardizzate sull'addestramento. Lo stesso gate è quello del NeuralMoE, e Attention riceve le stesse caratteristiche nella riga della persona. **Non usa** `n_past_rounds` (gli stessi round di `n_person`). | one-hot: una colonna 0/1 per categoria vista in addestramento; `null` è una categoria a sé; una categoria mai vista vale tutti zeri |
+| LightGBM | tutte tranne `n_past_rounds`, grezze (i mancanti restano mancanti); in più gli attributi del candidato da soli (`cand_*`: settore, stadio, paese, percorso come categorie; importo, età, team, stadio come numero) e `prior_network`, con gli stessi valori che i transformer leggono come celle (`features/candidate.py`) | categoriche native di LightGBM: codici interi del vocabolario dell'addestramento, gli alberi raggruppano le categorie da soli; null o mai vista = mancante |
 
 Nel MoE il gate dà a ogni fonte un logit `W x + b`, quindi ogni categoria ha un peso proprio
 verso ogni fonte. Una fonte con la storia vuota (dimensione 0) è mascherata: per quell'evento
@@ -122,8 +125,8 @@ default è il one-hot.
 
 ## B. Attributi del candidato
 
-I candidati di un evento sono i round VC del trimestre della scelta: il round scelto più 499
-negativi uniformi. Ogni round ha sette attributi, tutti categorici (`round_attributes`):
+I candidati di un evento sono i round VC del trimestre: le scelte della persona più tutti gli altri
+(in valutazione) o 499 negativi uniformi (in addestramento e nella ricerca degli iperparametri). Ogni round ha sette attributi, tutti categorici (`round_attributes`):
 cinque del round e due della startup (tabella `startups`). L'elenco è in
 `features.match.attributes`.
 
@@ -243,16 +246,19 @@ candidati dell'evento: la fonte non distingue nessun candidato.
 - Ogni round conserva il suo peso totale; ai bordi (1 e 10) il kernel si rinormalizza.
 - "na" è un valore a sé e non si distribuisce.
 
-**Decadimento** (`features.match.decays`, oggi `[0.0, 0.5]`).
+**Decadimento** (`features.match.decays`, oggi `[0.0]`: nessun decadimento).
 
 - Con un decadimento λ > 0 ogni round della storia pesa `exp(−λ · anni prima del taglio)`.
 - I pesi sono riscalati a media 1 nell'evento, quindi `n_s` resta il numero di round.
 - La colonna si chiama `match_<fonte>_<attributo>_d<λ>`.
+- Tolto il decadimento 0,5: con tutto il passato (al più 128 round per fonte) le sue colonne correlavano
+  0,81–0,98 (Spearman) con quelle senza, e LightGBM su W1 validazione non cambiava (MRR −0,000
+  [−0,004; 0,003], AUC +0,002).
 
 **Mercato.** `match_market_<attributo> = log m(v)`: la popolarità del valore negli ultimi
 12 mesi. A ogni valore si aggiunge un minimo (1e-4), così nessuna quota è zero.
 
-Totale: 7 attributi × 3 fonti × 2 decadimenti + 7 del mercato = **49 colonne**, tutte float32,
+Totale: 7 attributi × 3 fonti + 7 del mercato = **28 colonne**, tutte float32,
 senza mancanti (un valore assente dalla griglia del mercato è un errore).
 
 ### C.3 Distribuzioni
@@ -300,9 +306,8 @@ gate e in LightGBM, la sua dimensione di storia.
 1. **Fondo e rete spesso non dicono niente.** In mediana la rete ha 0 round in storia e il
    fondo 1. Una storia vuota dà la colonna costante `log(1/K)`, e infatti le mediane di fondo
    e rete coincidono con `log(1/K)`. Il gate maschera le fonti vuote.
-2. **Decadimento quasi ininfluente.** Con storie di 3 anni, le colonne con decadimento 0,5
-   hanno le stesse statistiche di quelle senza, con correlazione 0,98–0,99. Sono 21 colonne
-   quasi ridondanti.
+2. **Decadimento quasi ininfluente** (per questo tolto). Con storie di 3 anni, le colonne con
+   decadimento 0,5 avevano le stesse statistiche di quelle senza, con correlazione 0,98–0,99.
 3. **Documentazione.** Gli importi non noti (`size: na`) sono il 18% dei candidati ma l'8,4%
    dei round scelti; i round Angel il 10,5% contro il 5,7%; i team di una persona l'11,2%
    contro il 6,4%. I round scelti sono quelli di cui PitchBook conosce gli investitori, e sono

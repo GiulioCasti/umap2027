@@ -5,7 +5,7 @@ import pytest
 from pipeline import evaluation as V
 from pipeline import events as E
 from pipeline.experiments import make_model
-from pipeline.models.tokens import ROUND_NUMERIC, TOKEN_SOURCES, padded, ple, prior_investors
+from pipeline.models.tokens import ROUND_NUMERIC, TOKEN_SOURCES, ple
 from synthetic import RANDOM_PIPELINE, make_random_tables
 
 
@@ -23,36 +23,6 @@ def small():
     return make_model("Attention", {}, RANDOM_PIPELINE)
 
 
-def test_padded():
-    out = padded(pl.Series([[3, 4], [], None, [5]]), 3)
-    assert out.tolist() == [[3, 4, 0], [0, 0, 0], [0, 0, 0], [5, 0, 0]]
-
-
-def test_prior_investors_only_before_cut(t):
-    r = t["rounds"].sort("date")
-    company = r.group_by("company_id").len().filter(pl.col("len") >= 2)["company_id"][0]
-    rounds = r.filter(pl.col("company_id") == company)
-    last = rounds.row(-1, named=True)
-    cut = last["date"]
-    codes = (
-        t["org_rounds"]
-        .select("org_id")
-        .unique()
-        .with_row_index("code", offset=2)
-        .select("org_id", pl.col("code").cast(pl.Int32))
-    )
-    got = prior_investors(pl.DataFrame({"row": [0], "round_id": [last["round_id"]], "cut": [cut]}), t, codes)
-    before = rounds.filter(pl.col("date") < cut)["round_id"]
-    want = (
-        t["org_rounds"]
-        .filter(pl.col("round_id").is_in(before.implode()))
-        .join(codes, on="org_id")["code"]
-        .unique()
-        .sort()
-    )
-    assert (got["inv"][0].to_list() if got.height else []) == want.to_list()
-
-
 def test_validate_scores_every_event(d):
     pos = V.validate(small(), d, "W1")
     assert set(pos["event_id"]) == set(d[("W1", "val")].events["event_id"]) and pos["position"].min() >= 1
@@ -63,7 +33,7 @@ def test_ablation_drops_tokens(d):
     m.fit(d[("W1", "train")], None, ("person", "market"))
     b = next(d[("W1", "val")].batches())
     x = m.tok.encode(b.for_scoring(), m.active, with_label=False)
-    assert x["H_mask"].shape[1] == m.max_len["person"]
+    assert x["H_mask"].shape[1] == m.tok.max_len["person"]
     assert set(np.unique(x["H_src"][x["H_mask"]])) <= {TOKEN_SOURCES.index("person")}
     assert m.score(b.for_scoring()).height == b.candidates.height
 
@@ -75,9 +45,12 @@ def test_without_market_zeroes_its_columns(d):
     assert not x["C_mkt"].any()
 
 
-def test_history_years_limits_tokens(d):
-    m = small()
-    m.history_years = 1
+def test_history_years_limits_tokens(t):
+    from pipeline.config import apply_override
+
+    p = apply_override(RANDOM_PIPELINE, {"features": {"history": {"years": 1}}})
+    d = V.build_choice_data(E.build_events(t, p), t, p)
+    m = make_model("Attention", {}, p)
     m.fit(d[("W1", "train")], None)
     b = next(d[("W1", "val")].batches())
     x = m.tok.encode(b.for_scoring(), m.active, with_label=False)
@@ -108,37 +81,69 @@ def test_ple():
     assert e.tolist() == [[0.0, 0.0], [0.5, 0.0], [1.0, 0.5], [1.0, 1.0]]
 
 
-def test_candidate_has_no_lead_or_years_cell(d):
+def test_candidate_has_no_years_cell(d):
     m = small()
     m.fit(d[("W1", "train")], None)
     x = m.tok.encode(next(d[("W1", "val")].batches()).for_scoring(), m.active, with_label=False)
     on = x["C_mask"]
-    assert (x["C_cat"][..., 4][on] == 0).all()
     assert not x["C_num_on"][..., ROUND_NUMERIC.index("years_before")][on].any()
     assert x["C_num_on"][..., ROUND_NUMERIC.index("amount")][on].all()
 
 
-def test_investor_order_leads_then_most_active(d, t):
-    import copy
+def test_same_inputs_as_neural_moe(d):
+    """B and the NeuralMoE read the same arrays: only the architecture differs."""
+    a, n = small(), make_model("NeuralMoE", {}, RANDOM_PIPELINE)
+    for m in (a, n):
+        m.fit(d[("W1", "train")], None)
+    b = next(d[("W1", "val")].batches()).for_scoring()
+    xa = a.tok.encode(b, a.active, with_label=False)
+    xn = n.tok.encode(b, n.sources, with_label=False)
+    assert set(xa) == set(xn) and not [k for k in xa if k.endswith("_inv")]
+    for k in xa:
+        if k[:2] in ("H_", "C_", "U_"):
+            assert np.array_equal(xa[k], xn[k], equal_nan=True), k
+    assert a.tok.edges.keys() == n.tok.edges.keys()
 
-    from pipeline.models.tokens import RoundTokenizer
 
-    train = copy.copy(d[("W1", "train")])
-    last = train.events["cut"].max()
-    n = t["org_rounds"].filter(pl.col("date") < last).group_by("org_id").agg(pl.col("round_id").n_unique().alias("n"))
-    rare = n.sort(["n", "org_id"]).row(0, named=True)["org_id"]  # the least active org leads all its rounds
-    org_rounds = t["org_rounds"].with_columns((pl.col("org_id") == rare).alias("is_lead"))
-    train.tables = {**t, "org_rounds": org_rounds}
-    tok = RoundTokenizer({"person": 4, "org": 4, "network": 4}, max_investors=2, min_investor_rounds=1)
-    tok.learn(train)
-    codes = tok.investor_codes.join(n, on="org_id").sort("code")
-    assert codes["n"].is_sorted(descending=True)  # code 2 = the org with most rounds
-    coded = org_rounds.join(tok.investor_codes, on="org_id")
-    rare_code = coded.filter(pl.col("org_id") == rare)["code"][0]
-    checked = 0
-    for r in tok.round_investors.iter_rows(named=True):
-        x = coded.filter(pl.col("round_id") == r["round_id"])
-        want = sorted(x["code"].to_list(), key=lambda c: (c != rare_code, c))[:2]
-        assert r["inv"] == want
-        checked += x.height > 2 and rare_code in x["code"].to_list()
-    assert checked  # some round with more orgs than kept, the lead among them
+def test_candidates_do_not_look_at_each_other(d):
+    import torch
+
+    m = small()
+    m.fit(d[("W1", "train")], None)
+    t = m.tok.encode(next(d[("W1", "val")].batches()).for_scoring(), m.active, with_label=False)
+    b = m._batch(t, np.arange(len(t["C_mask"])))
+    other = dict(b, C_num=b["C_num"].clone())
+    other["C_num"][:, 0] += 5.0
+    m.net.eval()
+    with torch.no_grad():
+        s, z = m.net(b), m.net(other)
+    on = b["C_mask"][:, 1:]
+    assert torch.allclose(s[:, 1:][on], z[:, 1:][on], atol=1e-5)
+
+
+def test_without_network_no_prior_network(d):
+    m = small()
+    m.fit(d[("W1", "train")], None, ("person", "org", "market"))
+    x = m.tok.encode(next(d[("W1", "val")].batches()).for_scoring(), m.active, with_label=False)
+    assert not x["C_prior_network"].any()
+
+
+def test_one_example_per_chosen_round(d):
+    """Training: each chosen round is a positive alone, the event's other chosen rounds are not candidates."""
+    import torch
+
+    from pipeline.models.tokens import alone, chosen_pairs
+
+    m = small()
+    m.fit(d[("W1", "train")], None)
+    t = m.tok.stack([m.tok.encode(b, m.active, with_label=True) for b in d[("W1", "train")].sampled_batches()])
+    E, P = chosen_pairs(t)
+    assert len(E) == int(t["C_chosen"].sum())
+    multi = np.flatnonzero(t["C_chosen"].sum(1) > 1)
+    assert len(multi)  # the synthetic data has events with more than one chosen round
+    e = multi[0]
+    ps = np.flatnonzero(t["C_chosen"][e])
+    b = m._batch(t, np.array([e]), np.array([ps[0]]))
+    assert b["C_mask"][0, ps[0]] and not b["C_mask"][0, ps[1:]].any()
+    assert int(b["C_mask"][0].sum()) == int(t["C_mask"][e].sum()) - (len(ps) - 1)
+    assert torch.equal(alone(b, torch.tensor([ps[0]]))["C_mask"], b["C_mask"])

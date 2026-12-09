@@ -5,7 +5,7 @@ from pipeline import evaluation as V
 from pipeline import events as E
 from pipeline.features.event import EVENT_CATEGORICAL, event_features
 from pipeline.models.baselines import RandomRanker
-from pipeline.models.lgbm import LambdaRank
+from pipeline.models.lgbm import CATEGORICAL, LambdaRank
 from synthetic import RANDOM_PIPELINE, make_random_tables
 
 
@@ -39,7 +39,7 @@ def test_lgbm_ablation_drops_columns(d):
     m = small()
     m.fit(d[("W1", "train")], None, ("person", "market"))
     assert m.feature_names and not [c for c in m.feature_names if "_org" in c or "_network" in c]
-    assert set(m.importance_by_source()) <= {"person", "market", "event"}
+    assert set(m.importance_by_source()) <= {"person", "market", "candidate", "event"}
 
 
 def test_lgbm_beats_random(d):
@@ -77,7 +77,7 @@ def test_lgbm_frame_is_float32(d):
     m = small()
     b = next(d[("W1", "val")].batches())
     f = m._frame(b)
-    numeric = [c for c in f.columns if c not in ("event_id", "round_id", *EVENT_CATEGORICAL)]
+    numeric = [c for c in f.columns if c not in ("event_id", "round_id", *CATEGORICAL)]
     assert numeric and all(f.schema[c] == pl.Float32 for c in numeric)
 
 
@@ -92,3 +92,28 @@ def test_frequency_encoding(d):
     m = small(encoding="frequency")
     m.fit(d[("W1", "train")], None)
     assert m.score(d[("W1", "val")].for_scoring()).height == d[("W1", "val")].candidates.height
+
+
+def test_lgbm_sees_the_candidate_as_the_transformers_do(d):
+    """The candidate's own columns and prior_network: the values of pipeline.features.candidate, the same the
+    transformers read as cells; no prior_network without the network."""
+    from pipeline.features.candidate import prior_network, round_cells
+
+    m = small()
+    m.fit(d[("W1", "train")], None)
+    b = next(d[("W1", "val")].batches()).for_scoring()
+    f = m._frame(b)
+    cells = round_cells(b.tables, b.pipeline)
+    j = f.select("round_id", "cand_amount", "cand_stage_rank", "cand_country").join(cells, on="round_id")
+    assert j.height == f.height
+    assert j.select((pl.col("cand_amount").eq_missing(pl.col("amount").cast(pl.Float32))).all()).item()
+    assert j.select((pl.col("cand_stage_rank").eq_missing(pl.col("stage_rank").cast(pl.Float32))).all()).item()
+    assert (j["cand_country"] == j["country"]).all()
+    c = b.candidates.select("event_id", "round_id").join(b.events.select("event_id", "cut"), on="event_id")
+    want = c.with_columns(pl.Series("p", prior_network(c, b.tables, b.histories)))
+    got = f.select("event_id", "round_id", "prior_network").join(want, on=["event_id", "round_id"])
+    assert (got["prior_network"] == got["p"]).all()
+    assert {f"cand_{x}" for x in ("sector", "stage", "country", "path")} <= set(m.feature_names)
+    no_net = small()
+    no_net.fit(d[("W1", "train")], None, ("person", "org", "market"))
+    assert "prior_network" not in no_net._frame(b).columns and "prior_network" not in no_net.feature_names

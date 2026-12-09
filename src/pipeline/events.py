@@ -1,11 +1,19 @@
 """Step 2: the choices to predict (events) and their split.
 
-An event is a **new** investment of a person in a company: neither the person nor
+A **choice** is a new investment of a person in a company: neither the person nor
 the entity they represent had invested in that company before the round's date.
-Every event carries ``cut``, the date before which everything a model sees must
-fall (``date < cut``): the first day of the choice's quarter, for every split. The
-candidates are the rounds of that quarter, so none of them is in a history, and
-``cut`` does not reveal the day of the choice.
+An **event** is a person in a quarter with at least one choice: every choice of the
+quarter is a positive of the same list, against the same negatives. Every event
+carries ``cut``, the date before which everything a model sees must fall (``date <
+cut``): the first day of the quarter, for every split. The candidates are the rounds
+of that quarter, so none of them is in a history, and ``cut`` does not reveal the
+day of a choice.
+
+The choices are the answer: they stay in the column ``choices`` (round, company,
+date, the entity the person represented, its org, whether as an angel), which a
+model never sees (:meth:`pipeline.models.base.ChoiceData.for_scoring`); in which
+capacity the person chose (angel or fund) is a group of the analysis only.
+:func:`chosen` gives one row per choice.
 
 There is no cut at the date of the choice: ``cut`` would equal the chosen round's
 date (the rounds of that day are ~40 of ~3,000 candidates), and the rounds of the
@@ -14,8 +22,8 @@ quarter before it would be in the histories while the chosen one never is.
 Follow-on is decided on the event's own date, whatever the cut: it defines which
 choices are new, it is not information handed to a model.
 
-:func:`movers` marks the events where the person invests for an org they never invested
-with (for the mover test of the analysis; not a column of ``events``).
+:func:`movers` marks the choices made for an org the person never invested with (the mover
+test of the analysis; not a column of ``events``).
 """
 
 from __future__ import annotations
@@ -29,20 +37,25 @@ from pipeline.histories import represented_org
 
 S, D, I, B = pl.String, pl.Date, pl.Int64, pl.Boolean
 
+#: One choice (a positive): the chosen round, its company and date, the entity the person represented, its org
+#: (null for an angel round), whether as an angel.
+CHOICE_SCHEMA: dict[str, pl.DataType] = {
+    "round_id": S,
+    "company_id": S,
+    "t": D,
+    "entity_id": S,
+    "org_id": S,
+    "is_angel": B,
+}
 EVENTS_SCHEMA: dict[str, pl.DataType] = {
     "event_id": S,
     "window": S,
     "split": S,
     "person_id": S,
-    "round_id": S,
-    "company_id": S,
-    "t": D,
     "cut": D,
     "quarter": S,
-    "entity_id": S,
-    "org_id": S,
-    "is_angel": B,
     "n_history": I,
+    "choices": pl.List(pl.Struct(CHOICE_SCHEMA)),
 }
 SPLITS = ("train", "val", "test")
 
@@ -121,34 +134,43 @@ def count_history(rows: pl.DataFrame, person_rounds: pl.DataFrame, years: int | 
 
 
 def select_events(rows: pl.DataFrame, pipeline: dict[str, Any]) -> pl.DataFrame:
-    """The rows of :func:`assign_windows` with ``n_history`` that are events, as
-    :data:`EVENTS_SCHEMA`, checked by :func:`check_events`.
+    """The rows of :func:`assign_windows` with ``n_history`` that are choices, gathered into events (person,
+    quarter: ``event_id`` = window|person|quarter), as :data:`EVENTS_SCHEMA`, checked by :func:`check_events`.
 
     At least ``min_history`` rounds of the person before the cut; with
     ``exclude_jan1_rounds`` the rounds whose date is 1 January or repaired are not
-    events (they stay in the histories).
+    choices (they stay in the histories).
     """
     opts = pipeline["events"]
     ev = rows.filter(pl.col("n_history") >= opts["min_history"])
     if opts["exclude_jan1_rounds"]:
         ev = ev.filter(pl.col("date_quality") == "declared")
-    ev = ev.select(
-        pl.format("{}|{}|{}", "window", "person_id", "round_id").alias("event_id"),
-        "window",
-        "split",
-        "person_id",
-        "round_id",
-        "company_id",
-        pl.col("date").alias("t"),
-        "cut",
-        "quarter",
-        "entity_id",
-        "org_id",
-        "is_angel",
-        "n_history",
-    ).sort("window", "split", "t", "event_id")
+    choice = pl.struct("round_id", "company_id", pl.col("date").alias("t"), "entity_id", "org_id", "is_angel").sort_by(
+        "date", "round_id"
+    )
+    ev = (
+        ev.group_by("window", "split", "person_id", "quarter", "cut")
+        .agg(pl.col("n_history").first(), choice.alias("choices"))
+        .select(
+            pl.format("{}|{}|{}", "window", "person_id", "quarter").alias("event_id"),
+            "window",
+            "split",
+            "person_id",
+            "cut",
+            "quarter",
+            "n_history",
+            "choices",
+        )
+        .sort("window", "split", "cut", "event_id")
+    )
     check_events(ev)
     return ev
+
+
+def chosen(events: pl.DataFrame) -> pl.DataFrame:
+    """One row per choice: ``event_id``, ``person_id``, ``cut``, ``quarter`` and :data:`CHOICE_SCHEMA`. Reads the
+    answer: for the candidates, the checks and the analysis."""
+    return events.select("event_id", "person_id", "cut", "quarter", "choices").explode("choices").unnest("choices")
 
 
 def build_events(tables: dict[str, pl.DataFrame], pipeline: dict[str, Any]) -> pl.DataFrame:
@@ -161,7 +183,7 @@ def build_events(tables: dict[str, pl.DataFrame], pipeline: dict[str, Any]) -> p
 
 
 def check_events(events: pl.DataFrame) -> None:
-    """Types, unique ids, known splits, and the cut at the start of the choice's quarter.
+    """Types, unique ids, known splits, at least one choice, and the cut at the start of every choice's quarter.
 
     :raises ValueError: On any violation.
     """
@@ -172,12 +194,14 @@ def check_events(events: pl.DataFrame) -> None:
     ]
     if errors:
         raise ValueError("events: " + "; ".join(errors))
+    c = chosen(events)
     checks = {
         "duplicated event_id": events["event_id"].is_duplicated().sum(),
         "unknown split": (~events["split"].is_in(SPLITS)).sum(),
-        "cut after t": (events["cut"] > events["t"]).sum(),
-        "cut not the start of the quarter": (events["cut"] != events["t"].dt.truncate("1q")).sum(),
-        "angel event with an org_id": events.filter(pl.col("is_angel") & pl.col("org_id").is_not_null()).height,
+        "event without choices": (events["choices"].list.len() == 0).sum(),
+        "cut after t": (c["cut"] > c["t"]).sum(),
+        "cut not the start of the quarter": (c["cut"] != c["t"].dt.truncate("1q")).sum(),
+        "angel choice with an org_id": c.filter(pl.col("is_angel") & pl.col("org_id").is_not_null()).height,
     }
     bad = {k: v for k, v in checks.items() if v}
     if bad:
@@ -196,73 +220,91 @@ def history_band(col: str = "n_history") -> pl.Expr:
     return expr.cast(pl.Enum([b[2] for b in HISTORY_BANDS])).alias("history_band")
 
 
-def with_investor_type(events: pl.DataFrame, orgs: pl.DataFrame) -> pl.DataFrame:
-    """Add ``investor_type``: "Angel (individual)" for an angel event, else the org's category
-    (where "Angel" means an angel group or network, an org)."""
+def with_investor_type(events: pl.DataFrame, tables: dict[str, pl.DataFrame], pipeline: dict[str, Any]) -> pl.DataFrame:
+    """Add ``investor_type`` at the cut: the category of the person's org at the cut
+    (:func:`pipeline.histories.represented_org`), "Angel (individual)" when there is none (where "Angel" as a
+    category means an angel group or network, an org). Never read from the chosen rounds."""
+    org = represented_org(events, tables, pipeline)
+    cats = tables["orgs"].select(pl.col("org_id").alias("_org"), "org_category")
     return (
-        events.join(orgs.select("org_id", "org_category"), on="org_id", how="left")
+        events.with_columns(org.alias("_org"))
+        .join(cats, on="_org", how="left", maintain_order="left")
         .with_columns(
-            pl.when(pl.col("is_angel"))
+            pl.when(pl.col("_org").is_null())
             .then(pl.lit("Angel (individual)"))
             .otherwise(pl.col("org_category"))
             .alias("investor_type")
         )
-        .drop("org_category")
+        .drop("_org", "org_category")
     )
+
+
+#: The kinds of a choice for the mover test (:func:`movers`).
+MOVER_KINDS = ("mover", "twin", "stayer", "other")
 
 
 def movers(events: pl.DataFrame, tables: dict[str, pl.DataFrame], pipeline: dict[str, Any]) -> pl.DataFrame:
-    """Which events are a person's first choice for an org they never invested with: for
-    analysis only (not a column of ``events``, which the models see).
+    """The kind of each choice for the mover test: for the analysis only (it reads the answer).
 
-    A mover is not an angel, has an org at the cut (:func:`pipeline.histories.represented_org`), no round with
-    it before the cut, and a round with another org inside the person's history window
-    (``histories.history_years`` years before the cut; null = all the past).
+    - ``stayer``: made for the person's org at the cut (:func:`pipeline.histories.represented_org`);
+    - ``mover``: made for another org, with which the person never invested before the cut, by a person with
+      an org at the cut;
+    - ``twin``: a mover whose new org joined at least ``events.twin_share`` of the rounds of the org at the cut
+      in the ``histories.history_years`` years before the cut (two funds of one manager: not a real move);
+    - ``other``: an angel choice, a choice for another org already used, or a person without an org at the cut.
 
-    :return: ``event_id``, ``is_mover``, ``prev_org_id`` (the org of the latest such round,
-        ties to the smallest id), ``prev_shared`` (share of ``prev_org_id``'s rounds in the
-        same window that the new org also joined: high for twin funds of one manager; null
-        when ``prev_org_id`` has no round there), in the order of ``events``.
+    :return: ``event_id``, ``round_id``, ``kind``, ``prev_org_id`` (the org at the cut), ``prev_shared`` (the
+        share above; null for an angel choice and when the org at the cut has no round in the window), one row
+        per choice.
     """
     years = pipeline["histories"]["history_years"]
-    keyed = (
-        events.select("event_id", "person_id", "cut", "is_angel")
-        .with_columns(represented_org(events, tables, pipeline).alias("_org"))
-        .with_columns(  # an angel is never a mover, even when org_at_t: affiliation gives it an org
-            pl.when(~pl.col("is_angel")).then(pl.col("_org")).alias("_org")
-        )
-        .drop("is_angel")
-        .with_row_index("_row")
+    c = chosen(events).join(
+        events.select("event_id").with_columns(represented_org(events, tables, pipeline).alias("prev_org_id")),
+        on="event_id",
+        how="left",
+    )
+    used = (
+        c.select("event_id", "round_id", "person_id", "cut", "org_id")
+        .drop_nulls("org_id")
+        .join(tables["person_rounds"].select("person_id", pl.col("org_id"), pl.col("date")), on=["person_id", "org_id"])
+        .filter(pl.col("date") < pl.col("cut"))
+        .select("event_id", "round_id")
+        .unique()
+        .with_columns(pl.lit(True).alias("_used"))
     )
     start = pl.col("cut").dt.offset_by(f"-{int(years)}y") if years is not None else pl.lit(None, dtype=pl.Date)
     in_window = (pl.col("date") < pl.col("cut")) & (start.is_null() | (pl.col("date") >= start))
-    past = (
-        keyed.drop_nulls("_org")
-        .join(tables["person_rounds"].select("person_id", "date", "org_id").drop_nulls("org_id"), on="person_id")
-        .filter(pl.col("date") < pl.col("cut"))
-    )
-    stayed = past.filter(pl.col("org_id") == pl.col("_org"))["_row"].unique()
-    prev = (
-        past.filter(in_window, pl.col("org_id") != pl.col("_org"), ~pl.col("_row").is_in(stayed.implode()))
-        .sort("_row", "date", "org_id", descending=[False, True, False])
-        .unique("_row", keep="first")
-        .select("_row", "cut", "_org", pl.col("org_id").alias("prev_org_id"))
-    )
     org_rounds = tables["org_rounds"].select("org_id", "round_id", "date")
     shared = (
-        prev.join(org_rounds, left_on="prev_org_id", right_on="org_id")
+        c.select("event_id", "round_id", "cut", "org_id", "prev_org_id")
+        .drop_nulls(["prev_org_id", "org_id"])
+        .join(org_rounds.rename({"org_id": "prev_org_id", "round_id": "_r"}), on="prev_org_id")
         .filter(in_window)
         .join(
-            org_rounds.select(pl.col("org_id").alias("_org"), "round_id", pl.lit(True).alias("_both")),
-            on=["_org", "round_id"],
+            org_rounds.select(pl.col("org_id"), pl.col("round_id").alias("_r"), pl.lit(True).alias("_both")),
+            on=["org_id", "_r"],
             how="left",
         )
-        .group_by("_row")
+        .group_by("event_id", "round_id")
         .agg(pl.col("_both").fill_null(False).mean().alias("prev_shared"))
     )
+    new_org = pl.col("org_id").is_not_null() & pl.col("prev_org_id").is_not_null() & pl.col("_used").is_null()
+    new_org = new_org & (pl.col("org_id") != pl.col("prev_org_id"))
+    twin = new_org & (pl.col("prev_shared") >= pipeline["events"]["twin_share"]).fill_null(False)
+    kind = (
+        pl.when(pl.col("org_id").is_not_null() & (pl.col("org_id") == pl.col("prev_org_id")))
+        .then(pl.lit("stayer"))
+        .when(twin)
+        .then(pl.lit("twin"))
+        .when(new_org)
+        .then(pl.lit("mover"))
+        .otherwise(pl.lit("other"))
+    )
     return (
-        keyed.join(prev.select("_row", "prev_org_id"), on="_row", how="left")
-        .join(shared, on="_row", how="left")
-        .sort("_row")
-        .select("event_id", pl.col("prev_org_id").is_not_null().alias("is_mover"), "prev_org_id", "prev_shared")
+        c.join(used, on=["event_id", "round_id"], how="left")
+        .join(shared, on=["event_id", "round_id"], how="left")
+        .select(
+            "event_id", "round_id", kind.cast(pl.Enum(list(MOVER_KINDS))).alias("kind"), "prev_org_id", "prev_shared"
+        )
+        .sort("event_id", "round_id")
     )

@@ -43,13 +43,14 @@ def test_the_lists_of_runs():
     ]
     exp = X.experiment_runs(RANDOM_PIPELINE, "val")
     names = [X.name(r) for r in exp]
-    assert names[:3] == ["random", "LightGBM", "LightGBM without person"] and "MoE without market" in names
-    assert len(exp) == 1 + 4 * 5 and all(r["settings"] == {} for r in exp)  # experiments use the params
+    assert names[:3] == ["random", "LightGBM", "LightGBM without person"] and "NeuralMoE without market" in names
+    assert (
+        len(exp) == 1 + 3 * 5 and "MoE" not in names and all(r["settings"] == {} for r in exp)
+    )  # experiments use the params
     no_abl = apply_override(RANDOM_PIPELINE, {"sweeps": {"experiments": {"ablations": False}}})
     assert [X.name(r) for r in X.experiment_runs(no_abl, "test")] == [
         "random",
         "LightGBM",
-        "MoE",
         "NeuralMoE",
         "Attention",
     ]
@@ -68,7 +69,9 @@ def test_execute_saves_positions_and_summary(setup, tmp_path):
     assert (tmp_path / "val" / "W1" / "LightGBM_without_person" / "config.yaml").exists()
     s = pl.read_csv(tmp_path / "val" / "summary.csv")
     assert s["model"].to_list() == ["random", "LightGBM", "LightGBM without person"]
-    assert all(n == d[("W1", "val")].events.height and "seconds" in e for n, e in got)
+    assert all(n == d[("W1", "val")].events["choices"].list.len().sum() and "seconds" in e for n, e in got)
+    s = pl.read_csv(tmp_path / "search" / "summary.csv")
+    assert s["evaluation"].to_list() == ["4 negatives"]  # the search samples sweeps.search.n_negatives
     X.execute(X.experiment_runs(RANDOM_PIPELINE)[0], d, t, RANDOM_PIPELINE, tmp_path)  # rerun: replaced, not doubled
     assert pl.read_csv(tmp_path / "val" / "summary.csv").height == 3
     assert X.best(tmp_path, "LightGBM") == {"n_estimators": 5, "num_leaves": 7}
@@ -79,13 +82,13 @@ def test_execute_test_stage(setup, tmp_path):
     extras = []
     rows = X.execute(X.experiment_runs(RANDOM_PIPELINE, "test")[0], d, t, RANDOM_PIPELINE, tmp_path,
                      log=lambda pos, m, data, extra: extras.append(extra))  # fmt: skip
-    assert [r["evaluation"] for r in rows] == ["500 candidates", "all candidates"]
-    assert "all candidates/MRR mean" in extras[0] and (tmp_path / "test" / "W1" / "random").exists()
+    assert [r["evaluation"] for r in rows] == ["8 negatives"]  # candidates.eval_sampler of the tests
+    assert "seconds" in extras[0] and (tmp_path / "test" / "W1" / "random").exists()
 
 
 def test_sweeps_hand_back_the_runs():
     exp = X.experiment_sweep(RANDOM_PIPELINE, "val", "main")
-    assert exp["method"] == "grid" and len(exp["parameters"]["run"]["values"]) == 21
+    assert exp["method"] == "grid" and len(exp["parameters"]["run"]["values"]) == 16
     config = {k: v.get("value") for k, v in exp["parameters"].items() if "value" in v}
     for value, run in zip(exp["parameters"]["run"]["values"], X.experiment_runs(RANDOM_PIPELINE), strict=True):
         assert X.run_from_sweep({**config, "run": value}, RANDOM_PIPELINE) == run

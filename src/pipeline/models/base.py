@@ -2,9 +2,9 @@
 
 A model gets :class:`ChoiceData` objects and never reads a raw table. Candidates
 are built **one quarter at a time** (:meth:`ChoiceData.batches`): all the test
-candidates of a window together would not fit in memory. Each event keeps its chosen
-round and the uniform sample of ``candidates.eval_sampler`` (499 others by default),
-the same for every model. A training set can ask for the candidates of
+candidates of a window together would not fit in memory. Each event (a person in a quarter)
+keeps its chosen rounds and the uniform sample of ``candidates.eval_sampler`` (all the others by
+default), the same for every model. A training set can ask for the candidates of
 ``candidates.train_sampler`` (:meth:`ChoiceData.sampled_batches`, :meth:`ChoiceData.sampled`).
 
 Ablations are the ``active_sources`` passed to :meth:`Ranker.fit`, the same for
@@ -22,10 +22,10 @@ from pipeline import candidates as C
 from pipeline.histories import SOURCES, Histories
 
 SCORE_COLUMNS = ["event_id", "round_id", "score"]
-#: What a model must not see when it scores: the answer and what is defined from it.
-#: The answer, or what gives it away: hidden from :meth:`Ranker.score`. ``t`` is the chosen
-#: round's date (the rounds of the same day are a few dozen of ~3,000 candidates).
-LABEL_COLUMNS = {"events": ["round_id", "company_id", "t"], "candidates": ["is_chosen", "is_hard", "in_mandate"]}
+#: The answer, or what gives it away: hidden from :meth:`Ranker.score`. ``choices`` holds the chosen rounds, their
+#: dates (the rounds of the same day are a few dozen of ~3,000 candidates), the entity the person represented
+#: and whether as an angel.
+LABEL_COLUMNS = {"events": ["choices"], "candidates": ["is_chosen"]}
 
 
 class ChoiceData:
@@ -59,7 +59,7 @@ class ChoiceData:
 
     @property
     def candidates(self) -> pl.DataFrame:
-        """``event_id``, ``round_id``, ``is_chosen``, ``is_hard``, ``in_mandate`` (all quarters: large for test sets)."""
+        """``event_id``, ``round_id``, ``is_chosen`` (all quarters: large for test sets)."""
         if self._candidates is None:
             self._candidates = pl.concat([b.candidates for b in self.batches()])
         return self._candidates

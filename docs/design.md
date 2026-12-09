@@ -94,11 +94,17 @@ tabelle: si calcolano un trimestre o un blocco di eventi alla volta.
 
 ### 2. Eventi e split (`events.py`)
 
-- Evento = nuovo investimento persona → azienda: né la persona né l'entità che rappresenta
+- Scelta = nuovo investimento persona → azienda: né la persona né l'entità che rappresenta
   avevano investito prima nell'azienda (il follow-on del fondo si legge da `org_rounds`).
-- **`cut`** = 1° giorno del trimestre della scelta, in ogni split. Non si taglia alla data della
-  scelta: rivelerebbe il giorno del round scelto e metterebbe nelle storie i candidati del
-  trimestre già avvenuti, mentre il round scelto non ci sarebbe mai.
+- **Evento = una persona in un trimestre** con almeno una scelta (`event_id` = finestra|persona|
+  trimestre): tutte le scelte del trimestre sono positivi della stessa lista, contro gli stessi
+  negativi (il 12–14% degli eventi ne ha più di una). Le scelte sono la risposta: stanno nella
+  colonna `choices` (round, azienda, data, entità rappresentata, il suo fondo, se da angel), che un
+  modello non vede mai (`for_scoring`); `events.chosen` dà una riga per scelta. La veste (angel o
+  fondo) non è un ingresso: è un gruppo d'analisi a posteriori.
+- **`cut`** = 1° giorno del trimestre, in ogni split. Non si taglia alla data della scelta:
+  rivelerebbe il giorno del round scelto e metterebbe nelle storie i candidati del trimestre già
+  avvenuti, mentre il round scelto non ci sarebbe mai.
 - Finestre: W1 = 2022–23 (T = 2022), W2 = 2024–ago 2025 (T = 2024). Test = la finestra;
   validazione = l'anno T−1; training = i 5 anni prima (`events.past_years: 6`). Dopo la scelta
   delle impostazioni, `evaluation.run` riaddestra su training + validazione.
@@ -106,39 +112,49 @@ tabelle: si calcolano un trimestre o un blocco di eventi alla volta.
   storia della persona da cui misurare l'autonomia).
 - `exclude_jan1_rounds`: i round datati al 1° gennaio o riparati non sono né eventi né
   candidati, perché il loro trimestre non è noto; restano nelle storie.
-- `events.movers` marca chi investe per un fondo con cui non ha mai investito: solo per
-  l'analisi, mai una colonna vista dai modelli ([test_mover.md](test_mover.md)).
+- `events.movers` dà il tipo di ogni scelta per il test sui mover: `stayer` (per il fondo al
+  taglio), `mover` (per un fondo con cui la persona non ha mai investito, da chi ha un fondo al
+  taglio), `twin` (un mover verso un fondo che era in almeno `events.twin_share` dei round del fondo
+  al taglio nei 3 anni prima: due fondi dello stesso gestore), `other` (da angel, per un altro fondo
+  già usato, o senza fondo al taglio). Solo per l'analisi, mai una colonna vista dai modelli.
 
 ### 3. Candidati (`candidates.py`)
 
-- Tutti i round VC del trimestre della scelta, tranne gli altri round della stessa persona nel
-  trimestre, quelli delle aziende già nel suo portafoglio o in quello dell'entità che rappresenta
-  nel round scelto (prima del `cut`: come negli eventi, dove un investimento lì è un follow-on e
-  mai un evento; se restassero, "il fondo ha già investito" separerebbe i negativi dal round
-  scelto per costruzione), e gli altri round dell'azienda scelta
+- Tutti i round VC del trimestre, tutte le scelte dell'evento comprese una volta, tranne gli altri
+  round della stessa persona nel trimestre che non sono scelte (follow-on, ...), quelli delle aziende
+  già nel suo portafoglio o in quello di un'entità che rappresenta in un round scelto (prima del
+  `cut`: come negli eventi, dove un investimento lì è un follow-on e mai una scelta; se restassero,
+  "il fondo ha già investito" separerebbe i negativi dai round scelti per costruzione), e gli altri
+  round di un'azienda scelta
   nello stesso trimestre: sono doppioni, altre chiusure della stessa raccolta o il round
   successivo a poche settimane, mai alternative indipendenti (0,5% delle aziende-trimestre). Hanno
   tutti data ≥ `cut`, quindi nessuno è in una storia.
-- **Dentro il mandato** (`eval_sampler.within_mandate`, come variante): i negativi solo tra i round
-  con lo stesso stadio e paese del round scelto (`candidates.mandate`), per misurare quanto un
-  modello distingue round simili oltre a scartare quelli fuori stadio e paese.
-- **500 candidati per evento per tutti i modelli**: il round scelto + 499 negativi uniformi,
-  estratti per evento con `seeds.candidates` (stesso campione per ogni modello e in ogni
-  gruppo di eventi). L'addestramento usa lo stesso campione (`train_sampler`).
-  `eval_sampler.n_negatives: null` = tutti i candidati, solo come controllo finale sul test.
+- **Valutazione su tutti i candidati del trimestre** (`eval_sampler.n_negatives: null`, D2), gli
+  stessi per ogni modello: 1.800–3.700 per evento. La ricerca degli iperparametri usa un campione di
+  `sweeps.search.n_negatives` (499) negativi per evento (stesso campione per ogni modello,
+  `seeds.candidates`); il punto scelto si rifà su tutti. L'addestramento usa 499 negativi
+  uniformi per evento (`train_sampler`), estratti allo stesso modo.
 
 ### 4. Storie (`histories.py`)
 
 | Fonte | Storia (data < `cut`) |
 |---|---|
 | persona | i suoi round nei `history_years` (3) anni prima |
-| fondo | i round dell'organizzazione rappresentata nell'evento, negli stessi anni, senza quelli della persona |
-| rete | i round dei co-investitori abituali (almeno 2 round in comune nei 3 anni prima), senza quelli della persona; mai l'investitore per cui la persona agisce |
+| fondo | i round del fondo della persona al taglio (`histories.org_at_t: last_round`: il fondo del suo ultimo round con un fondo prima del taglio, a pari data l'id più piccolo; mai letto dalle scelte), senza quelli della persona |
+| rete | i round dei co-investitori abituali (almeno 2 round in comune nei 3 anni prima), senza quelli della persona; mai l'investitore per cui la persona agisce in quei round né il suo fondo al taglio |
 | mercato | tutti i round dei 12 mesi prima |
 
 La rete è a livello di investitori, non di persone: PitchBook conosce il referente di un
 investitore solo per circa il 38% delle partecipazioni. Senza il limite di 3 anni la storia del
 fondo arriverebbe a 7,5 anni in mediana e la rete a 16,5.
+
+**Cosa leggono i modelli** (`features.history`, uguale per tutti: LightGBM tramite le colonne di
+corrispondenza, i transformer round per round, il gate tramite le dimensioni delle storie): tutto il
+passato, al più i 128 round più recenti, lo stesso tetto per persona, fondo e rete. La regola dei 3
+anni (`histories.history_years`) resta per gli eventi (almeno un round nei 3 anni prima) e per i
+mover. Quanto taglia (validazione W1 / W2): la persona quasi mai (sotto il 2% / 4%), il fondo il 9% /
+11% degli eventi (tiene comunque tutti i round dei 3 anni prima), la rete il 24% / 27% (di questi resta
+circa metà dei round dei 3 anni prima). Da riportare nel paper, con metriche e pesi per fascia di storia.
 
 ### 5. Caratteristiche della persona (`person_features.py`)
 
@@ -156,36 +172,44 @@ solo i round prima del 1° gennaio dell'anno del taglio. Formula, kernel, distri
 ### 7. Modelli e valutazione (`models/`, `evaluation.py`, `experiments.py`)
 
 - **Interfaccia.** Un modello riceve `ChoiceData` (eventi, tabelle, storie, caratteristiche);
-  `score` riceve solo `for_scoring()`, senza il round scelto né le etichette, e non riceve la
-  data della scelta. Le tabelle restano intere per i modelli a grafo, che devono rispettare
+  `score` riceve solo `for_scoring()`, senza le scelte (`choices`) né le etichette, e non riceve la
+  data della scelta. Con più scelte nell'evento, l'addestramento usa un esempio per scelta: quella
+  scelta contro i negativi, le altre scelte dell'evento tolte (né positivi né negativi). Le tabelle restano intere per i modelli a grafo, che devono rispettare
   `date < cut` da sé.
 - **Modelli.** Il punteggio casuale (riferimento), LightGBM LambdaRank (il tetto
-  tabellare), MoE (il modello da cui si legge la risposta, [moe.md](moe.md)), `SplitByAngel`
+  tabellare: colonne di corrispondenza, caratteristiche della persona, il candidato da solo e
+  `prior_network` con gli stessi valori dei transformer, `features/candidate.py`), MoE lineare ([moe.md](moe.md): resta nel codice ma non negli esperimenti, il NeuralMoE fa
+  meglio con la stessa lettura del gate), `SplitByAngel`
   (una copia del modello per gli angel e una per gli altri: controllo di robustezza), `NeuralMoE`
   (il MoE con un esperto transformer sulla storia di ogni fonte, attenzione alternata sulla riga e
   sulla colonna e lettura del candidato colonna per colonna, solo attributi e niente identificativi
   degli investitori, mercato lineare e gate del MoE: [neural_moe.md](neural_moe.md)),
   `Attention`
-  (`models/attention.py`: un transformer su tutti i round passati di persona, fondo e rete. I token
-  (`models/tokens.py`, comuni con `NeuralMoE`) sono celle, valore più identità della colonna, come nei modelli tabellari e relazionali recenti
-  (Relational Transformer, TabPFN, FT-Transformer): settore, stadio, paese, percorso, lead; importo,
-  età dell'azienda, team, anni prima del taglio con il *piecewise linear encoding*; un fondo
-  co-investitore per cella, prima i lead e poi i più attivi. Attenzione prima dentro il round, poi tra i round con l'etichetta della
-  fonte e la riga della persona. Il candidato è una riga con le stesse celle e i fondi dei round
-  precedenti dell'azienda, mai quelli del round candidato; il mercato resta un riassunto. Storia
-  senza limite d'anni con `history_years: null`, ma gli eventi restano quelli di
-  `histories.history_years`; l'epoca si sceglie sugli ultimi trimestri dell'addestramento, mai sulla
+  (`models/attention.py`, il modello B: gli **stessi ingressi** del `NeuralMoE` e gli stessi pezzi di
+  `models/tokens.py`: righe di celle, valore più identità della colonna, come in FT-Transformer e
+  TabPFN; settore, stadio, paese, percorso; importo, età dell'azienda, team, stadio come numero, anni
+  prima del taglio con il *piecewise linear encoding*; niente lead né identificativi degli investitori;
+  quanti co-investitori abituali sono già nell'azienda candidata; colonne del mercato; la riga della
+  persona con gli ingressi del gate del `NeuralMoE`. Diverso solo nell'architettura: le righe di
+  persona, fondo e rete stanno in un contesto unico con l'etichetta della fonte, attenzione alternata
+  sulla colonna e sulla riga, lettura del candidato colonna per colonna e un punteggio libero, che può
+  usare il candidato da solo e la persona. Storie: `features.history`, come ogni modello; l'epoca si
+  sceglie sugli ultimi trimestri
+  dell'addestramento, mai sulla
   validazione; usa la GPU se c'è). Parametri,
   griglie e seed: sezioni `models` e `seeds` della configurazione. Ogni run va anche su Weights &
   Biases (`tracking.py`), raggruppata per variante; `results/` resta il riferimento.
-- **Metriche.** Posizione del round scelto = 1 + candidati con punteggio più alto + metà dei
-  pari (`evaluation.METRICS`): HR@k per k = 1, 5, 10, 20, 50, 100; NDCG@10 = 1/log₂(1 + posizione)
-  se il round scelto è tra i primi 10; MRR = media di 1/posizione; AUC = quota degli altri
-  candidati messi sotto il round scelto (0,5 per il caso: guarda tutta la classifica). Errore
-  standard dal bootstrap a cluster per persona; confronti appaiati con intervallo al 95%. Le
-  stesse metriche per gruppo di eventi (tipo d'investitore, fascia di storia, angel o no:
-  `groups`, `metrics_by_group`, `compare_by_group`) dividono le stesse posizioni, senza modelli
-  nuovi.
+- **Metriche** (D3), per evento e poi in media sugli eventi, ognuno con peso 1. Posizione di un round
+  scelto = 1 + candidati con punteggio più alto, le altre scelte comprese, + metà dei pari
+  (`evaluation.positions`, `ranks`). `evaluation.METRICS`: HR@k (una scelta nei primi k) per k = 1,
+  5, 10, 20, 50, 100; NDCG@10 (DCG delle scelte nei primi 10 sul suo massimo); MRR (1/posizione della
+  prima scelta); AUC (quota dei negativi sotto una scelta, in media sulle scelte; 0,5 per il caso);
+  HR@1% e Recall@1% (una scelta, e la quota delle scelte, nel primo 1% della lista): non dipendono
+  dalla lunghezza della lista, per gruppi e finestre. Errore standard dal bootstrap a cluster per
+  persona; confronti appaiati con intervallo al 95%. Per gruppo (`groups`, `metrics_by_group`,
+  `compare_by_group`): dell'evento (tipo d'investitore e fascia di storia al taglio) o della scelta
+  (angel o no, stadio, lead, sindacato); un gruppo di scelte tiene solo quelle, le altre dell'evento
+  non sono né positivi né negativi (come per i mover, D5).
 - **Validazione e test.** Ogni scelta si fa sulla validazione (`evaluation.validate`); il test
   (`evaluation.run`) solo a configurazione chiusa. Gli iperparametri si cercano solo sulla
   validazione di W1 (`scripts/run.py search`, sweep W&B) e il punto migliore va in
@@ -195,7 +219,7 @@ solo i round prima del 1° gennaio dell'anno del taglio. Formula, kernel, distri
 
 ### 8. Controlli di leakage (`checks.py`)
 
-A ogni run: nessun round delle storie con data ≥ `cut`; il round scelto mai in una storia;
+A ogni run: nessun round delle storie con data ≥ `cut`; un round scelto mai in una storia;
 nessun candidato prima del `cut`; caratteristiche della persona e riferimenti delle feature
 senza informazione dal taglio in poi; nessuna colonna di esito o etichetta tra quelle che un
 modello vede quando dà i punteggi. Si riporta, senza errore, quante aziende scelte erano già
@@ -214,7 +238,8 @@ quantili e normalizzazioni calcolati su dati dal taglio in poi. L'elenco di ogni
 o scartata, con il motivo, è in `adapters/pitchbook/columns.py`.
 
 **Unica fotografia rimasta:** `investor_type`, il tipo di oggi dell'investitore
-(`PrimaryInvestorType`), che cambia raramente.
+(`PrimaryInvestorType`), che cambia raramente. Si legge per il fondo della persona al taglio
+("Angel (individual)" per chi non ne ha), mai dalle scelte.
 
 ## Scelte di dominio aperte
 

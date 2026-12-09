@@ -1,20 +1,26 @@
 """Step 7: measure any ordering.
 
-- :func:`positions`: position of the chosen round = 1 + candidates with a higher
-  score + half of the ties, and the number of candidates; knows nothing about the model.
-- :func:`metrics`: the :data:`METRICS` as means over events, with the standard error of a
-  bootstrap clustered by person (people are resampled, not events).
+An event (a person in a quarter) can hold several chosen rounds: every metric is computed per event and
+averaged over events, each with weight 1 (D3).
+
+- :func:`positions`: for every chosen round, its score and how many negatives score higher (ties count
+  half); knows nothing about the model. :func:`ranks` reads each chosen round's position among the chosen
+  rounds present (the others count too: the standard definition) and the negatives.
+- :func:`metrics`: the :data:`METRICS` as means over events, with the standard error of a bootstrap
+  clustered by person (people are resampled, not events).
 - :func:`compare`: paired differences between two runs on the same events, 95% CI.
-- :func:`groups`, :func:`metrics_by_group`, :func:`compare_by_group`: the same, within groups of
-  events (investor type, history band, angel or not; stage, lead and syndicate of the chosen round); the
-  positions are the same, only split.
+- :func:`groups`, :func:`metrics_by_group`, :func:`compare_by_group`: the same, within groups (of the
+  event: investor type and history band at the cut; of the chosen round: angel or not, stage, lead,
+  syndicate). A group of chosen rounds keeps only those rounds: the others of the event are neither
+  positives nor negatives there; the scores are the same, only read again.
 - :func:`run`: the protocol: ``fit(train, val)``, then (``refit``) ``fit(train + val,
   None)`` with the chosen settings, then positions on the test events.
-- :func:`save_run`: positions per event and the configuration used, in ``results/``.
+- :func:`save_run`: positions per chosen round and the configuration used, in ``results/``.
 """
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import Any
 
@@ -23,32 +29,20 @@ import polars as pl
 import yaml
 
 from pipeline.config import PROJECT_ROOT
-from pipeline.events import SPLITS, history_band, with_investor_type
+from pipeline.events import SPLITS, chosen, history_band, with_investor_type
 from pipeline.histories import Histories
 from pipeline.models.base import ChoiceData, Ranker
 from pipeline.person_features import build_person_features
 from pipeline.schema import STAGES
 
-
-def _hit(k: int):
-    return lambda p: (p["position"] <= k).cast(pl.Float64)
-
-
-#: Per-event value of each metric, from the positions (``position``, ``n_candidates``). With one chosen
-#: round per event: HR@k = chosen in the top k; NDCG@10 = 1 / log2(1 + position) in the top 10, else 0;
-#: MRR = 1 / position; AUC = 1 − (position − 1) / (n_candidates − 1), the share of the other candidates
-#: ranked below the chosen one (0.5 for a random score).
-METRICS = {
-    "HR@1": _hit(1),
-    "HR@5": _hit(5),
-    "HR@10": _hit(10),
-    "HR@20": _hit(20),
-    "HR@50": _hit(50),
-    "HR@100": _hit(100),
-    "NDCG@10": lambda p: pl.Series(np.where(p["position"] <= 10, 1 / np.log2(1 + p["position"].to_numpy()), 0.0)),
-    "MRR": lambda p: 1.0 / p["position"],
-    "AUC": lambda p: 1 - (p["position"] - 1) / (p["n_candidates"] - 1),
-}
+#: The ks of HR@k.
+HR_AT = (1, 5, 10, 20, 50, 100)
+#: The metrics, per event: HR@k = a chosen round in the top k; NDCG@10 = DCG of the chosen rounds in the top
+#: 10 over its best value; MRR = 1 / position of the first chosen round; AUC = the share of the negatives
+#: ranked below a chosen round, averaged over the chosen rounds (0.5 for a random score); HR@1% and
+#: Recall@1% = a chosen round in, and the share of the chosen rounds in, the top 1% of the list (rounded
+#: up): they do not depend on the list's length (random: 1%), for groups and windows of different lengths.
+METRICS = (*[f"HR@{k}" for k in HR_AT], "NDCG@10", "MRR", "AUC", "HR@1%", "Recall@1%")
 
 
 def build_choice_data(
@@ -58,9 +52,9 @@ def build_choice_data(
     person_features: pl.DataFrame | None = None,
 ) -> dict[tuple[str, str], ChoiceData]:
     """``{(window, split): ChoiceData}`` for every window and split (possibly empty), sharing
-    one :class:`Histories` and one ``person_features`` (built here if not given, e.g. by
-    :func:`pipeline.store.load_common`)."""
-    H = Histories(events, tables, pipeline)
+    one :class:`Histories`, cut as ``features.history`` says (what every model reads), and one
+    ``person_features`` (built here if not given, e.g. by :func:`pipeline.store.load_common`)."""
+    H = Histories(events, tables, pipeline, pipeline.get("features", {}).get("history"))
     pf = person_features if person_features is not None else build_person_features(events, tables, pipeline)
     return {
         (w, s): ChoiceData(events.filter(pl.col("window") == w, pl.col("split") == s), tables, pipeline, H, pf)
@@ -70,37 +64,107 @@ def build_choice_data(
 
 
 def positions(scores: pl.DataFrame, candidates: pl.DataFrame) -> pl.DataFrame:
-    """``event_id``, ``position`` of the chosen round among the event's candidates, ``n_candidates``.
+    """For every chosen round of ``candidates``: ``event_id``, ``round_id``, ``score``, ``neg_above`` (negatives
+    with a higher score, plus half of the ties), ``n_negatives``, and its ``position`` among all the event's
+    candidates and ``n_candidates`` (:func:`ranks`).
 
-    :raises ValueError: If a candidate is not scored exactly once or has a null score.
+    :raises ValueError: If a candidate is not scored exactly once or has a null or NaN score.
     """
     s = candidates.select("event_id", "round_id", "is_chosen").join(
         scores.select("event_id", "round_id", "score"), on=["event_id", "round_id"], how="left"
     )
-    if s.height != candidates.height or scores.height != candidates.height or s["score"].is_null().any():
-        raise ValueError("positions: every candidate must have exactly one non-null score")
-    chosen = s.filter(pl.col("is_chosen")).select("event_id", pl.col("score").alias("_c"))
-    return (
-        s.join(chosen, on="event_id")
-        .group_by("event_id")
+    if (
+        s.height != candidates.height
+        or scores.height != candidates.height
+        or s["score"].is_null().any()
+        or s["score"].is_nan().any()
+    ):
+        raise ValueError("positions: every candidate must have exactly one score, neither null nor NaN")
+    pos = s.filter(pl.col("is_chosen")).drop("is_chosen")
+    neg = s.filter(~pl.col("is_chosen")).select("event_id", pl.col("score").alias("_n"))
+    above = (
+        pos.join(neg, on="event_id")
+        .group_by("event_id", "round_id")
         .agg(
-            (1 + (pl.col("score") > pl.col("_c")).sum() + 0.5 * ((pl.col("score") == pl.col("_c")).sum() - 1))
-            .cast(pl.Float64)
-            .alias("position"),
-            pl.len().cast(pl.Int64).alias("n_candidates"),
+            ((pl.col("_n") > pl.col("score")).sum() + 0.5 * (pl.col("_n") == pl.col("score")).sum()).alias("neg_above")
         )
-        .sort("event_id")
     )
+    n_neg = neg.group_by("event_id").len(name="n_negatives")
+    return ranks(
+        pos.join(above, on=["event_id", "round_id"], how="left")
+        .join(n_neg, on="event_id", how="left")
+        .with_columns(
+            pl.col("neg_above").fill_null(0.0).cast(pl.Float64), pl.col("n_negatives").fill_null(0).cast(pl.Int64)
+        )
+        .sort("event_id", "round_id")
+    )
+
+
+def ranks(pos: pl.DataFrame) -> pl.DataFrame:
+    """``pos`` (rows of :func:`positions`, any subset of the chosen rounds) with ``position``: 1 + the negatives
+    and the other chosen rounds present scoring higher (ties count half), and ``n_candidates``."""
+    other = pos.select("event_id", pl.col("round_id").alias("_r"), pl.col("score").alias("_s"))
+    above = (
+        pos.select("event_id", "round_id", "score")
+        .join(other, on="event_id")
+        .filter(pl.col("_r") != pl.col("round_id"))
+        .group_by("event_id", "round_id")
+        .agg(((pl.col("_s") > pl.col("score")).sum() + 0.5 * (pl.col("_s") == pl.col("score")).sum()).alias("_pa"))
+    )
+    return (
+        pos.join(above, on=["event_id", "round_id"], how="left")
+        .with_columns(
+            (1 + pl.col("neg_above") + pl.col("_pa").fill_null(0.0)).alias("position"),
+            (pl.col("n_negatives") + pl.len().over("event_id")).cast(pl.Int64).alias("n_candidates"),
+        )
+        .drop("_pa")
+        .sort("event_id", "round_id")
+    )
+
+
+def _idcg(m: int) -> float:
+    return sum(1 / math.log2(1 + i) for i in range(1, m + 1))
+
+
+def per_event(pos: pl.DataFrame) -> pl.DataFrame:
+    """One row per event of ``pos`` (:func:`positions`, any subset of the chosen rounds, with ``person_id``):
+    ``event_id``, ``person_id`` and the value of each of :data:`METRICS`."""
+    r = ranks(pos)
+    one = (pl.col("n_candidates") * 0.01).ceil()
+    g = r.group_by("event_id", "person_id").agg(
+        pl.col("position").min().alias("_first"),
+        pl.len().alias("_k"),
+        pl.when(pl.col("position") <= 10).then(1 / (1 + pl.col("position")).log(2)).otherwise(0.0).sum().alias("_dcg"),
+        (1 - pl.col("neg_above") / pl.col("n_negatives").clip(lower_bound=1)).mean().alias("AUC"),
+        (pl.col("position") <= one).mean().alias("Recall@1%"),
+        pl.col("position").min().le(one.first()).alias("_hr1"),
+    )
+    idcg = {m: _idcg(m) for m in range(1, 11)}
+    return g.select(
+        "event_id",
+        "person_id",
+        *[(pl.col("_first") <= k).cast(pl.Float64).alias(f"HR@{k}") for k in HR_AT],
+        (pl.col("_dcg") / pl.col("_k").clip(upper_bound=10).replace_strict(idcg, return_dtype=pl.Float64)).alias(
+            "NDCG@10"
+        ),
+        (1 / pl.col("_first")).alias("MRR"),
+        "AUC",
+        pl.col("_hr1").cast(pl.Float64).alias("HR@1%"),
+        pl.col("Recall@1%").cast(pl.Float64),
+    ).sort("event_id")
 
 
 def evaluate(model: Ranker, data: ChoiceData) -> pl.DataFrame:
     """Positions of the chosen rounds of ``data``, scoring one quarter at a time; the model
     sees each quarter through :meth:`ChoiceData.for_scoring` (no answer).
 
-    :return: ``event_id``, ``person_id``, ``position``, ``n_candidates``.
+    :return: ``event_id``, ``person_id``, ``round_id``, ``score``, ``neg_above``, ``n_negatives`` (one row per
+        chosen round).
     """
     parts = [positions(model.score(b.for_scoring()), b.candidates) for b in data.batches()]
-    return data.events.select("event_id", "person_id").join(pl.concat(parts), on="event_id").sort("event_id")
+    return (
+        data.events.select("event_id", "person_id").join(pl.concat(parts), on="event_id").sort("event_id", "round_id")
+    )
 
 
 def _bootstrap(persons: pl.Series, x: pl.Series, B: int, seed: int) -> tuple[float, np.ndarray]:
@@ -126,29 +190,30 @@ def bootstrap_mean(values: pl.Series, persons: pl.Series, pipeline: dict[str, An
 
 
 def metrics(pos: pl.DataFrame, pipeline: dict[str, Any]) -> pl.DataFrame:
-    """One row per metric: ``mean``, ``se`` (cluster bootstrap by person), ``std_events``."""
+    """One row per metric (per event, then averaged over events): ``mean``, ``se`` (cluster bootstrap by
+    person), ``std_events``."""
     opts = pipeline["evaluation"]
+    e = per_event(pos)
     rows = []
-    for name, f in METRICS.items():
-        x = f(pos)
-        mean, reps = _bootstrap(pos["person_id"], x, opts["bootstrap"], pipeline["seeds"]["bootstrap"])
-        rows.append((name, mean, float(reps.std()), float(x.std())))
+    for name in METRICS:
+        mean, reps = _bootstrap(e["person_id"], e[name], opts["bootstrap"], pipeline["seeds"]["bootstrap"])
+        rows.append((name, mean, float(reps.std()), float(e[name].std() or 0.0)))  # one event: no spread
     return pl.DataFrame(rows, schema=["metric", "mean", "se", "std_events"], orient="row")
 
 
 def compare(pos_a: pl.DataFrame, pos_b: pl.DataFrame, pipeline: dict[str, Any]) -> pl.DataFrame:
-    """Paired differences a − b on the same events: ``metric``, ``diff``, ``ci_low``, ``ci_high``.
+    """Paired differences a − b on the same events and chosen rounds: ``metric``, ``diff``, ``ci_low``, ``ci_high``.
 
-    :raises ValueError: If the two runs are not on the same events.
+    :raises ValueError: If the two runs are not on the same chosen rounds.
     """
-    j = pos_a.join(pos_b.select("event_id", pl.col("position").alias("_b")), on="event_id")
-    if not (j.height == pos_a.height == pos_b.height):
+    keys = ["event_id", "round_id"]
+    if not pos_a.select(keys).sort(keys).equals(pos_b.select(keys).sort(keys)):
         raise ValueError("compare: the two runs are not on the same events")
-    b = j.with_columns(pl.col("_b").alias("position"))
+    a, b = per_event(pos_a), per_event(pos_b)
     opts = pipeline["evaluation"]
     rows = []
-    for name, f in METRICS.items():
-        mean, reps = _bootstrap(j["person_id"], f(j) - f(b), opts["bootstrap"], pipeline["seeds"]["bootstrap"])
+    for name in METRICS:
+        mean, reps = _bootstrap(a["person_id"], a[name] - b[name], opts["bootstrap"], pipeline["seeds"]["bootstrap"])
         lo, hi = np.percentile(reps, [2.5, 97.5])
         rows.append((name, mean, float(lo), float(hi)))
     return pl.DataFrame(rows, schema=["metric", "diff", "ci_low", "ci_high"], orient="row")
@@ -158,13 +223,13 @@ def compare(pos_a: pl.DataFrame, pos_b: pl.DataFrame, pipeline: dict[str, Any]) 
 SYNDICATE_BANDS = [(1, 1, "1"), (2, 3, "2–3"), (4, 6, "4–6"), (7, 10, "7–10"), (11, None, "11+")]
 
 
-def groups(events: pl.DataFrame, tables: dict[str, pl.DataFrame]) -> pl.DataFrame:
-    """The groups of each event, one row per event.
+def groups(events: pl.DataFrame, tables: dict[str, pl.DataFrame], pipeline: dict[str, Any]) -> pl.DataFrame:
+    """The groups of each chosen round, one row per chosen round (``event_id``, ``round_id``).
 
-    Of the person: ``investor_type``, ``history_band`` (past rounds), ``is_angel``. Of the chosen round,
-    for the analysis only (they read the answer, never a model input): ``round_stage``, ``is_lead`` (the
-    person's entity led it), ``syndicate`` (band of :data:`SYNDICATE_BANDS` of its investors in
-    ``org_rounds``; "0" when none is recorded).
+    Of the event (the person at the cut): ``investor_type``, ``history_band`` (past rounds). Of the chosen
+    round, for the analysis only (they read the answer, never a model input): ``is_angel`` (the person chose as
+    an angel), ``round_stage``, ``is_lead`` (the person's entity led it), ``syndicate`` (band of
+    :data:`SYNDICATE_BANDS` of its investors in ``org_rounds``; "0" when none is recorded).
     """
     n = tables["org_rounds"].group_by("round_id").agg(pl.len().alias("_n"))
     band = pl.lit("0")
@@ -175,8 +240,11 @@ def groups(events: pl.DataFrame, tables: dict[str, pl.DataFrame]) -> pl.DataFram
             .otherwise(band)
         )
     order = ["0", *[b[2] for b in SYNDICATE_BANDS]]
+    of_event = with_investor_type(events, tables, pipeline).select("event_id", "investor_type", history_band())
     return (
-        with_investor_type(events, tables["orgs"])
+        chosen(events)
+        .select("event_id", "person_id", "round_id", "is_angel")
+        .join(of_event, on="event_id", how="left")
         .join(tables["rounds"].select("round_id", pl.col("stage").alias("round_stage")), on="round_id", how="left")
         .join(
             tables["person_rounds"].select("person_id", "round_id", "is_lead"), on=["person_id", "round_id"], how="left"
@@ -185,19 +253,22 @@ def groups(events: pl.DataFrame, tables: dict[str, pl.DataFrame]) -> pl.DataFram
         .with_columns(pl.col("_n").fill_null(0))
         .select(
             "event_id",
+            "round_id",
             "investor_type",
-            history_band(),
+            "history_band",
             "is_angel",
             pl.col("round_stage").cast(pl.Enum(list(STAGES))),
             "is_lead",
             band.cast(pl.Enum(order)).alias("syndicate"),
         )
+        .sort("event_id", "round_id")
     )
 
 
 def _by_group(pos: pl.DataFrame, event_groups: pl.DataFrame, by: str):
-    """``(value, rows)`` for each value of ``by``, in its order (the bands from the shortest history)."""
-    j = pos.join(event_groups.select("event_id", by), on="event_id")
+    """``(value, rows)`` for each value of ``by``, in its order (the bands from the shortest history): the chosen
+    rounds of that value only."""
+    j = pos.join(event_groups.select("event_id", "round_id", by), on=["event_id", "round_id"])
     for value in j[by].unique().sort().to_list():
         yield value, j.filter(pl.col(by) == value)
 
@@ -208,7 +279,7 @@ def metrics_by_group(pos: pl.DataFrame, event_groups: pl.DataFrame, by: str, pip
     parts = [
         metrics(g, pipeline).select(
             pl.lit(value).alias(by),
-            pl.lit(g.height).alias("events"),
+            pl.lit(g["event_id"].n_unique()).alias("events"),
             pl.lit(g["person_id"].n_unique()).alias("people"),
             "metric",
             "mean",
@@ -226,9 +297,11 @@ def compare_by_group(
     ``ci_low``, ``ci_high``."""
     parts = []
     for value, a in _by_group(pos_a, event_groups, by):
-        b = pos_b.join(a.select("event_id"), on="event_id")
+        b = pos_b.join(a.select("event_id", "round_id"), on=["event_id", "round_id"])
         parts.append(
-            compare(a.drop(by), b, pipeline).select(pl.lit(value).alias(by), pl.lit(a.height).alias("events"), pl.all())
+            compare(a.drop(by), b, pipeline).select(
+                pl.lit(value).alias(by), pl.lit(a["event_id"].n_unique()).alias("events"), pl.all()
+            )
         )
     return pl.concat(parts)
 

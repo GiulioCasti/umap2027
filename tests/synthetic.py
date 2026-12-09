@@ -264,7 +264,8 @@ def _random_pipeline() -> dict:
                 "min_history": 1,
                 "exclude_jan1_rounds": True,
             },
-            "candidates": {"eval_sampler": {"n_negatives": 8}, "train_sampler": {"n_negatives": 8, "hard_share": None}},
+            "features": {"history": {"years": None, "max_len": {"person": 6, "org": 6, "network": 6}}},
+            "candidates": {"eval_sampler": {"n_negatives": 8}, "train_sampler": {"n_negatives": 8}},
             "evaluation": {"bootstrap": 100},
             "models": {
                 "LightGBM": {
@@ -290,13 +291,12 @@ def _random_pipeline() -> dict:
                         "heads": 2,
                         "max_epochs": 2,
                         "batch_size": 8,
-                        "min_investor_rounds": 1,
                     },
                     "grid": {"layers": [1]},
                 },
             },
             "sweeps": {
-                "search": {"window": "W1", "method": "grid"},
+                "search": {"window": "W1", "method": "grid", "n_negatives": 4},
                 "experiments": {"windows": ["W1"], "ablations": True},
             },
         },

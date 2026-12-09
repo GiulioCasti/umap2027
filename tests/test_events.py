@@ -4,6 +4,7 @@ import polars as pl
 import pytest
 
 from pipeline import events as E
+from pipeline import schema
 from pipeline.config import apply_override
 from synthetic import make_tables
 
@@ -18,7 +19,9 @@ PIPELINE = {
 
 
 def rows(ev):
-    return {(r["window"], r["split"], r["round_id"]): (r["cut"], r["n_history"]) for r in ev.iter_rows(named=True)}
+    """(window, split, chosen round) -> (cut, n_history), one per choice."""
+    c = ev.explode("choices").unnest("choices")
+    return {(r["window"], r["split"], r["round_id"]): (r["cut"], r["n_history"]) for r in c.iter_rows(named=True)}
 
 
 def test_cut_quarter_person_follow_on():
@@ -26,11 +29,56 @@ def test_cut_quarter_person_follow_on():
     assert rows(ev) == {
         ("W1", "train", "R1"): (date(2021, 1, 1), 0),  # R1 on 2021-03-10: cut at the start of 2021Q1
         ("W1", "test", "R2"): (date(2022, 1, 1), 0),
-        # R3 is a follow-on of P1 in C1: never an event.
+        # R3 is a follow-on of P1 in C1: never a choice.
         ("W1", "test", "R4"): (date(2023, 4, 1), 2),  # R4 on 2023-06-01: history before 2023Q2, R1 and R3
         ("W2", "train", "R4"): (date(2023, 4, 1), 2),  # same choice, another window
     }
     assert ev["event_id"].is_unique().all()
+    assert set(ev["event_id"]) == {"W1|P1|2021Q1", "W1|P2|2022Q1", "W1|P1|2023Q2", "W2|P1|2023Q2"}
+    assert not {"round_id", "t", "entity_id", "org_id", "is_angel"} & set(ev.columns)  # the answer: in choices only
+
+
+def with_second_choice(t):
+    """P1 also invests in R5 (C3, 2023-05-10, for O1): the same quarter as R4."""
+    t = dict(t)
+    t["rounds"] = pl.concat(
+        [
+            t["rounds"],
+            pl.DataFrame(
+                {"round_id": ["R5"], "company_id": ["C3"], "date": [date(2023, 5, 10)], "stage": ["Seed"]},
+            )
+            .with_columns(
+                pl.lit(3.0).alias("amount"),
+                pl.lit("declared").alias("date_quality"),
+                schema.quarter_of(pl.col("date")).alias("quarter"),
+            )
+            .select(t["rounds"].columns)
+            .cast(t["rounds"].schema),
+        ]
+    )
+    t["companies"] = pl.concat(
+        [
+            t["companies"],
+            t["companies"].filter(pl.col("company_id") == "C1").with_columns(pl.lit("C3").alias("company_id")),
+        ]
+    )
+    r4 = t["person_rounds"].filter(pl.col("round_id") == "R4")
+    t["person_rounds"] = pl.concat(
+        [t["person_rounds"], r4.with_columns(pl.lit("R5").alias("round_id"), pl.lit(date(2023, 5, 10)).alias("date"))]
+    )
+    o4 = t["org_rounds"].filter(pl.col("round_id") == "R4")
+    t["org_rounds"] = pl.concat(
+        [t["org_rounds"], o4.with_columns(pl.lit("R5").alias("round_id"), pl.lit(date(2023, 5, 10)).alias("date"))]
+    )
+    return t
+
+
+def test_choices_of_a_quarter_are_one_event():
+    ev = E.build_events(with_second_choice(make_tables()), PIPELINE)
+    e = ev.filter(pl.col("event_id") == "W1|P1|2023Q2")
+    assert e.height == 1 and e["choices"][0].struct.field("round_id").to_list() == ["R5", "R4"]  # by date
+    c = E.chosen(ev).filter(pl.col("event_id") == "W1|P1|2023Q2")
+    assert c["round_id"].to_list() == ["R5", "R4"] and (c["cut"] == date(2023, 4, 1)).all()
 
 
 def test_fund_follow_on_from_org_rounds():
@@ -46,9 +94,12 @@ def test_filters():
 
 
 def test_check_events_catches_cut_after_t():
-    ev = E.build_events(make_tables(), PIPELINE).with_columns(pl.col("t").dt.offset_by("-1d"))
+    ev = E.build_events(make_tables(), PIPELINE)
+    late = ev.with_columns(
+        pl.col("choices").list.eval(pl.element().struct.with_fields(pl.field("t").dt.offset_by("-1y")))
+    )
     with pytest.raises(ValueError, match="cut after t"):
-        E.check_events(ev)
+        E.check_events(late)
 
 
 def test_past_years():

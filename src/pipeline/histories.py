@@ -3,20 +3,22 @@
 For an event (person, ``cut``) the four sources are:
 
 - **person**: the person's rounds;
-- **org**: the rounds of the org the person represents at the choice, without the
-  person's own rounds (``org_includes_person: true`` keeps them);
+- **org**: the rounds of the person's org at the cut (:func:`represented_org`, never read from the
+  chosen rounds), without the person's own rounds (``org_includes_person: true`` keeps them);
 - **network**: the rounds of the person's usual co-investors (at least
   ``min_shared_rounds`` of the person's rounds in common in the ``window_years``
   before the cut), without the person's own rounds. The co-investors are the other
-  investors in the person's rounds, never the entity the person represented there,
-  at the event, or at t (not the other people of those rounds: PitchBook knows the
+  investors in the person's rounds, never the entity the person represented there or
+  the person's org at the cut (not the other people of those rounds: PitchBook knows the
   referent for only ~38% of participations);
 - **market**: every round in the ``market_months`` before the cut.
 
 Every round of a history has a date strictly before ``cut`` and a role
-(``is_lead``; null for the market, where there is no one to be lead). With
-``history_years`` the person, org and network histories keep only the rounds of
-the ``history_years`` years before the cut (null = all the past).
+(``is_lead``; null for the market, where there is no one to be lead). The person,
+org and network histories keep only the rounds of the ``years`` years before the cut
+(null = all the past) and, with ``max_len``, only the ``max_len[source]`` most recent.
+By default ``years`` = ``histories.history_years`` and no ``max_len``; what every
+model reads is ``features.history`` (:func:`pipeline.evaluation.build_choice_data`).
 
 Histories are not a stored table: materialising them for every event would
 multiply millions of rows (the market alone is ~13,000 rounds per event).
@@ -30,6 +32,8 @@ from typing import Any
 import polars as pl
 
 SOURCES = ("person", "org", "network", "market")
+#: How the person's org at the cut is read (``histories.org_at_t``).
+ORG_RULES = ("last_round", "affiliation")
 HISTORY_COLUMNS = ["event_id", "round_id", "date", "is_lead"]
 BATCH = 5000  # events per call when going through all of them: the network of all events at once does not fit in RAM
 
@@ -40,18 +44,27 @@ class Histories:
     :param events: Output of :func:`pipeline.events.build_events` (any subset).
     :param tables: The common schema.
     :param pipeline: The configuration; ``histories:`` is read.
+    :param read: ``years`` and ``max_len`` (``features.history``): how much of the person, org and network
+        histories to keep; default ``histories.history_years`` years, no cap.
     """
 
-    def __init__(self, events: pl.DataFrame, tables: dict[str, pl.DataFrame], pipeline: dict[str, Any]):
+    def __init__(
+        self,
+        events: pl.DataFrame,
+        tables: dict[str, pl.DataFrame],
+        pipeline: dict[str, Any],
+        read: dict[str, Any] | None = None,
+    ):
         opts = pipeline["histories"]
-        if opts["org_at_t"] not in ("event", "affiliation"):
-            raise ValueError("histories.org_at_t must be event or affiliation")
+        if opts["org_at_t"] not in ORG_RULES:
+            raise ValueError(f"histories.org_at_t must be one of {ORG_RULES}")
         self.opts = opts
-        self.years = opts["history_years"]
+        read = read or {"years": opts["history_years"], "max_len": None}
+        self.years, self.max_len = read["years"], read["max_len"]
         self.person_rounds = tables["person_rounds"].select("person_id", "round_id", "date", "is_lead", "entity_id")
         self.org_rounds = tables["org_rounds"].select("org_id", "round_id", "date", "is_lead")
         self.rounds = tables["rounds"].select("round_id", "date").sort("date")
-        self.events = events.select("event_id", "person_id", "cut", "org_id", "entity_id").with_columns(
+        self.events = events.select("event_id", "person_id", "cut").with_columns(
             represented_org(events, tables, pipeline).alias("org_at_t")
         )
 
@@ -73,7 +86,7 @@ class Histories:
             raise ValueError(f"source must be one of {SOURCES}")
         out = builder[source](ev)
         if source != "market":
-            out = self._recent(out)
+            out = self._recent(out, source)
         return self._not_late(out.select(HISTORY_COLUMNS), ev, source).sort("event_id", "date", "round_id")
 
     @staticmethod
@@ -112,11 +125,18 @@ class Histories:
 
     # ------------------------------------------------------------------ sources
 
-    def _recent(self, rows: pl.DataFrame) -> pl.DataFrame:
-        """Only the rounds of the ``history_years`` years before the cut (all with null)."""
-        if self.years is None:
-            return rows
-        return rows.filter(pl.col("date") >= pl.col("cut").dt.offset_by(f"-{int(self.years)}y"))
+    def _recent(self, rows: pl.DataFrame, source: str) -> pl.DataFrame:
+        """Only the rounds of the ``years`` years before the cut (all with null), at most the ``max_len[source]``
+        most recent (ties: the larger round id first)."""
+        if self.years is not None:
+            rows = rows.filter(pl.col("date") >= pl.col("cut").dt.offset_by(f"-{int(self.years)}y"))
+        if self.max_len:
+            rows = (
+                rows.sort(["event_id", "date", "round_id"], descending=[False, True, True])
+                .group_by("event_id", maintain_order=True)
+                .head(self.max_len[source])
+            )
+        return rows
 
     def _person(self, ev: pl.DataFrame) -> pl.DataFrame:
         return ev.join(self.person_rounds, on="person_id").filter(pl.col("date") < pl.col("cut"))
@@ -151,14 +171,12 @@ class Histories:
             .filter(
                 pl.col("date") < pl.col("cut"), pl.col("date") >= pl.col("cut").dt.offset_by(f"-{net['window_years']}y")
             )
-            .select("event_id", "cut", "person_id", "entity_id", "org_at_t", "round_id", "_round_entity")
+            .select("event_id", "cut", "person_id", "org_at_t", "round_id", "_round_entity")
         )
         others = self.org_rounds.select("round_id", pl.col("org_id").alias("other_id"))
-        # never the investor the person acts for: in that round, at the event, at t
-        not_self = (
-            pl.col("other_id").ne_missing(pl.col("_round_entity"))
-            & pl.col("other_id").ne_missing(pl.col("entity_id"))
-            & pl.col("other_id").ne_missing(pl.col("org_at_t"))
+        # never the investor the person acts for: in that round, or the person's org at the cut
+        not_self = pl.col("other_id").ne_missing(pl.col("_round_entity")) & pl.col("other_id").ne_missing(
+            pl.col("org_at_t")
         )
         return (
             shared.join(others, on="round_id")
@@ -190,12 +208,27 @@ class Histories:
 
 
 def represented_org(events: pl.DataFrame, tables: dict[str, pl.DataFrame], pipeline: dict[str, Any]) -> pl.Series:
-    """The org each event's person represents at the cut, as ``histories.org_at_t`` says:
-    ``event`` = the org of the chosen round, ``affiliation`` = :func:`org_at_t`.
+    """The org of each event's person at the cut, as ``histories.org_at_t`` says (never read from the chosen
+    rounds, which are the answer): ``last_round`` = :func:`org_of_last_round`, ``affiliation`` = :func:`org_at_t`.
     """
     if pipeline["histories"]["org_at_t"] == "affiliation":
         return org_at_t(events, tables["affiliations"])
-    return events["org_id"]
+    return org_of_last_round(events, tables["person_rounds"])
+
+
+def org_of_last_round(events: pl.DataFrame, person_rounds: pl.DataFrame) -> pl.Series:
+    """The org (an institutional investor, ``person_rounds.org_id``) of each event's person's latest round with
+    one, dated before the cut; ties on the date go to the smallest org id. Null when there is none (an angel
+    only, or no round with an org)."""
+    keyed = events.select("person_id", "cut").with_row_index("_row")
+    best = (
+        keyed.join(person_rounds.select("person_id", "date", "org_id").drop_nulls("org_id"), on="person_id")
+        .filter(pl.col("date") < pl.col("cut"))
+        .sort("_row", "date", "org_id", descending=[False, True, False])
+        .unique("_row", keep="first")
+        .select("_row", "org_id")
+    )
+    return keyed.join(best, on="_row", how="left").sort("_row")["org_id"]
 
 
 def org_at_t(events: pl.DataFrame, affiliations: pl.DataFrame) -> pl.Series:

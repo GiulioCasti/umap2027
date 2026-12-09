@@ -15,8 +15,8 @@ For an event with features x and a candidate c:
   (logit 0). A source whose history is empty is **masked** (weight 0): its expert gives every
   candidate the same score (the profile is the prior), so its weight would not be identified. An event with no
   active source left (an ablation without person and market) keeps them all. ``x``: log1p of
-  the three history sizes, ``years_since_last``, log1p(``org_size``) with a missing indicator
-  (missing -> 0), one-hot ``investor_type`` and ``role_group`` (training categories; unseen
+  the three history sizes, ``years_since_last``, log1p(``org_size``) and
+  log1p(``org_median_round_amount``), each with a missing indicator (missing -> 0), one-hot ``investor_type`` and ``role_group`` (training categories; unseen
   -> all zero), or with ``encoding="frequency"`` each of the two as its share among the
   training events (unseen -> 0); numeric columns standardised on the training set.
 - **Start**: each expert sums its source's match columns without decay, at a temperature ``beta_s``
@@ -49,6 +49,14 @@ from pipeline.histories import SOURCES
 from pipeline.models.base import ChoiceData
 
 CATEGORICAL = ["investor_type", "role_group"]
+
+
+def one_positive_each(f: pl.DataFrame) -> pl.DataFrame:
+    """The rows of ``f`` (``event_id``, ``round_id``, ``is_chosen``, ...) once per chosen round: that round and the
+    event's negatives, the other chosen rounds left out (``_seg`` = event|round), sorted by ``_seg``."""
+    pos = f.filter(pl.col("is_chosen")).with_columns(pl.format("{}|{}", "event_id", "round_id").alias("_seg"))
+    neg = f.filter(~pl.col("is_chosen")).join(pos.select("event_id", "_seg"), on="event_id")
+    return pl.concat([pos, neg.select(pos.columns)]).sort("_seg", "round_id")
 
 
 def _segments(event_ids: pl.Series) -> np.ndarray:
@@ -133,6 +141,8 @@ class GateInputs:
                 pl.col("years_since_last").is_null().cast(pl.Float64).alias("years_missing"),
                 pl.col("org_size").fill_null(0).log1p().alias("org_size"),
                 pl.col("org_size").is_null().cast(pl.Float64).alias("org_size_missing"),
+                pl.col("org_median_round_amount").fill_null(0).log1p().alias("org_median_round_amount"),
+                pl.col("org_median_round_amount").is_null().cast(pl.Float64).alias("org_median_round_amount_missing"),
                 # frequency encoding: each category as its training share, standardised with the numeric columns
                 *(
                     [frequency_encoded(c, self.frequencies) for c in CATEGORICAL]
@@ -225,9 +235,10 @@ class MoE:
         z = np.where(mask, z, -np.inf)
         return z - np.logaddexp.reduce(z, axis=1, keepdims=True)
 
-    def _log_experts(self, f: pl.DataFrame) -> np.ndarray:
-        """log P_s(c) for every row of ``f`` (rows x sources), sorted by event, at the fitted ``theta``."""
-        starts = _segments(f["event_id"])
+    def _log_experts(self, f: pl.DataFrame, key: str = "event_id") -> np.ndarray:
+        """log P_s(c) for every row of ``f`` (rows x sources), sorted by ``key`` (one list per value), at the fitted
+        ``theta``."""
+        starts = _segments(f[key])
         counts = np.diff(np.r_[starts, f.height])
         out = []
         for s in self.sources:
@@ -255,20 +266,21 @@ class MoE:
     def fit(self, train: ChoiceData, val: ChoiceData | None, active_sources: tuple[str, ...] = SOURCES) -> None:
         self.sources = tuple(s for s in SOURCES if s in active_sources)
         self._set_columns(train.pipeline)
-        parts = [self._features(b, with_label=True) for b in train.sampled_batches()]
+        # one list per chosen round: that round against the negatives, the event's other chosen rounds left out
+        parts = [one_positive_each(self._features(b, with_label=True)) for b in train.sampled_batches()]
         parts = [p for p in parts if p.height]
         if not parts:
             raise ValueError("MoE: no training events")
-        ids = pl.concat([p["event_id"].unique(maintain_order=True) for p in parts])
+        ids = pl.concat([p.unique("_seg", maintain_order=True)["event_id"] for p in parts])
         chosen_mask = np.concatenate([p["is_chosen"].to_numpy() for p in parts])
         F = {
             s: np.vstack([p.select(self.columns[s]).to_numpy().astype(np.float32) for p in parts]) for s in self.sources
         }
         starts = np.r_[0, np.cumsum([p.height for p in parts])[:-1]]
-        starts = np.concatenate([_segments(p["event_id"]) + o for p, o in zip(parts, starts, strict=True)])
+        starts = np.concatenate([_segments(p["_seg"]) + o for p, o in zip(parts, starts, strict=True)])
         del parts
         counts = np.diff(np.r_[starts, len(chosen_mask)])
-        chosen = np.flatnonzero(chosen_mask)  # one per event, in event order
+        chosen = np.flatnonzero(chosen_mask)  # one per list, in list order
         gate_ids, X, mask = self._gate_inputs(train, fit=True)
         g = (
             pl.DataFrame({"event_id": ids})
@@ -395,18 +407,25 @@ class MoE:
         return self._frame(data, np.exp(self._log_weights(X, mask)), ids, "w")
 
     def responsibilities(self, data: ChoiceData) -> pl.DataFrame:
-        """``event_id``, ``person_id``, ``r_<source>``: the posterior share of each source in explaining
-        the chosen round. Reads the answer: for the analysis only."""
+        """``event_id``, ``person_id``, ``round_id``, ``r_<source>``: the posterior share of each source in
+        explaining each chosen round (the event's other chosen rounds left out). Reads the answer: for the analysis
+        only."""
         parts = []
         for b in data.batches():
-            f = self._features(b, with_label=True)
-            logP = self._log_experts(f)
+            f = one_positive_each(self._features(b, with_label=True))
+            logP = self._log_experts(f, "_seg")
             chosen = f["is_chosen"].to_numpy()
-            ids = f["event_id"].filter(f["is_chosen"])
-            _, logw, mask = self._row_log_weights(b, ids)
+            picks = f.filter(pl.col("is_chosen")).select("event_id", "round_id")
+            _, logw, mask = self._row_log_weights(b, picks["event_id"])
             joint = np.where(mask, logw + logP[chosen], -np.inf)
-            parts.append(self._frame(b, np.exp(joint - np.logaddexp.reduce(joint, axis=1, keepdims=True)), ids, "r"))
-        return pl.concat(parts).sort("event_id")
+            r = np.exp(joint - np.logaddexp.reduce(joint, axis=1, keepdims=True))
+            cols = {f"r_{s}": r[:, self.sources.index(s)] if s in self.sources else np.zeros(len(r)) for s in SOURCES}
+            parts.append(
+                picks.with_columns(**{k: pl.Series(v) for k, v in cols.items()})
+                .join(b.events.select("event_id", "person_id"), on="event_id", how="left", maintain_order="left")
+                .select("event_id", "person_id", "round_id", *cols)
+            )
+        return pl.concat(parts).sort("event_id", "round_id")
 
     def attribute_weights(self) -> pl.DataFrame:
         """``source``, ``column``, ``theta``: the weight of each match column in its expert."""

@@ -11,7 +11,11 @@ def test_metrics_and_moe_tables():
     m = MoE()
     pos = V.validate(m, d, "W1")
     values = metrics(pos, RANDOM_PIPELINE, "x/")
-    assert values["x/events"] == pos.height and {"x/MRR mean", "x/MRR se", "x/HR@10 mean"} <= set(values)
+    assert (
+        values["x/events"] == pos["event_id"].n_unique()
+        and values["x/chosen_rounds"] == pos.height
+        and {"x/MRR mean", "x/MRR se", "x/HR@10 mean"} <= set(values)
+    )
     tables = moe_tables(m, d[("W1", "val")])
     assert set(tables) == {"theta", "gate_by_investor_type"}
     assert tables["gate_by_investor_type"]["events"].sum() == d[("W1", "val")].events.height

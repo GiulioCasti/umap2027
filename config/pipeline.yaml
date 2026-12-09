@@ -57,28 +57,27 @@ events:
   # before it (2016-20 for W1, 2018-22 for W2).
   past_years: 6
   validation_months: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+  # Mover test: a new org that joined at least this share of the rounds of the person's org at the
+  # cut in the histories.history_years years before is a twin fund of one manager, not a move.
+  twin_share: 0.5
 
 # ---------------------------------------------------------------- 3. candidates
 candidates:
-  # A candidate is "hard" if it shares one of these columns (rounds or companies) with the chosen round.
-  hard_definition: [industry_group, stage]
-  # Every model is scored on the chosen round plus n_negatives of the event's other candidates,
+  # Every model is scored on an event's chosen rounds plus n_negatives of its other candidates,
   # drawn uniformly with one generator per event (seeds.candidates; the same sample for every
-  # model, whatever the batch): 499 keeps the sets equal across windows (smallest quarter: 591
-  # candidates). null = all candidates (the full evaluation, a final check on the test).
-  # within_mandate: draw the negatives only among the candidates in the chosen round's mandate
-  # (same values of every column of mandate): a stricter evaluation, run as a variant.
-  eval_sampler: {n_negatives: 499, within_mandate: false}
-  mandate: [stage, country]
-  # What trained models learn from: the same draw (hard_share of the negatives hard; null =
-  # uniform). With the values of eval_sampler, the training candidates are the evaluation ones.
-  train_sampler: {n_negatives: 499, hard_share: null}
+  # model, whatever the batch). null = all the quarter's candidates: the final validation and the
+  # test. The hyperparameter search draws sweeps.search.n_negatives instead (faster; the chosen
+  # point is then run on all of them).
+  eval_sampler: {n_negatives: null}
+  # What trained models learn from: 499 uniform negatives per event, the same draw for every model.
+  train_sampler: {n_negatives: 499}
 
 # ---------------------------------------------------------------- 4. histories [key]
 histories:
-  # Org represented at the choice: "event" = the entity represented in the chosen round;
-  # "affiliation" = the latest affiliation (position or fund) started in a year before the cut.
-  org_at_t: event
+  # The person's org at the cut (never read from the chosen rounds, which are the answer):
+  # "last_round" = the org of the person's latest round with an org before the cut (ties: smallest
+  # id); "affiliation" = the latest affiliation (position or fund) started in a year before the cut.
+  org_at_t: last_round
   org_includes_person: false     # true = the org's history also holds the person's own rounds
   # Usual co-investors: at least min_shared_rounds of the person's rounds in common in the
   # window_years years before the cut: the other investors of those rounds (never the one the
@@ -108,12 +107,20 @@ person_features:
 
 # ---------------------------------------------------------------- 6. match features
 features:
+  # What every model reads of the person, org and network histories (LightGBM through the match columns,
+  # the transformers row by row): the rounds of the years before the cut (null = all the past), at most
+  # the max_len most recent per source. The events still need a round in histories.history_years.
+  history:
+    years: null
+    max_len: {person: 128, org: 128, network: 128}
   # Log-probability of each candidate's attributes under each source's history (docs/features.md).
   # Countries and size quintiles use only the rounds before 1 January of the cut's year.
   match:
     sources: [person, org, network]   # the sources with a history; the market has its own columns
     alpha: 2.0                        # smoothing: (w_v + alpha * prior_v) / (n + alpha)
-    decays: [0.0, 0.5]                # one set of columns per decay rate (per year; 0 = no decay)
+    # One set of columns per decay rate (per year; 0 = no decay). Only 0: with 0.5 too the columns
+    # correlated 0.81-0.98 with these and LightGBM did not change (W1 validation).
+    decays: [0.0]
     # Attributes matched against the histories: the five of the round (sector, stage, country,
     # size, age) and optionally the four of the startup as of the year before the round (path,
     # team_size, team_experience, team_women; table startups).
@@ -139,7 +146,7 @@ models:
     grid: {l2_theta: [0.1, 1.0, 10.0]}
   NeuralMoE:
     # The MoE with one transformer expert per source with a history (person, org, network) over its own
-    # rounds, a linear market expert with non-negative weights and the MoE's gate
+    # rounds, a linear market expert (weights of any sign) and the MoE's gate
     # (src/pipeline/models/neural_moe.py, docs/neural_moe.md). Rows carry attributes only (no investor
     # ids); the network expert also sees how many usual co-investors already invested in the company.
     # row_layers = attention inside a round (shared); layers = blocks of attention on the column then on
@@ -158,18 +165,13 @@ models:
       max_epochs: 8
       warmup_epochs: 2
       early_stopping_quarters: 4
-      history_years: null
-      max_len: {person: 64, org: 128, network: 128}
       ple_bins: 8
     grid: {d_model: [64, 128], layers: [1, 2], dropout: [0.1, 0.3]}
   Attention:
-    # One transformer over the rounds of person, org and network (src/pipeline/models/attention.py).
-    # Tokens are cells (value + column), attention inside each round (row_layers) and then across the
-    # rounds (layers); numbers by piecewise linear encoding on ple_bins quantile bins. history_years:
-    # null = all the past (the events still need a round in the histories.history_years before the
-    # cut); max_len = the most recent rounds kept per source; investors = orgs with at least
-    # min_investor_rounds rounds before the last training cut, at most max_investors per round (leads
-    # first, then the orgs with more rounds).
+    # One transformer over the rounds of person, org and network together (src/pipeline/models/attention.py):
+    # the same inputs and pieces as the NeuralMoE (cells, attention on the column and on the row, time
+    # bias, candidate read column by column), but no source kept apart and a free score. row_layers =
+    # attention inside a round; layers = blocks over the context. The histories: features.history.
     params:
       d_model: 64
       layers: 2
@@ -181,23 +183,21 @@ models:
       batch_size: 64
       max_epochs: 8
       early_stopping_quarters: 4
-      history_years: null
-      max_len: {person: 64, org: 128, network: 128}
-      max_investors: 8
-      min_investor_rounds: 5
       ple_bins: 8
     grid: {d_model: [64, 128], layers: [1, 2, 4], dropout: [0.1, 0.3]}
 
 sweeps:
   # Hyperparameter search (scripts/run.py search --model LightGBM|MoE): models.<family>.grid on the
-  # validation of one window only; W&B picks the points (method: grid, random or bayes).
-  search: {window: W1, method: grid}
+  # validation of one window only, on n_negatives sampled negatives per event; W&B picks the points
+  # (method: grid, random or bayes).
+  search: {window: W1, method: grid, n_negatives: 499}
   # Experiments (scripts/run.py experiments [--stage test]): these models (random and the families of
   # experiments.FAMILIES) with their params, on these windows; with ablations, the models also without
-  # one source at a time. One model only: --override "sweeps.experiments.models=[NeuralMoE]".
+  # one source at a time. One model only: --override "sweeps.experiments.models=[NeuralMoE]". The
+  # linear MoE is left out: the NeuralMoE does better with the same reading of the gate.
   experiments:
     windows: [W1, W2]
-    models: [random, LightGBM, MoE, NeuralMoE, Attention]
+    models: [random, LightGBM, NeuralMoE, Attention]
     ablations: false
 
 evaluation:

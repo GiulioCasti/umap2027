@@ -29,7 +29,6 @@ import wandb
 from dotenv import load_dotenv
 
 from pipeline import evaluation as V
-from pipeline import events as E
 from pipeline.config import PROJECT_ROOT
 from pipeline.models.base import ChoiceData, SourceWeighted
 
@@ -54,7 +53,7 @@ def _commit() -> str | None:
 
 def metrics(pos: pl.DataFrame, pipeline: dict[str, Any], prefix: str = "") -> dict[str, float]:
     """``events`` and ``<metric> mean`` / ``<metric> se`` of the positions ``pos``, names after ``prefix``."""
-    out = {f"{prefix}events": pos.height}
+    out = {f"{prefix}events": pos["event_id"].n_unique(), f"{prefix}chosen_rounds": pos.height}
     for r in V.metrics(pos, pipeline).iter_rows(named=True):
         out |= {f"{prefix}{r['metric']} mean": r["mean"], f"{prefix}{r['metric']} se": r["se"]}
     return out
@@ -65,7 +64,7 @@ def moe_tables(model: Any, data: ChoiceData) -> dict[str, pl.DataFrame]:
     (empty for other models)."""
     if not isinstance(model, SourceWeighted):
         return {}
-    types = E.with_investor_type(data.events, data.tables["orgs"]).select("event_id", "investor_type")
+    types = data.person_features.select("event_id", "investor_type")  # at the cut
     gate = (
         model.source_weights(data)
         .join(types, on="event_id")

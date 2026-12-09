@@ -60,7 +60,7 @@ def test_moe_responsibilities_sum_to_one(d, fitted):
     val = d[("W1", "val")]
     r = fitted.responsibilities(val).join(event_features(val), on="event_id")
     cols = ["r_person", "r_org", "r_network", "r_market"]
-    assert r.height == val.events.height
+    assert r.height == val.events["choices"].list.len().sum()  # one row per chosen round
     assert (r.select(pl.sum_horizontal(cols)).to_series() - 1).abs().max() < 1e-9
     assert r.filter(pl.col("n_org") == 0)["r_org"].max() == 0
 
@@ -132,12 +132,13 @@ def test_moe_attribute_weights(fitted):
     assert set(a.columns) == {"source", "column", "theta"}
     per_source = a.group_by("source").len()
     k = len(attributes(RANDOM_PIPELINE))
+    d = len(RANDOM_PIPELINE["features"]["match"]["decays"])
     assert dict(per_source.iter_rows()) == {
-        "person": 2 * k,
-        "org": 2 * k,
-        "network": 2 * k,
+        "person": d * k,
+        "org": d * k,
+        "network": d * k,
         "market": k,
-    }  # decays 0 and 0.5; market none
+    }  # market: no decay
 
 
 def test_moe_large_penalty_stays_at_start(d):

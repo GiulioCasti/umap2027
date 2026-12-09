@@ -34,10 +34,15 @@ def test_outcome_column_stops_the_run():
         K.run_checks([test], portfolio=False)
 
 
+def shift_t(by):
+    """``choices`` with every chosen round's date moved by ``by``."""
+    return pl.col("choices").list.eval(pl.element().struct.with_fields(pl.field("t").dt.offset_by(by)))
+
+
 def test_cut_after_t_stops_the_run():
     d = data()
     test = d[("W1", "test")]
-    test.events = test.events.with_columns(pl.col("t").dt.offset_by("-1d").alias("t"))
+    test.events = test.events.with_columns(shift_t("-1y"))
     with pytest.raises(ValueError, match="cut after t"):
         K.run_checks([test], portfolio=False)
 
@@ -46,12 +51,13 @@ def test_cut_inside_the_quarter_stops_the_run():
     # a cut moved into the quarter leaves candidates of that quarter dated before it
     d = data()
     test = d[("W1", "test")]
-    test.events = test.events.with_columns(pl.col("cut").dt.offset_by("1mo"), pl.col("t").dt.offset_by("1mo"))
+    test.events = test.events.with_columns(pl.col("cut").dt.offset_by("1mo"), shift_t("1mo"))
     with pytest.raises(ValueError, match="events with candidates dated before the cut"):
         K.run_checks([test], portfolio=False)
 
 
 def test_scoring_view_hides_the_answer():
     b = next(data()[("W1", "test")].batches()).for_scoring()
-    assert "is_chosen" not in b.candidates.columns and "round_id" not in b.events.columns
-    assert "t" not in b.events.columns  # the chosen round's date gives it away
+    assert "is_chosen" not in b.candidates.columns and "choices" not in b.events.columns
+    # nothing of the chosen rounds: not their dates (they give the round away), nor the entity, org or capacity
+    assert not {"round_id", "t", "entity_id", "org_id", "is_angel"} & set(b.events.columns)

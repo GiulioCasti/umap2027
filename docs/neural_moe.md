@@ -3,7 +3,8 @@
 Lo stesso schema del [MoE](moe.md), un esperto per fonte e un gate, ma gli esperti di persona,
 fondo e rete sono transformer sulla storia della propria fonte invece di combinazioni lineari di
 colonne di corrispondenza. Codice: `src/pipeline/models/neural_moe.py`, classe `NeuralMoE`; il
-tokenizer delle righe è in `src/pipeline/models/tokens.py`, comune con `Attention`.
+tokenizer delle righe e i blocchi sono in `src/pipeline/models/tokens.py`, comuni con `Attention`, che riceve
+gli stessi ingressi.
 
 Sta tra il MoE (lettura chiara, capacità lineare) e `Attention` (capacità alta, nessuna lettura per
 fonte). Se si avvicina all'MRR di `Attention` con pesi del gate coerenti con quelli del MoE, la
@@ -37,8 +38,8 @@ log P(c) = logsumexp_s ( log w_s(x) + log P_s(c) ),  P_s = softmax sui candidati
 - **Esperti di storia (persona, fondo, rete).** Come in TabPFN v2 e TabICL, ogni cella resta un token
   per tutta la rete:
   - prima le celle di un round si guardano tra loro (`row_layers`, comune a tutti gli esperti);
-  - poi ogni fonte ha `layers` blocchi propri (pre-norm) su [SUM_s] e le sue `max_len[s]` righe più
-    recenti. Ogni blocco fa l'attenzione sulla **colonna** (ogni cella guarda la stessa colonna degli altri
+  - poi ogni fonte ha `layers` blocchi propri (pre-norm) su [SUM_s] e le sue righe (le più
+    recenti, `features.history`). Ogni blocco fa l'attenzione sulla **colonna** (ogni cella guarda la stessa colonna degli altri
     round: il settore i settori, il paese i paesi), poi quella sulla **riga** (le celle dello stesso round),
     poi un feed-forward;
   - niente maschera causale: tutta la storia è prima del taglio;
@@ -60,11 +61,12 @@ log P(c) = logsumexp_s ( log w_s(x) + log P_s(c) ),  P_s = softmax sui candidati
   - Il fondo non ha un indicatore simile: le aziende del suo portafoglio non sono candidati
     ([design.md](design.md), passaggio 3), quindi varrebbe sempre 0.
   - Lo stesso vale per la persona.
-- **Esperto di mercato.** È lineare sulle colonne `match_market_*`, s_M(c) = Σ_j θ_j m_j(c), con
-  θ_j = softplus(φ_j) ≥ 0: resta "segui ciò che è frequente nel mercato ora". Un mercato flessibile
-  imparerebbe il gusto medio degli investitori dell'addestramento e toglierebbe peso alle fonti con
-  una storia.
-  Niente weight decay su φ: abbasserebbe tutti i θ allo stesso modo, invece di farli scegliere ai dati.
+- **Esperto di mercato.** È lineare sulle colonne `match_market_*` (il logaritmo della quota, tra i round
+  del mercato, di ogni valore del candidato), s_M(c) = Σ_j θ_j m_j(c), con θ libero di segno e che parte
+  da 0 (nessuna preferenza). Un θ_j positivo segue ciò che è frequente nel mercato ora, uno negativo lo
+  evita (anti-moda): il peso del mercato nel gate si legge insieme ai segni dei θ. Il weight decay tira i
+  θ verso 0. Lineare: un mercato flessibile imparerebbe il gusto medio degli investitori
+  dell'addestramento e toglierebbe peso alle fonti con una storia.
 - **Gate.** È quello del MoE: stessi ingressi (`moe.GateInputs`) e stesse maschere. Una fonte con la
   storia vuota ha peso 0; un evento senza fonti attive non vuote le tiene tutte.
   w(x) = softmax(W x + b), che parte uniforme (W = 0, b = 0).
@@ -74,6 +76,8 @@ log P(c) = logsumexp_s ( log w_s(x) + log P_s(c) ),  P_s = softmax sui candidati
 - **Riscaldamento** (`warmup_epochs`): ogni esperto da solo con la sua cross-entropy, sugli eventi in
   cui la sua fonte ha una storia (il mercato su tutti). Evita il collasso, cioè che l'esperto
   favorito dall'inizializzazione si prenda tutte le responsabilità.
+- **Un esempio per scelta:** con più scelte nell'evento, ognuna è un positivo da solo contro i negativi;
+  le altre scelte dell'evento si tolgono dai candidati (né positivi né negativi).
 - **Insieme:** −log Σ_s w_s P_s(scelto) più il weight decay di AdamW. Niente loss di bilanciamento
   del gate: i pesi sono la risposta. Sui logit del gate il gradiente è w_s − r_es; quello di ogni
   esperto è pesato dalla sua responsabilità r_es.
@@ -87,7 +91,7 @@ log P(c) = logsumexp_s ( log w_s(x) + log P_s(c) ),  P_s = softmax sui candidati
 
 - `fit`, `score` (log P(c) della miscela).
 - `source_weights`: i pesi w_s(x).
-- `responsibilities`: le responsabilità a posteriori; usano il round scelto, quindi solo per
+- `responsibilities`: le responsabilità a posteriori, una riga per scelta; usano il round scelto, quindi solo per
   l'analisi.
 - `expert_scores(data, fonte)`: log P_s(c) del singolo esperto.
 - `attribute_weights`: i θ del mercato, nella stessa forma del MoE, così il tracciamento W&B li
@@ -117,7 +121,7 @@ Che `prior_network` usi solo round dell'azienda con data < `cut` è un test
 - pesi e responsabilità che sommano a 1, con peso 0 per le fonti con storia vuota e per quelle
   inattive;
 - con una sola fonte, la miscela coincide con l'esperto;
-- θ del mercato ≥ 0;
+- un θ del mercato per colonna;
 - nessun array di investitori; `prior_network` cambia solo l'esperto rete;
 - cambiare un candidato non cambia i punteggi degli altri (i candidati non si guardano tra loro);
 - stesso seme, stesse posizioni;
@@ -130,7 +134,7 @@ Che `prior_network` usi solo round dell'azienda con data < `cut` è un test
 - Punteggio bilineare senza termine del solo candidato invece di un MLP: lettura del gate contro
   capacità.
 - Investitori solo come indicatore della rete invece che come ID.
-- Mercato lineare con θ ≥ 0 invece di un MLP.
+- Mercato lineare con θ libero di segno invece di un MLP (o di θ ≥ 0, che vieterebbe l'anti-moda).
 - Gate solo sulle caratteristiche x, per la confrontabilità con il MoE.
 - Encoder separati per fonte invece che condivisi.
 - Candidati che guardano la storia solo nella lettura finale, non in ogni blocco: il punteggio resta senza

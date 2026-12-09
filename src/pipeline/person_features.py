@@ -2,7 +2,8 @@
 
 Everything is computed from information dated before ``cut``:
 
-- ``investor_type``: "Angel" for an angel event, else the category of the org;
+- ``investor_type``: the category of the person's org at the cut, "Angel (individual)" when there is
+  none (:func:`pipeline.events.with_investor_type`; never read from the chosen rounds);
 - ``n_past_rounds`` and ``years_since_last``: the person's rounds with date < cut;
 - ``role_group``: the group of the declared level (``affiliations.role``) of the
   person's position at the org represented at the cut (:func:`pipeline.histories.represented_org`), among the
@@ -100,7 +101,7 @@ def person_at_cut(events: pl.DataFrame, tables: dict[str, pl.DataFrame], pipelin
     """``event_id``, ``person_id``, ``cut``, ``investor_type`` and ``org_at_t``
     (:func:`pipeline.histories.represented_org`, the same org as the histories)."""
     return (
-        with_investor_type(events, tables["orgs"])
+        with_investor_type(events, tables, pipeline)
         .select("event_id", "person_id", "cut", "investor_type")
         .with_columns(represented_org(events, tables, pipeline).alias("org_at_t"))
     )
