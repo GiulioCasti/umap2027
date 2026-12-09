@@ -1,4 +1,4 @@
-"""NeuralMoE: the MoE of :mod:`.moe` with a transformer expert per source with a history.
+"""AttentionMoE: the MoE of :mod:`.moe` with a transformer expert per source with a history.
 
 For an event with gate inputs x and a candidate c:
 
@@ -147,7 +147,7 @@ class _Net(nn.Module):
         return torch.logsumexp(self.log_weights(b).unsqueeze(1) + self.experts(b), -1)
 
 
-class NeuralMoE:
+class AttentionMoE:
     def __init__(
         self,
         d_model: int = 64,
@@ -163,7 +163,7 @@ class NeuralMoE:
         early_stopping_quarters: int = 4,
         ple_bins: int = 8,
         seed: int = 0,
-        name: str = "NeuralMoE",
+        name: str = "AttentionMoE",
         device: str | None = None,
     ):
         if d_model % heads:
@@ -275,7 +275,7 @@ class NeuralMoE:
 
     def fit(self, train: ChoiceData, val: ChoiceData | None, active_sources: tuple[str, ...] = SOURCES) -> None:
         if train.events.height == 0:
-            raise ValueError("NeuralMoE: no training events")
+            raise ValueError("AttentionMoE: no training events")
         self.sources = tuple(s for s in SOURCES if s in active_sources)
         self.tok = RoundTokenizer(self.ple_bins)
         self.tok.learn(train)
@@ -299,7 +299,7 @@ class NeuralMoE:
 
     def _arrays(self, data: ChoiceData, with_label: bool) -> dict[str, Any]:
         if self.net is None:
-            raise ValueError("NeuralMoE: fit first")
+            raise ValueError("AttentionMoE: fit first")
         return self._encode(data, with_label)
 
     def _per_candidate(self, data: ChoiceData, values: np.ndarray, t: dict[str, Any]) -> pl.DataFrame:

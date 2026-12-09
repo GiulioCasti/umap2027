@@ -273,7 +273,7 @@ def _random_pipeline() -> dict:
                     "grid": {"n_estimators": [5, 10], "num_leaves": [7]},
                 },
                 "MoE": {"params": {"l2_theta": 1.0}, "grid": {"l2_theta": [1.0, 10.0]}},
-                "NeuralMoE": {
+                "AttentionMoE": {
                     "params": {
                         "d_model": 8,
                         "layers": 1,

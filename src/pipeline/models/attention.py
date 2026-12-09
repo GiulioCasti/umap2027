@@ -1,8 +1,8 @@
 """One transformer over the rounds of every source: the prediction model (B).
 
-The same inputs as the NeuralMoE (:mod:`.tokens`: the same history rows, candidate rows, person row,
+The same inputs as the AttentionMoE (:mod:`.tokens`: the same history rows, candidate rows, person row,
 ``prior_network`` and market columns) and the same pieces, but no source is kept apart and the score is
-free: B - NeuralMoE is what keeping the sources apart costs.
+free: B - AttentionMoE is what keeping the sources apart costs.
 
 - **Context**: the rows of person, org and network together (each token plus its source's embedding),
   after a ``[SUM]`` row that also carries the person row, through ``layers`` blocks of attention on the
@@ -12,7 +12,7 @@ free: B - NeuralMoE is what keeping the sources apart costs.
   ``prior_network`` added to its ``[ROW]`` token, through an MLP; each cell attends to the same column of
   the context (:func:`.tokens.column_readout`), never to the other candidates.
 - **Score**: an MLP of the readout, the candidate, their product (each averaged over the candidate's
-  cells) and the person: it can use the candidate alone and the person, which the NeuralMoE cannot.
+  cells) and the person: it can use the candidate alone and the person, which the AttentionMoE cannot.
 
 Trained with a softmax over each event's training candidates (``candidates.train_sampler``), one example per
 chosen round, the event's other chosen rounds left out. The epoch

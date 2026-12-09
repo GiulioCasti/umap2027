@@ -1,13 +1,13 @@
 """The pipeline from the command line: the same functions as the notebooks, without the narration.
 
     uv run python scripts/run.py tables                         # common tables -> data/processed/<key>/
-    uv run python scripts/run.py experiments                    # W&B sweep: random, LightGBM, MoE, NeuralMoE, Attention with their
+    uv run python scripts/run.py experiments                    # W&B sweep: random, LightGBM, MoE, AttentionMoE, Attention with their
                                                                 #   params, every window, ablations -> results/val/
     uv run python scripts/run.py experiments --stage test       # the same on the test (closed configuration only)
     uv run python scripts/run.py search --model LightGBM        # W&B sweep: hyperparameter search on one window
     uv run python scripts/run.py experiments --sweep-id ID      # another machine joins the same sweep
     uv run python scripts/run.py experiments --no-wandb         # the same runs, locally, one after the other
-    uv run python scripts/run.py experiments --override "sweeps.experiments.models=[NeuralMoE]"   # one model only
+    uv run python scripts/run.py experiments --override "sweeps.experiments.models=[AttentionMoE]"   # one model only
 
 The lists of runs are in experiments.py, the windows, the search window and method in the sweeps
 section of config/pipeline.yaml. Every W&B run is one model run; results/ keeps the positions and
@@ -59,7 +59,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("command", choices=COMMANDS)
     ap.add_argument(
         "--model",
-        choices=("LightGBM", "MoE", "NeuralMoE", "Attention"),
+        choices=("LightGBM", "MoE", "AttentionMoE", "Attention"),
         help="search: the family whose grid is searched",
     )
     ap.add_argument("--stage", choices=("val", "test"), default="val", help="experiments: val (default) or test")

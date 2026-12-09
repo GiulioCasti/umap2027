@@ -1,5 +1,5 @@
 """Rounds as rows of cell tokens and the attention blocks over them, shared by the transformer models
-(:mod:`.neural_moe`, :mod:`.attention`): both see the same inputs, through the same pieces.
+(:mod:`.attention_moe`, :mod:`.attention`): both see the same inputs, through the same pieces.
 
 **Tokens are cells** (the feature tokenizer of FT-Transformer, Gorishniy et al., 2021): every cell of a
 row is a token, its value's embedding plus its column's embedding. Categories get a learned embedding
@@ -19,12 +19,12 @@ the last training cut) and turns a :class:`ChoiceData` (one quarter) into arrays
 - ``H_*``: the history rows of person, org and network (``data.histories``: ``features.history``, the
   same for every model; packed by source, ``H_src`` the source), each a past round: sector, stage, country, path; amount, company
   age, team size, the stage as a number (its place in ``pitchbook.round_types``, Angel < Seed < Early <
-  Later), years before the cut. No lead and no investor ids (see :mod:`.neural_moe`);
+  Later), years before the cut. No lead and no investor ids (see :mod:`.attention_moe`);
 - ``C_*``: the candidate rows, the same cells without years before the cut; ``C_chosen`` (with the labels),
   the chosen rounds; ``C_prior_network``, log1p of
   how many of the person's usual co-investors invested in the candidate's company before the cut (0
   without the network); ``C_mkt``, the market match columns (0 without the market);
-- ``U_*``: the person row, the inputs of the NeuralMoE's gate (:class:`.moe.GateInputs`): the history
+- ``U_*``: the person row, the inputs of the AttentionMoE's gate (:class:`.moe.GateInputs`): the history
   sizes of the active sources, years since the last round, org size, the org's median round amount,
   investor type, role group.
 """
@@ -50,7 +50,7 @@ PAD, UNSEEN = 0, 1
 #: The cells of a round (history and candidate rows); a candidate has no years before the cut.
 ROUND_CATEGORICAL = ("sector", "stage", "country", "path")
 ROUND_NUMERIC = ("amount", "company_age", "team_size", "stage_rank", "years_before")
-#: The cells of the person row: the inputs of the NeuralMoE's gate.
+#: The cells of the person row: the inputs of the AttentionMoE's gate.
 PERSON_CATEGORICAL = tuple(EVENT_CATEGORICAL)
 PERSON_NUMERIC = ("n_person", "n_org", "n_network", "years_since_last", "org_size", "org_median_round_amount")
 #: Column ids.

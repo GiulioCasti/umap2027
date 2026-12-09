@@ -178,19 +178,19 @@ solo i round prima del 1° gennaio dell'anno del taglio. Formula, kernel, distri
   `date < cut` da sé.
 - **Modelli.** Il punteggio casuale (riferimento), LightGBM LambdaRank (il tetto
   tabellare: colonne di corrispondenza, caratteristiche della persona, il candidato da solo e
-  `prior_network` con gli stessi valori dei transformer, `features/candidate.py`), MoE lineare ([moe.md](moe.md): resta nel codice ma non negli esperimenti, il NeuralMoE fa
+  `prior_network` con gli stessi valori dei transformer, `features/candidate.py`), MoE lineare ([moe.md](moe.md): resta nel codice ma non negli esperimenti, l'AttentionMoE fa
   meglio con la stessa lettura del gate), `SplitByAngel`
-  (una copia del modello per gli angel e una per gli altri: controllo di robustezza), `NeuralMoE`
+  (una copia del modello per gli angel e una per gli altri: controllo di robustezza), `AttentionMoE`
   (il MoE con un esperto transformer sulla storia di ogni fonte, attenzione alternata sulla riga e
   sulla colonna e lettura del candidato colonna per colonna, solo attributi e niente identificativi
-  degli investitori, mercato lineare e gate del MoE: [neural_moe.md](neural_moe.md)),
+  degli investitori, mercato lineare e gate del MoE: [attention_moe.md](attention_moe.md)),
   `Attention`
-  (`models/attention.py`, il modello B: gli **stessi ingressi** del `NeuralMoE` e gli stessi pezzi di
+  (`models/attention.py`, il modello B: gli **stessi ingressi** dell'`AttentionMoE` e gli stessi pezzi di
   `models/tokens.py`: righe di celle, valore più identità della colonna, come in FT-Transformer e
   TabPFN; settore, stadio, paese, percorso; importo, età dell'azienda, team, stadio come numero, anni
   prima del taglio con il *piecewise linear encoding*; niente lead né identificativi degli investitori;
   quanti co-investitori abituali sono già nell'azienda candidata; colonne del mercato; la riga della
-  persona con gli ingressi del gate del `NeuralMoE`. Diverso solo nell'architettura: le righe di
+  persona con gli ingressi del gate dell'`AttentionMoE`. Diverso solo nell'architettura: le righe di
   persona, fondo e rete stanno in un contesto unico con l'etichetta della fonte, attenzione alternata
   sulla colonna e sulla riga, lettura del candidato colonna per colonna e un punteggio libero, che può
   usare il candidato da solo e la persona. Storie: `features.history`, come ogni modello; l'epoca si

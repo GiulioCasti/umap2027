@@ -1,8 +1,8 @@
-# NeuralMoE
+# AttentionMoE
 
 Lo stesso schema del [MoE](moe.md), un esperto per fonte e un gate, ma gli esperti di persona,
 fondo e rete sono transformer sulla storia della propria fonte invece di combinazioni lineari di
-colonne di corrispondenza. Codice: `src/pipeline/models/neural_moe.py`, classe `NeuralMoE`; il
+colonne di corrispondenza. Codice: `src/pipeline/models/attention_moe.py`, classe `AttentionMoE`; il
 tokenizer delle righe e i blocchi sono in `src/pipeline/models/tokens.py`, comuni con `Attention`, che riceve
 gli stessi ingressi.
 
@@ -104,18 +104,18 @@ log P(c) = logsumexp_s ( log w_s(x) + log P_s(c) ),  P_s = softmax sui candidati
 ## Controlli da riportare
 
 1. **Placebo per fonte** (`placebo`), per ogni esperto.
-2. **Coerenza con il MoE:** correlazione tra i pesi del gate di NeuralMoE e MoE, per evento e per
+2. **Coerenza con il MoE:** correlazione tra i pesi del gate di AttentionMoE e MoE, per evento e per
    gruppo (`evaluation.groups`: tipo d'investitore, fascia di storia, angel), sulla stessa finestra.
 3. **Ablazione contro gate:** il calo di MRR togliendo una fonte (`sweeps.experiments.ablations`),
    confrontato con il suo peso medio. Il calo di MRR misura quanto la fonte serve; i pesi sono la
    lettura per persona.
 
 Che `prior_network` usi solo round dell'azienda con data < `cut` è un test
-(`tests/test_neural_moe.py`).
+(`tests/test_attention_moe.py`).
 
 ## Test
 
-`tests/test_neural_moe.py`, su `make_random_tables`:
+`tests/test_attention_moe.py`, su `make_random_tables`:
 - una posizione per evento; punteggi finiti per ogni candidato; `score` uguale con e senza le
   etichette;
 - pesi e responsabilità che sommano a 1, con peso 0 per le fonti con storia vuota e per quelle

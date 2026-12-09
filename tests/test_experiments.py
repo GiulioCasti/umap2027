@@ -43,7 +43,7 @@ def test_the_lists_of_runs():
     ]
     exp = X.experiment_runs(RANDOM_PIPELINE, "val")
     names = [X.name(r) for r in exp]
-    assert names[:3] == ["random", "LightGBM", "LightGBM without person"] and "NeuralMoE without market" in names
+    assert names[:3] == ["random", "LightGBM", "LightGBM without person"] and "AttentionMoE without market" in names
     assert (
         len(exp) == 1 + 3 * 5 and "MoE" not in names and all(r["settings"] == {} for r in exp)
     )  # experiments use the params
@@ -51,11 +51,11 @@ def test_the_lists_of_runs():
     assert [X.name(r) for r in X.experiment_runs(no_abl, "test")] == [
         "random",
         "LightGBM",
-        "NeuralMoE",
+        "AttentionMoE",
         "Attention",
     ]
-    one = apply_override(no_abl, {"sweeps": {"experiments": {"models": ["NeuralMoE"]}}})
-    assert [X.name(r) for r in X.experiment_runs(one)] == ["NeuralMoE"]
+    one = apply_override(no_abl, {"sweeps": {"experiments": {"models": ["AttentionMoE"]}}})
+    assert [X.name(r) for r in X.experiment_runs(one)] == ["AttentionMoE"]
     with pytest.raises(ValueError):
         X.experiment_runs(apply_override(no_abl, {"sweeps": {"experiments": {"models": ["Neural"]}}}))
 

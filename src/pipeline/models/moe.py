@@ -116,7 +116,7 @@ def fit_betas(C: np.ndarray, L: np.ndarray, available: np.ndarray, betas: np.nda
 
 
 class GateInputs:
-    """The inputs of a gate over the sources (the MoE's, shared by :mod:`.neural_moe`): ``x`` (see the module
+    """The inputs of a gate over the sources (the MoE's, shared by :mod:`.attention_moe`): ``x`` (see the module
     docstring) and which sources an event can weigh. Means, standard deviations and categories from the
     training events (``fit=True``)."""
 

@@ -55,7 +55,7 @@ vecchia. Per far girare gli esperimenti su un'altra macchina basta copiare
 │   └── dati.md              # le tabelle PitchBook
 ├── notebooks/
 │   ├── 01_dati.ipynb        # dai CSV alle tabelle comuni, passaggio per passaggio, e i controlli
-│   └── 02_modelli.ipynb     # dai dati salvati ai risultati: riferimento, LightGBM, NeuralMoE, test
+│   └── 02_modelli.ipynb     # dai dati salvati ai risultati: riferimento, LightGBM, AttentionMoE, test
 ├── scripts/
 │   └── run.py               # la riga di comando: tables, val, ablations, all, test
 ├── src/pipeline/            # il pacchetto, un modulo per passaggio
@@ -66,7 +66,7 @@ vecchia. Per far girare gli esperimenti su un'altra macchina basta copiare
 │   ├── histories.py         # 4  storie delle quattro fonti
 │   ├── person_features.py   # 5  caratteristiche della persona al taglio
 │   ├── features/            # 6  colonne di corrispondenza e caratteristiche dell'evento
-│   ├── models/              # 7  interfaccia, riferimento casuale, LightGBM, NeuralMoE, Attention (MoE lineare fuori dagli esperimenti)
+│   ├── models/              # 7  interfaccia, riferimento casuale, LightGBM, AttentionMoE, Attention (MoE lineare fuori dagli esperimenti)
 │   ├── evaluation.py        # 7  metriche, bootstrap, validate e run
 │   ├── experiments.py       #    griglie, ablazioni, test (usate da scripts/run.py)
 │   ├── checks.py            # 8  controlli di leakage
@@ -100,8 +100,8 @@ anche su un server.
 | Passaggio | Notebook | Comando | Tempo, memoria |
 |---|---|---|---|
 | CSV → tabelle comuni | `01_dati.ipynb` (fino alla fine, salva le tabelle) | `scripts/run.py tables` | ~10 s, 2 GB |
-| esperimenti sulla validazione: casuale, LightGBM, NeuralMoE, Attention con le impostazioni scelte (il MoE lineare non gira più), W1 e W2, ablazioni se `sweeps.experiments.ablations` | `02_modelli.ipynb`, sezioni 1–3 (senza ablazioni) | `scripts/run.py experiments` | ~20 min, ~2 h con le ablazioni; qualche GB |
-| ricerca degli iperparametri, solo sulla validazione di W1, su 499 negativi per evento | — | `scripts/run.py search --model LightGBM` (o `NeuralMoE`, `Attention`) | ~1 h LightGBM; i neurali sul server con la GPU |
+| esperimenti sulla validazione: casuale, LightGBM, AttentionMoE, Attention con le impostazioni scelte (il MoE lineare non gira più), W1 e W2, ablazioni se `sweeps.experiments.ablations` | `02_modelli.ipynb`, sezioni 1–3 (senza ablazioni) | `scripts/run.py experiments` | ~20 min, ~2 h con le ablazioni; qualche GB |
+| ricerca degli iperparametri, solo sulla validazione di W1, su 499 negativi per evento | — | `scripts/run.py search --model LightGBM` (o `AttentionMoE`, `Attention`) | ~1 h LightGBM; i neurali sul server con la GPU |
 | test, a configurazione chiusa | `02_modelli.ipynb`, sezione 4 (`ESEGUI_TEST`) | `scripts/run.py experiments --stage test` | |
 
 Esperimenti e ricerca sono **sweep di Weights & Biases**: la lista delle run sta in
@@ -116,8 +116,8 @@ uv run python scripts/run.py tables
 uv run python scripts/run.py experiments                       # sweep: crea e lavora -> results/val/
 uv run python scripts/run.py experiments --sweep-id <id>       # un'altra macchina sullo stesso sweep
 uv run python scripts/run.py experiments --no-wandb --count 3  # in locale, le prime 3 run (prova)
-uv run python scripts/run.py experiments --override "sweeps.experiments.models=[NeuralMoE]"  # un solo modello
-uv run python scripts/run.py search --model NeuralMoE          # ricerca: alla fine stampa il punto migliore
+uv run python scripts/run.py experiments --override "sweeps.experiments.models=[AttentionMoE]"  # un solo modello
+uv run python scripts/run.py search --model AttentionMoE          # ricerca: alla fine stampa il punto migliore
 uv run python scripts/run.py experiments --stage test          # solo quando la configurazione è decisa
 ```
 
@@ -148,7 +148,7 @@ uv run wandb login
   `results/` e per il notebook), il tipo di job il passo (`val`, `ablations`, `test`);
 - la **configurazione** contiene tutta `pipeline.yaml`, la macchina, il commit del codice (con
   `-dirty` se ci sono modifiche non committate), l'origine (`cli` o `notebook`) e gli `--override`;
-- si registrano metriche ed errori standard, i secondi e, per il NeuralMoE, i θ del mercato e i pesi medi del gate per
+- si registrano metriche ed errori standard, i secondi e, per l'AttentionMoE, i θ del mercato e i pesi medi del gate per
   tipo d'investitore.
 
 Si spegne con `--no-wandb` (riga di comando) o `USE_WANDB = False` (prima cella di `02_modelli`).
@@ -178,7 +178,7 @@ results/
 ├── val/
 │   ├── summary.csv          # una riga per (finestra, modello): HR@k, NDCG@10, MRR, AUC con errore standard
 │   └── W1/<run>/, W2/<run>/ # positions.parquet (punteggio e posizione di ogni round scelto) + config.yaml;
-│                            #   <run> = random, LightGBM, NeuralMoE, LightGBM_without_org, ...
+│                            #   <run> = random, LightGBM, AttentionMoE, LightGBM_without_org, ...
 ├── search/                  # stessa forma: un punto della griglia per run, su W1
 ├── test/                    # stessa forma
 └── variants/<nome>/         # le varianti, ciascuna con la sua val/ (e search/, test/)

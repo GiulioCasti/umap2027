@@ -90,9 +90,9 @@ def test_candidate_has_no_years_cell(d):
     assert x["C_num_on"][..., ROUND_NUMERIC.index("amount")][on].all()
 
 
-def test_same_inputs_as_neural_moe(d):
-    """B and the NeuralMoE read the same arrays: only the architecture differs."""
-    a, n = small(), make_model("NeuralMoE", {}, RANDOM_PIPELINE)
+def test_same_inputs_as_attention_moe(d):
+    """B and the AttentionMoE read the same arrays: only the architecture differs."""
+    a, n = small(), make_model("AttentionMoE", {}, RANDOM_PIPELINE)
     for m in (a, n):
         m.fit(d[("W1", "train")], None)
     b = next(d[("W1", "val")].batches()).for_scoring()

@@ -25,7 +25,7 @@ def d(t):
 
 
 def small(**kw):
-    return make_model("NeuralMoE", kw, RANDOM_PIPELINE)
+    return make_model("AttentionMoE", kw, RANDOM_PIPELINE)
 
 
 @pytest.fixture(scope="module")
