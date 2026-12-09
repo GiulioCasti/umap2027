@@ -166,7 +166,9 @@ models:
       warmup_epochs: 2
       early_stopping_quarters: 4
       ple_bins: 8
-    grid: {d_model: [64, 128], layers: [1, 2], dropout: [0.1, 0.3]}
+    # The same grid for the two transformers (same inputs and pieces): width, blocks, learning rate;
+    # dropout fixed at 0.1, the epoch count chosen by early stopping.
+    grid: {d_model: [64, 128], layers: [1, 2], lr: [0.0005, 0.001]}
   Attention:
     # One transformer over the rounds of person, org and network together (src/pipeline/models/attention.py):
     # the same inputs and pieces as the AttentionMoE (cells, attention on the column and on the row, time
@@ -184,7 +186,7 @@ models:
       max_epochs: 8
       early_stopping_quarters: 4
       ple_bins: 8
-    grid: {d_model: [64, 128], layers: [1, 2, 4], dropout: [0.1, 0.3]}
+    grid: {d_model: [64, 128], layers: [1, 2], lr: [0.0005, 0.001]}   # the same as AttentionMoE
 
 sweeps:
   # Hyperparameter search (scripts/run.py search --model LightGBM|MoE): models.<family>.grid on the
