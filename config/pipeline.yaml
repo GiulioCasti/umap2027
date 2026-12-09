@@ -45,7 +45,7 @@ dates:
 # ---------------------------------------------------------------- 2. events [key]
 windows:
   W1: {T: 2022, start: 2022-01-01, end: 2023-12-31}
-  W2: {T: 2024, start: 2024-01-01, end: 2025-08-31}
+  W2: {T: 2024, start: 2024-01-01, end: 2025-06-30}   # D4: 2025Q3 holds only ~590 candidates (July-August)
 
 events:
   # Minimum past rounds of the person (before the cut). 1: a first investment in the data has

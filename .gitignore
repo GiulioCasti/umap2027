@@ -28,3 +28,6 @@ log/
 .env
 wandb/
 papers/
+
+# Draft of the paper (LaTeX, figures): local only, never versioned
+paper/

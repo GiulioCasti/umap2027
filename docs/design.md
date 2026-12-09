@@ -105,7 +105,8 @@ tabelle: si calcolano un trimestre o un blocco di eventi alla volta.
 - **`cut`** = 1° giorno del trimestre, in ogni split. Non si taglia alla data della scelta:
   rivelerebbe il giorno del round scelto e metterebbe nelle storie i candidati del trimestre già
   avvenuti, mentre il round scelto non ci sarebbe mai.
-- Finestre: W1 = 2022–23 (T = 2022), W2 = 2024–ago 2025 (T = 2024). Test = la finestra;
+- Finestre: W1 = 2022–23 (T = 2022), W2 = gennaio 2024–giugno 2025 (T = 2024; luglio–agosto 2025, gli ultimi
+  mesi dell'estrazione, hanno solo circa 590 candidati e restano fuori). Test = la finestra;
   validazione = l'anno T−1; training = i 5 anni prima (`events.past_years: 6`). Dopo la scelta
   delle impostazioni, `evaluation.run` riaddestra su training + validazione.
 - `min_history: 1`: il primo investimento di una persona nei dati non è un evento (non c'è una
