@@ -65,9 +65,8 @@ events:
 candidates:
   # Every model is scored on an event's chosen rounds plus n_negatives of its other candidates,
   # drawn uniformly with one generator per event (seeds.candidates; the same sample for every
-  # model, whatever the batch). null = all the quarter's candidates: the final validation and the
-  # test. The hyperparameter search draws sweeps.search.n_negatives instead (faster; the chosen
-  # point is then run on all of them).
+  # model, whatever the batch). null = all the quarter's candidates: the search, the validation and
+  # the test.
   eval_sampler: {n_negatives: null}
   # What trained models learn from: 499 uniform negatives per event, the same draw for every model.
   train_sampler: {n_negatives: 499}
@@ -190,9 +189,9 @@ models:
 
 sweeps:
   # Hyperparameter search (scripts/run.py search --model LightGBM|MoE): models.<family>.grid on the
-  # validation of one window only, on n_negatives sampled negatives per event; W&B picks the points
+  # validation of one window only, on all its candidates like every run; W&B picks the points
   # (method: grid, random or bayes).
-  search: {window: W1, method: grid, n_negatives: 499}
+  search: {window: W1, method: grid}
   # Experiments (scripts/run.py experiments [--stage test]): these models (random and the families of
   # experiments.FAMILIES) with their params, on these windows; with ablations, the models also without
   # one source at a time. One model only: --override "sweeps.experiments.models=[AttentionMoE]". The

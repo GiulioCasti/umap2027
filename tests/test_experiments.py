@@ -71,7 +71,7 @@ def test_execute_saves_positions_and_summary(setup, tmp_path):
     assert s["model"].to_list() == ["random", "LightGBM", "LightGBM without person"]
     assert all(n == d[("W1", "val")].events["choices"].list.len().sum() and "seconds" in e for n, e in got)
     s = pl.read_csv(tmp_path / "search" / "summary.csv")
-    assert s["evaluation"].to_list() == ["4 negatives"]  # the search samples sweeps.search.n_negatives
+    assert s["evaluation"].to_list() == ["8 negatives"]  # the search is scored like every run (eval_sampler)
     X.execute(X.experiment_runs(RANDOM_PIPELINE)[0], d, t, RANDOM_PIPELINE, tmp_path)  # rerun: replaced, not doubled
     assert pl.read_csv(tmp_path / "val" / "summary.csv").height == 3
     assert X.best(tmp_path, "LightGBM") == {"n_estimators": 5, "num_leaves": 7}

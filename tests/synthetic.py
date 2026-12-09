@@ -296,7 +296,7 @@ def _random_pipeline() -> dict:
                 },
             },
             "sweeps": {
-                "search": {"window": "W1", "method": "grid", "n_negatives": 4},
+                "search": {"window": "W1", "method": "grid"},
                 "experiments": {"windows": ["W1"], "ablations": True},
             },
         },

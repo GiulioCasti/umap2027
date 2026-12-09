@@ -130,10 +130,9 @@ tabelle: si calcolano un trimestre o un blocco di eventi alla volta.
   successivo a poche settimane, mai alternative indipendenti (0,5% delle aziende-trimestre). Hanno
   tutti data ≥ `cut`, quindi nessuno è in una storia.
 - **Valutazione su tutti i candidati del trimestre** (`eval_sampler.n_negatives: null`, D2), gli
-  stessi per ogni modello: 1.800–3.700 per evento. La ricerca degli iperparametri usa un campione di
-  `sweeps.search.n_negatives` (499) negativi per evento (stesso campione per ogni modello,
-  `seeds.candidates`); il punto scelto si rifà su tutti. L'addestramento usa 499 negativi
-  uniformi per evento (`train_sampler`), estratti allo stesso modo.
+  stessi per ogni modello, ricerca degli iperparametri compresa: 1.800–3.700 per evento.
+  L'addestramento usa 499 negativi uniformi per evento (`train_sampler`), estratti per evento con
+  `seeds.candidates` (stesso campione per ogni modello).
 
 ### 4. Storie (`histories.py`)
 

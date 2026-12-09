@@ -126,7 +126,7 @@ default è il one-hot.
 ## B. Attributi del candidato
 
 I candidati di un evento sono i round VC del trimestre: le scelte della persona più tutti gli altri
-(in valutazione) o 499 negativi uniformi (in addestramento e nella ricerca degli iperparametri). Ogni round ha sette attributi, tutti categorici (`round_attributes`):
+(in valutazione, ricerca degli iperparametri compresa) o 499 negativi uniformi (in addestramento). Ogni round ha sette attributi, tutti categorici (`round_attributes`):
 cinque del round e due della startup (tabella `startups`). L'elenco è in
 `features.match.attributes`.
 

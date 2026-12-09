@@ -34,7 +34,6 @@ from typing import Any
 import polars as pl
 
 from pipeline import evaluation as V
-from pipeline.config import apply_override
 from pipeline.models.attention import AttentionRanker
 from pipeline.models.attention_moe import AttentionMoE
 from pipeline.models.base import ChoiceData
@@ -155,14 +154,9 @@ def execute(
     log: Callable[..., None] | None = None,
 ) -> list[dict[str, Any]]:
     """Fit and score one run, save its positions and its summary row; ``log(pos, model, data, extra)`` (a
-    W&B run) receives the result. The candidates of ``candidates.eval_sampler`` (all of them), but a sample of
-    ``sweeps.search.n_negatives`` in the hyperparameter search (the chosen point is then run on all of them).
-    Returns the summary rows."""
+    W&B run) receives the result, with the candidates it was scored on (``evaluation``). Every stage, the search
+    too, is scored on the candidates of ``candidates.eval_sampler`` (all of them). Returns the summary rows."""
     stage, window = run["stage"], run["window"]
-    if stage == "search":
-        n = pipeline["sweeps"]["search"]["n_negatives"]
-        pipeline = apply_override(pipeline, {"candidates": {"eval_sampler": {"n_negatives": n}}})
-        data = {k: ChoiceData(d.events, tables, pipeline, d.histories, d.person_features) for k, d in data.items()}
     model = make_model(run["model"], run["settings"], pipeline)
     active = tuple(s for s in pipeline["sources"] if s != run["without"])
     start = time.time()
@@ -176,7 +170,8 @@ def execute(
         window=window, settings=run["settings"], active_sources=list(active),
     )  # fmt: skip
     n = pipeline["candidates"]["eval_sampler"]["n_negatives"]
-    rows = [_row(run, pos, pipeline, evaluation="all candidates" if n is None else f"{n} negatives")]
+    extra["evaluation"] = "all candidates" if n is None else f"{n} negatives"
+    rows = [_row(run, pos, pipeline, evaluation=extra["evaluation"])]
     scored = data[(window, "test" if stage == "test" else "val")]
     _write_summary(rows, Path(out) / stage / "summary.csv")
     if log:

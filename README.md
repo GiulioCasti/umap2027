@@ -101,7 +101,7 @@ anche su un server.
 |---|---|---|---|
 | CSV → tabelle comuni | `01_dati.ipynb` (fino alla fine, salva le tabelle) | `scripts/run.py tables` | ~10 s, 2 GB |
 | esperimenti sulla validazione: casuale, LightGBM, AttentionMoE, Attention con le impostazioni scelte (il MoE lineare non gira più), W1 e W2, ablazioni se `sweeps.experiments.ablations` | `02_modelli.ipynb`, sezioni 1–3 (senza ablazioni) | `scripts/run.py experiments` | ~20 min, ~2 h con le ablazioni; qualche GB |
-| ricerca degli iperparametri, solo sulla validazione di W1, su 499 negativi per evento | — | `scripts/run.py search --model LightGBM` (o `AttentionMoE`, `Attention`) | ~1 h LightGBM; i neurali sul server con la GPU |
+| ricerca degli iperparametri, solo sulla validazione di W1, su tutti i candidati | — | `scripts/run.py search --model LightGBM` (o `AttentionMoE`, `Attention`) | ~1 h LightGBM; i neurali sul server con la GPU |
 | test, a configurazione chiusa | `02_modelli.ipynb`, sezione 4 (`ESEGUI_TEST`) | `scripts/run.py experiments --stage test` | |
 
 Esperimenti e ricerca sono **sweep di Weights & Biases**: la lista delle run sta in
