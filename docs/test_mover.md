@@ -11,20 +11,24 @@ persona viene tutta da altri fondi e quella del fondo nuovo non la contiene
 
 ## Definizione
 
-Un evento è **mover** se:
-- ha un fondo rappresentato (`represented_org`, quindi gli angel sono sempre esclusi);
-- la persona non ha **mai** fatto un round con quel fondo con data < `cut`;
-- la persona ha almeno un round con un **altro** fondo nei `histories.history_years` anni prima
-  del `cut`, cioè dentro la sua storia.
+Ogni **scelta** ha un tipo, rispetto al fondo della persona al taglio (`represented_org`, mai letto
+dalle scelte):
+- **stayer**: la scelta è per il fondo al taglio;
+- **mover**: la scelta è per un altro fondo, con cui la persona non ha **mai** investito prima del
+  `cut`, da parte di chi ha un fondo al taglio;
+- **twin**: un mover verso un fondo che era in almeno `events.twin_share` (0,5) dei round del fondo
+  al taglio nei `histories.history_years` anni prima: due `InvestorID` dello stesso gestore, non un
+  vero cambio di fondo, fuori dal test;
+- **other**: una scelta da angel, una scelta per un altro fondo già usato, o una persona senza fondo
+  al taglio.
 
-Sono circa il 3,5% degli eventi con un fondo, stabili negli anni:
+Un evento può avere scelte di tipi diversi: nel test ogni gruppo tiene solo le sue scelte, le altre
+dell'evento non sono né positivi né negativi.
 
-| Anno (W1) | 2016 | 2017 | 2018 | 2019 | 2020 | 2021 (validazione) |
-|---|---|---|---|---|---|---|
-| eventi con un fondo | 1.304 | 1.533 | 1.769 | 2.009 | 2.461 | 3.260 |
-| mover | 55 | 54 | 66 | 62 | 70 | 113 |
-
-Nel test: 195 in W1, 103 in W2.
+I mover sono pochi: 193 scelte nel test di W1, 101 nella validazione, 292 nel training; 102 e 83 nel
+test e nella validazione di W2, contro migliaia di stayer. Sono più frequenti con una storia corta (in
+W1 il 5,5% delle scelte di chi ha un fondo al taglio in fascia 1, lo 0,9% con 10 o più round), quindi
+il confronto con gli stayer si fa dentro la fascia di storia (`01_dati`, 2.7).
 
 Alternative scartate:
 - tutti gli eventi nei 12 mesi dopo il primo round col fondo nuovo: più casi, ma la storia della
@@ -34,19 +38,19 @@ Alternative scartate:
 
 ## Dove sta
 
-- **`events.movers(events, tables, pipeline)`**: `event_id`, `is_mover`, `prev_org_id` (il fondo
-  dell'ultimo round con un altro fondo dentro la storia), `prev_shared` (quota dei round del
-  vecchio fondo a cui ha partecipato anche il nuovo: se è alta, i due `InvestorID` potrebbero
-  essere fondi gemelli dello stesso gestore). È una funzione a parte, **non una colonna di
-  `events`**: `events` arriva ai modelli e il gate non deve vedere la marca, altrimenti il
-  controllo sarebbe circolare. Legge solo `person_rounds` con data < `cut`.
-- **Test** in `tests/test_movers.py`: fondo nuovo con un round precedente altrove → mover; stesso
-  fondo → no; round altrove solo prima della storia → no; angel → no; un round dopo il `cut` col
-  fondo nuovo non cambia il risultato.
-- **`01_dati.ipynb`, 2.6**: conteggi per finestra e split, quota per tipo d'investitore, esempi,
-  distribuzione di `prev_shared`.
+- **`events.movers(events, tables, pipeline)`**: una riga per scelta, `event_id`, `round_id`,
+  `kind` (il tipo), `prev_org_id` (il fondo al taglio), `prev_shared` (la quota dei round del fondo
+  al taglio a cui ha partecipato il fondo della scelta, che separa twin e mover). È una funzione a
+  parte, **non una colonna di `events`**: `events` arriva ai modelli e il gate non deve vedere il
+  tipo, altrimenti il controllo sarebbe circolare. Legge le scelte, quindi è solo una variabile
+  d'analisi.
+- **Test** in `tests/test_movers.py`: i quattro tipi, ogni scelta dell'evento per conto suo, la
+  soglia `twin_share`, un round dopo il `cut` che non cambia niente, nessun mover senza fondo al
+  taglio.
+- **`01_dati.ipynb`, 2.7**: scelte per tipo, finestra e split, quota di mover per fascia di storia,
+  esempi, distribuzione di `prev_shared`.
 - **`02_modelli.ipynb`, 3.2**: pesi a priori e responsabilità dell'AttentionMoE per persona e fondo, su
-  mover e stayer (gli altri eventi con un fondo), in totale e per fascia di storia, sulla
+  mover e stayer, in totale e per fascia di storia, sulla
   validazione. Se il gate legge davvero l'autonomia, il peso della persona non dovrebbe crollare
   nei mover rispetto agli stayer della stessa fascia.
 
@@ -93,6 +97,6 @@ dato la fonte); "NB all" era la media dei quattro punteggi. Non si addestrava.
 
 ## Scelte aperte
 
-- La soglia di `prev_shared` oltre cui un mover è un fondo gemello (REMINDER in `01_dati` 2.6).
+- La soglia di `prev_shared` oltre cui un mover è un fondo gemello (`events.twin_share`, `01_dati` 2.7).
 - Niente ripesatura degli stayer sulla distribuzione delle fasce dei mover: basta il confronto
   per fascia.
