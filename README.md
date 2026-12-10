@@ -57,7 +57,7 @@ vecchia. Per far girare gli esperimenti su un'altra macchina basta copiare
 │   ├── 01_dati.ipynb        # dai CSV alle tabelle comuni, passaggio per passaggio, e i controlli
 │   └── 02_modelli.ipynb     # dai dati salvati ai risultati: riferimento, LightGBM, AttentionMoE, test
 ├── scripts/
-│   └── run.py               # la riga di comando: tables, val, ablations, all, test
+│   └── run.py               # la riga di comando: tables, search, experiments
 ├── src/pipeline/            # il pacchetto, un modulo per passaggio
 │   ├── adapters/pitchbook/  # 1  dai CSV allo schema comune (l'unico codice che legge i dati grezzi)
 │   ├── schema.py            #    lo schema comune e la sua validazione
@@ -100,7 +100,7 @@ anche su un server.
 | Passaggio | Notebook | Comando | Tempo, memoria |
 |---|---|---|---|
 | CSV → tabelle comuni | `01_dati.ipynb` (fino alla fine, salva le tabelle) | `scripts/run.py tables` | ~10 s, 2 GB |
-| esperimenti sulla validazione: casuale, LightGBM, AttentionMoE, Attention con le impostazioni scelte (il MoE lineare non gira più), W1 e W2, ablazioni se `sweeps.experiments.ablations`; ogni modello una volta per seme di `seeds.models` | `02_modelli.ipynb`, sezioni 1–3 (senza ablazioni, un seme) | `scripts/run.py experiments` | ~20 min per seme, ~2 h con le ablazioni; qualche GB |
+| esperimenti sulla validazione: casuale, LightGBM, AttentionMoE, Attention con le impostazioni scelte (il MoE lineare non gira più), W1 e W2, senza le fonti di `sweeps.experiments.ablations`, una alla volta; ogni modello una volta per seme di `seeds.models` | `02_modelli.ipynb`, sezioni 1–3 (senza ablazioni, un seme) | `scripts/run.py experiments` | ~20 min per seme, ~2 h con le ablazioni; qualche GB |
 | ricerca degli iperparametri, solo sulla validazione di W1, su tutti i candidati, ogni punto con ogni seme | — | `scripts/run.py search --model LightGBM` (o `AttentionMoE`, `Attention`) | ~1 h LightGBM per seme; i neurali sul server con la GPU |
 | test, a configurazione chiusa | `02_modelli.ipynb`, sezione 4 (`ESEGUI_TEST`) | `scripts/run.py experiments --stage test` | |
 
@@ -145,7 +145,7 @@ uv run wandb login
 ```
 
 - il **gruppo** è la variante (`--variant`, oppure il nome della cartella `--out`; `main` per
-  `results/` e per il notebook), il tipo di job il passo (`val`, `ablations`, `test`);
+  `results/` e per il notebook), il tipo di job lo stadio (`search`, `val`, `test`);
 - la **configurazione** contiene tutta `pipeline.yaml`, la macchina, il commit del codice (con
   `-dirty` se ci sono modifiche non committate), l'origine (`cli` o `notebook`) e gli `--override`;
 - si registrano metriche ed errori standard, i secondi e, per l'AttentionMoE, i θ del mercato e i pesi medi del gate per

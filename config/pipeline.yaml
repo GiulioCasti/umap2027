@@ -46,6 +46,12 @@ dates:
 windows:
   W1: {T: 2022, start: 2022-01-01, end: 2023-12-31}
   W2: {T: 2024, start: 2024-01-01, end: 2025-06-30}   # D4: 2025Q3 holds only ~590 candidates (July-August)
+  # RQ3 rolling window: one model per evaluated year, trained on the 6 years before it (the last one as
+  # validation). 2022 and 2024 are the test years of W1 and W2 (their models, the units of that year only);
+  # 2025 stays out (only January-June).
+  R2020: {T: 2020, start: 2020-01-01, end: 2020-12-31}
+  R2021: {T: 2021, start: 2021-01-01, end: 2021-12-31}
+  R2023: {T: 2023, start: 2023-01-01, end: 2023-12-31}
 
 events:
   # Minimum past rounds of the person (before the cut). 1: a first investment in the data has
@@ -199,7 +205,9 @@ sweeps:
   experiments:
     windows: [W1, W2]
     models: [random, LightGBM, AttentionMoE, Attention]
-    ablations: false
+    ablations: []                # sources left out one at a time, e.g. [person, org, network, market]
+  # RQ3 (rolling window): --override "sweeps.experiments.windows=[R2020,R2021,R2023]"
+  #   "sweeps.experiments.models=[LightGBM,AttentionMoE]" "sweeps.experiments.ablations=[person,org]" --stage test
 
 evaluation:
   bootstrap: 2000                # replicates of the bootstrap clustered by person

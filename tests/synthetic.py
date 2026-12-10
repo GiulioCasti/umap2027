@@ -297,7 +297,7 @@ def _random_pipeline() -> dict:
             },
             "sweeps": {
                 "search": {"window": "W1", "method": "grid"},
-                "experiments": {"windows": ["W1"], "ablations": True},
+                "experiments": {"windows": ["W1"], "ablations": ["person", "org", "network", "market"]},
             },
             "seeds": {"models": [0, 1]},  # two seeds: every list of runs and metric with more than one, fast
         },

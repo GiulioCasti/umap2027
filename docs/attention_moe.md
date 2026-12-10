@@ -106,7 +106,7 @@ log P(c) = logsumexp_s ( log w_s(x) + log P_s(c) ),  P_s = softmax sui candidati
 1. **Placebo per fonte** (`placebo`), per ogni esperto.
 2. **Coerenza con il MoE:** correlazione tra i pesi del gate di AttentionMoE e MoE, per evento e per
    gruppo (`evaluation.groups`: tipo d'investitore, fascia di storia, angel), sulla stessa finestra.
-3. **Ablazione contro gate:** il calo di MRR togliendo una fonte (`sweeps.experiments.ablations`),
+3. **Ablazione contro gate:** il calo di MRR togliendo una fonte (le fonti di `sweeps.experiments.ablations`),
    confrontato con il suo peso medio. Il calo di MRR misura quanto la fonte serve; i pesi sono la
    lettura per persona.
 

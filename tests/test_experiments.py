@@ -53,7 +53,7 @@ def test_the_lists_of_runs():
     names = [X.name(r) for r in exp]
     assert names[:3] == ["random", "LightGBM", "LightGBM without person"] and "AttentionMoE without market" in names
     assert "MoE" not in names and all(r["settings"] == {} for r in exp)  # experiments use the params
-    no_abl = apply_override(RANDOM_PIPELINE, {"sweeps": {"experiments": {"ablations": False}}})
+    no_abl = apply_override(RANDOM_PIPELINE, {"sweeps": {"experiments": {"ablations": []}}})
     assert [(X.name(r), r["seed"]) for r in X.experiment_runs(no_abl, "test")] == [
         (m, k) for k in (0, 1) for m in ("random", "LightGBM", "AttentionMoE", "Attention")
     ]
@@ -61,6 +61,14 @@ def test_the_lists_of_runs():
     assert [X.name(r) for r in X.experiment_runs(one)] == ["AttentionMoE", "AttentionMoE"]
     with pytest.raises(ValueError):
         X.experiment_runs(apply_override(no_abl, {"sweeps": {"experiments": {"models": ["Neural"]}}}))
+    two = apply_override(no_abl, {"sweeps": {"experiments": {"models": ["LightGBM"], "ablations": ["person", "org"]}}})
+    assert [X.name(r) for r in X.experiment_runs(two) if r["seed"] == 0] == [
+        "LightGBM",
+        "LightGBM without person",
+        "LightGBM without org",
+    ]
+    with pytest.raises(ValueError):
+        X.experiment_runs(apply_override(no_abl, {"sweeps": {"experiments": {"ablations": ["team"]}}}))
 
 
 def test_every_model_runs_once_per_seed():

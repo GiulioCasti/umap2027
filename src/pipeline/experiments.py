@@ -11,7 +11,7 @@ Two lists, from the ``sweeps`` section of the configuration:
   random score, LightGBM, the MoE, the MoE with transformer experts ``AttentionMoE``, the transformer
   ``Attention``) with ``models.<family>.params`` (the chosen settings: after a search, copy the best point
   there), on every window of ``sweeps.experiments.windows``, with all sources and, with
-  ``sweeps.experiments.ablations``, without one source at a time. ``test`` only at closed
+  ``sweeps.experiments.ablations``, without one of those sources at a time. ``test`` only at closed
   configuration: :func:`pipeline.evaluation.run` (refit on train + validation) and the same
   fitted model on all the candidates of the quarter, to check that sampling does not change
   the order of the models.
@@ -129,14 +129,17 @@ def search_runs(pipeline: dict[str, Any], family: str) -> list[dict[str, Any]]:
 
 def experiment_runs(pipeline: dict[str, Any], stage: str = "val") -> list[dict[str, Any]]:
     """The models of ``sweeps.experiments.models`` (``random`` and families of :data:`FAMILIES`) with their
-    ``params`` on every window of ``sweeps.experiments``; with ``ablations``, the families also without each
-    source of ``sources``. Every run once per seed of ``seeds.models``, seed by seed: the first seed gives every
+    ``params`` on every window of ``sweeps.experiments``, the families also without each source of
+    ``ablations``. Every run once per seed of ``seeds.models``, seed by seed: the first seed gives every
     model first."""
     opts = pipeline["sweeps"]["experiments"]
     unknown = set(opts["models"]) - {"random", *FAMILIES}
     if unknown:
         raise ValueError(f"sweeps.experiments.models: unknown {sorted(unknown)}")
-    left_out = ["none", *(pipeline["sources"] if opts["ablations"] else [])]
+    unknown = set(opts["ablations"]) - set(pipeline["sources"])
+    if unknown:
+        raise ValueError(f"sweeps.experiments.ablations: unknown sources {sorted(unknown)}")
+    left_out = ["none", *opts["ablations"]]
     return [
         _run(stage, w, m, without=x, seed=k)
         for k in pipeline["seeds"]["models"]

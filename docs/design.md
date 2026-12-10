@@ -113,6 +113,12 @@ tabelle: si calcolano un trimestre o un blocco di eventi alla volta.
   mesi dell'estrazione, hanno solo circa 590 candidati e restano fuori). Test = la finestra;
   validazione = l'anno T−1; training = i 5 anni prima (`events.past_years: 6`). Dopo la scelta
   delle impostazioni, `evaluation.run` riaddestra su training + validazione.
+- Finestra mobile della RQ3: un modello per anno valutato 2020–2024, addestrato sui 6 anni prima
+  (l'ultimo come validazione, poi riaddestrato su tutti e 6), con gli iperparametri già scelti; valuta
+  le unità di quell'anno una volta sola. 2020, 2021 e 2023 sono le finestre `R2020`, `R2021`, `R2023`
+  (T = l'anno, test = l'anno); 2022 e 2024 sono gli anni di test di W1 e W2, letti con i loro modelli
+  sulle sole unità di quell'anno. Il 2025 (gennaio–giugno) resta fuori. Il primo modello impara dal
+  2014–2019, con storie dal 2011.
 - `min_history: 1`: il primo investimento di una persona nei dati non è un evento (non c'è una
   storia della persona da cui misurare l'autonomia).
 - `exclude_jan1_rounds`: i round datati al 1° gennaio o riparati non sono né eventi né
@@ -234,7 +240,9 @@ solo i round prima del 1° gennaio dell'anno del taglio. Formula, kernel, distri
   validazione di W1 (`scripts/run.py search`, sweep W&B: ogni punto della griglia con ogni seme) e
   il punto con l'MRR medio sui semi più alto va in `models.<famiglia>.params`; gli esperimenti
   (`scripts/run.py experiments`, sweep W&B) usano quelle impostazioni su tutte le finestre, con
-  `sweeps.experiments.ablations` anche le ablazioni (`active_sources`: senza una fonte alla volta).
+  le ablazioni di `sweeps.experiments.ablations` (`active_sources`: senza una di quelle fonti alla
+  volta). La RQ3 gira sulle finestre `R2020`, `R2021`, `R2023` con LightGBM e AttentionMoE, completi,
+  senza persona e senza fondo (il comando in `config/pipeline.yaml`, `sweeps`).
 
 ### 8. Controlli di leakage (`checks.py`)
 
