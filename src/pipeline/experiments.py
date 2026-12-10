@@ -12,9 +12,9 @@ Two lists, from the ``sweeps`` section of the configuration:
   ``Attention``) with ``models.<family>.params`` (the chosen settings: after a search, copy the best point
   there), on every window of ``sweeps.experiments.windows``, with all sources and, with
   ``sweeps.experiments.ablations``, without one of those sources at a time. ``test`` only at closed
-  configuration: :func:`pipeline.evaluation.run` (refit on train + validation) and the same
-  fitted model on all the candidates of the quarter, to check that sampling does not change
-  the order of the models.
+  configuration: :func:`pipeline.evaluation.run` (refit on train + validation).
+
+Every run is scored on all the candidates of the quarter (``candidates.eval_sampler``).
 
 :func:`execute` does one run: fit, positions, :func:`pipeline.evaluation.save_run` in
 ``<out>/<stage>/<window>/<run>_seed=<seed>/`` and its row in ``<out>/<stage>/summary.csv``;

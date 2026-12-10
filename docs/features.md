@@ -7,26 +7,32 @@ Le feature sono di tre gruppi:
 | Gruppo | Unità | Quante | Dove nel codice |
 |---|---|---|---|
 | A. caratteristiche dell'investitore | una riga per evento | 9 (7 numeriche, 2 categoriche) | `person_features.py`, `features/event.py` |
-| B. attributi del candidato | una riga per round | 7 categorici: 5 del round, 2 della startup | `features/match.round_attributes`, tabella `startups` |
-| C. colonne di corrispondenza | una riga per (evento, candidato) | 49 numeriche | `features/match.match_features` |
+| B. attributi del candidato | una riga per round; i conteggi d'accesso per (evento, candidato) | 7 categorici per le corrispondenze (5 del round, 2 della startup); 8 celle del candidato da solo (4 categoriche, 4 numeriche); 2 conteggi d'accesso | `features/match.round_attributes`, `features/candidate.py`, tabella `startups` |
+| C. colonne di corrispondenza | una riga per (evento, candidato) | 28 numeriche | `features/match.match_features` |
 
-Gli attributi del candidato (B) non entrano mai grezzi in un modello: entrano solo attraverso
-le colonne di corrispondenza (C), che li confrontano con le storie delle quattro fonti.
+Il candidato entra nei modelli in due modi. Attraverso le colonne di corrispondenza (C), che
+confrontano i suoi sette attributi con le storie delle fonti; e da solo (`features/candidate.py`,
+gli stessi valori per tutti i modelli): le sue celle (`round_cells`: settore, stadio, paese, percorso;
+importo, età dell'azienda, team, stadio come numero), che LightGBM legge come colonne `cand_*` e i
+transformer come celle della riga del candidato, e i conteggi d'accesso (B.3).
 
 **Regola temporale.** Tutto ciò che un modello vede ha data < `cut` (1° giorno del trimestre
 della scelta). Le misure annuali si leggono all'anno `cut.year − 1`; paesi e quintili usano i
 round prima del 1° gennaio dell'anno del taglio; la startup di un round è quella dell'anno
 prima del round. I controlli sono in `checks.py`.
 
-**Da dove vengono i numeri.** Configurazione attuale (`config/pipeline.yaml`: attributi
-`[sector, stage, country, size, age, path, team_size]`, smussamento verso l'uniforme):
+**Da dove vengono i numeri.** Attributi `[sector, stage, country, size, age, path, team_size]`,
+smussamento verso l'uniforme:
 
 - le caratteristiche dell'investitore su tutti i 58.413 eventi;
 - la tabella `startups` su tutti i 141.977 round;
 - attributi e corrispondenze sulla validazione di W1 (anno 2021): 5.560 eventi × 500
-  candidati = 2.780.000 righe, con lo stesso campione dei modelli (`eval_sampler`).
+  candidati (le scelte e negativi uniformi) = 2.780.000 righe.
 
-Sono una fotografia: vanno ricalcolate se cambiano dati o configurazione.
+Sono una fotografia, e non della configurazione attuale: le tabelle A.1, A.2, B.2 e C.3 sono
+calcolate con un evento per scelta (non per persona e trimestre), con le storie dei 3 anni prima
+(non quelle di `features.history`) e su 500 candidati per evento (non tutti i candidati del
+trimestre). Vanno ricalcolate; le misure di B.3 sono già sulla configurazione attuale.
 
 ---
 
@@ -39,9 +45,9 @@ da `build_person_features` (persona e fondo) e da `Histories.sizes` (dimensioni 
 
 | Feature | Che cosa misura | Mancanti | Mediana | Media | Dev. std |
 |---|---|---|---|---|---|
-| `n_person` | round della persona nella sua storia (3 anni prima del taglio) | 0% | 3 | 6,1 | 11,4 |
-| `n_org` | round del fondo che la persona rappresenta nell'evento, nei 3 anni prima, senza quelli della persona | 0% | 1 | 16,9 | 46,6 |
-| `n_network` | round dei co-investitori abituali, nei 3 anni prima, senza quelli della persona | 0% | 0 | 103,8 | 311,3 |
+| `n_person` | round della persona nella storia che leggono i modelli (`features.history`) | 0% | 3 | 6,1 | 11,4 |
+| `n_org` | round del fondo della persona al taglio nella sua storia, senza quelli della persona | 0% | 1 | 16,9 | 46,6 |
+| `n_network` | round dei co-investitori abituali nella loro storia, senza quelli della persona | 0% | 0 | 103,8 | 311,3 |
 | `n_past_rounds` | tutti i round della persona prima del taglio (senza limite di anni) | 0% | 4 | 10,6 | 22,1 |
 | `years_since_last` | anni tra l'ultimo round della persona e il taglio | 0% | 0,42 | 0,68 | 0,71 |
 | `org_size` | deal datati (di ogni tipo, non solo VC) a cui il fondo ha partecipato fino a `cut.year − 1` | 42,1% | 26 | 89,6 | 188,3 |
@@ -50,13 +56,15 @@ da `build_person_features` (persona e fondo) e da `Histories.sizes` (dimensioni 
 **Dimensioni delle storie.**
 
 - Una dimensione 0 vuol dire storia vuota: la fonte non ha niente da dire su quell'evento.
+- Le storie sono quelle che leggono i modelli (`features.history`): tutto il passato, al più i
+  128 round più recenti per fonte.
 - Co-investitore abituale = un altro investitore con almeno 2 round in comune con la persona
   nei 3 anni prima del taglio (`histories.network`). Non è mai l'investitore per cui la
-  persona agisce.
+  persona agisce, né il suo fondo al taglio.
 - In mediana la rete è vuota e il fondo ha un solo round.
 
-**`n_past_rounds`** misura quasi la stessa cosa di `n_person`: la differenza sono i round più
-vecchi di 3 anni.
+**`n_past_rounds`** misura quasi la stessa cosa di `n_person`: la differenza è il tetto di 128
+round di `features.history`.
 
 **`org_size`, `org_median_round_amount`** (tabella `org_years`).
 
@@ -239,10 +247,13 @@ Per ogni evento (persona, `cut`) ogni fonte ha una storia, cioè un insieme di r
 
 | Fonte | Storia |
 |---|---|
-| persona | i round della persona nei 3 anni prima del taglio |
-| fondo | i round del fondo che la persona rappresenta nell'evento, nei 3 anni prima, senza i round della persona |
-| rete | i round dei co-investitori abituali, nei 3 anni prima, senza i round della persona |
+| persona | i round della persona |
+| fondo | i round del fondo della persona al taglio (`histories.org_at_t`), senza i round della persona |
+| rete | i round dei co-investitori abituali (almeno 2 round in comune con la persona nei 3 anni prima), senza i round della persona |
 | mercato | tutti i round dei 12 mesi prima del taglio |
+
+Di persona, fondo e rete si legge tutto il passato, al più i 128 round più recenti per fonte
+(`features.history`), lo stesso per ogni modello.
 
 ### C.2 Il profilo di una fonte
 
@@ -298,9 +309,8 @@ senza mancanti (un valore assente dalla griglia del mercato è un errore).
 
 ### C.3 Distribuzioni
 
-Mediana / media / deviazione standard sulla validazione di W1, colonne senza decadimento. Le
-colonne con decadimento 0,5 differiscono di ≤ 0,03 in ogni statistica, e per `path` e
-`team_size` la correlazione con quelle senza decadimento è 0,98–0,99.
+Mediana / media / deviazione standard sulla validazione di W1 (la fotografia descritta
+all'inizio).
 
 | Attributo | log(1/K) | Mercato | Persona | Fondo | Rete |
 |---|---|---|---|---|---|
@@ -314,12 +324,19 @@ colonne con decadimento 0,5 differiscono di ≤ 0,03 in ogni statistica, e per `
 
 ### C.4 Come le usano i modelli
 
-**LightGBM LambdaRank** (`models/lgbm.py`). Le 49 colonne più le 9 caratteristiche
-dell'investitore sono le 58 colonne di un modello che ordina i candidati dell'evento. È il
-tetto: non dice quale fonte governa la scelta.
+**LightGBM LambdaRank** (`models/lgbm.py`). Le 28 colonne di corrispondenza, 8 caratteristiche
+dell'investitore (tutte tranne `n_past_rounds`: 6 numeriche e 2 categoriche), le 8 celle del
+candidato da solo (`cand_*`) e i 2 conteggi d'accesso sono le 46 colonne di un modello che ordina
+i candidati dell'evento. È il tetto: non dice quale fonte governa la scelta.
 
-**Ablazioni** (`sources:` in configurazione). Togliere una fonte toglie le sue colonne e, nel
-gate e in LightGBM, la sua dimensione di storia.
+**AttentionMoE e Attention** leggono le storie round per round e non le colonne di persona, fondo
+e rete; delle colonne di corrispondenza usano solo le 7 del mercato, sommate al token [ROW] del
+candidato ([attention_moe.md](attention_moe.md)).
+
+**Ablazioni** (`sources:` in configurazione). Togliere una fonte toglie le sue colonne, il suo
+conteggio d'accesso (rete e fondo) e, in LightGBM e nella riga della persona dei transformer, la sua
+dimensione di storia; gli ingressi x del gate dell'AttentionMoE tengono le tre dimensioni, e il gate
+non pesa la fonte tolta.
 
 ---
 
@@ -328,8 +345,8 @@ gate e in LightGBM, la sua dimensione di storia.
 1. **Fondo e rete spesso non dicono niente.** In mediana la rete ha 0 round in storia e il
    fondo 1. Una storia vuota dà la colonna costante `log(1/K)`, e infatti le mediane di fondo
    e rete coincidono con `log(1/K)`. Il gate maschera le fonti vuote.
-2. **Decadimento quasi ininfluente** (per questo tolto). Con storie di 3 anni, le colonne con
-   decadimento 0,5 avevano le stesse statistiche di quelle senza, con correlazione 0,98–0,99.
+2. **Nessun decadimento**: con il decadimento 0,5 le colonne correlano molto con quelle senza e
+   LightGBM non cambia (C.2).
 3. **Documentazione.** Gli importi non noti (`size: na`) sono il 18% dei candidati ma l'8,4%
    dei round scelti; i round Angel il 10,5% contro il 5,7%; i team di una persona l'11,2%
    contro il 6,4%. I round scelti sono quelli di cui PitchBook conosce gli investitori, e sono
