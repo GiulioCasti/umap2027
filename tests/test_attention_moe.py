@@ -76,17 +76,19 @@ def test_market_theta_one_per_column(fitted):
     assert th.height == len(fitted.columns) and th["theta"].is_finite().all()
 
 
-def test_no_investor_ids_and_prior_network_only_in_network(d, fitted):
+def test_no_investor_ids_and_access_counts_only_in_their_expert(d, fitted):
     t = fitted._arrays(next(d[("W1", "val")].batches()).for_scoring(), with_label=False)
     assert not [k for k in t if k.endswith("_inv")]
     b = fitted._batch(t, np.arange(len(t["C_mask"])))
-    other = dict(b, C_prior_network=torch.rand_like(b["C_prior_network"]) * 3)
     fitted.net.eval()
-    with torch.no_grad():
-        a, z = fitted.net.experts(b), fitted.net.experts(other)
     on = b["C_mask"]
-    changed = [(a[..., j][on] - z[..., j][on]).abs().max().item() > 1e-6 for j in range(len(fitted.sources))]
-    assert changed == [s == "network" for s in fitted.sources]
+    for source in ("network", "org"):
+        k = f"C_prior_{source}"
+        other = dict(b, **{k: torch.rand_like(b[k]) * 3})
+        with torch.no_grad():
+            a, z = fitted.net.experts(b), fitted.net.experts(other)
+        changed = [(a[..., j][on] - z[..., j][on]).abs().max().item() > 1e-6 for j in range(len(fitted.sources))]
+        assert changed == [s == source for s in fitted.sources], source
 
 
 def test_deterministic(d, fitted):

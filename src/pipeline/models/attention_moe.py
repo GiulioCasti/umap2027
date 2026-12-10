@@ -26,9 +26,10 @@ reads as "how much this person follows that source".
   features, learned. No term of the candidate alone, which would learn popularity instead of reading
   the history: the candidates read the history only there.
 - The **network** expert also sees how many of the person's usual co-investors invested in the
-  candidate's company before the cut (``prior_network``, added to its copy of the candidate). The org
-  has no such indicator: the companies of the org's portfolio are not candidates
-  (:mod:`pipeline.candidates`), so it would always be 0; nor does the person (same reason).
+  candidate's company before the cut (``prior_network``), the **org** expert how many of the org's usual
+  co-investors did (``prior_org``): each count is added to the ``[ROW]`` token of its expert's copy of the
+  candidate only. The person has no such count: the companies of the person's (and of the org's) portfolio
+  are not candidates (:mod:`pipeline.candidates`), so it would always be 0.
 - **Market expert**: linear in the market match columns (the log share of each of the candidate's values
   among the market's rounds), ``s_M(c) = sum_j theta_j m_j(c)``, ``theta`` free and starting at 0 (no
   preference): a positive ``theta_j`` follows what is frequent in the market now, a negative one avoids
@@ -61,6 +62,7 @@ import polars as pl
 import torch
 from torch import nn
 
+from pipeline.features.candidate import PRIORS
 from pipeline.features.match import attributes, column_name
 from pipeline.histories import SOURCES
 from pipeline.models.base import ChoiceData
@@ -127,8 +129,8 @@ class _Net(nn.Module):
             else:
                 x, bias = self._history(h, b, s)
                 q = c
-                if s == "network":
-                    prior = self.cells.numeric_cell("prior_network", b["C_prior_network"])
+                if s in PRIORS:  # network, org: the source's own access count, on its copy of the candidate only
+                    prior = self.cells.numeric_cell(f"prior_{s}", b[f"C_prior_{s}"])
                     q = torch.cat([q[:, :, :1] + prior.unsqueeze(2), q[:, :, 1:]], 2)
                 q = self.cand[s](q)
                 a = column_readout(self.read[s], q, x, bias)
@@ -282,7 +284,7 @@ class AttentionMoE:
         self.gate_inputs = GateInputs()
         self.gate_inputs(train, self.sources, fit=True)
         t = self.tok.stack([self._encode(b, with_label=True) for b in train.sampled_batches() if b.events.height])
-        self.tok.learn_prior_network(t)
+        self.tok.learn_priors(t)
         self.columns = [column_name("market", a) for a in attributes(train.pipeline)]
         E, _ = chosen_pairs(t)
         keep = np.arange(len(E))

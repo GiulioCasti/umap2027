@@ -181,6 +181,21 @@ della fonte, per sette attributi (cinque del round, due della startup). Paesi e 
 solo i round prima del 1° gennaio dell'anno del taglio. Formula, kernel, distribuzioni:
 [features.md](features.md).
 
+Il candidato da solo (`features/candidate.py`), con gli stessi valori per LightGBM e per i transformer:
+le sue celle (`round_cells`) e due **conteggi d'accesso** (`PRIORS`), ognuno della sua fonte e presente
+solo quando la fonte è attiva:
+
+- `prior_network`: quanti co-investitori abituali della persona hanno investito nell'azienda candidata in
+  un round con data < `cut`;
+- `prior_org`: quanti co-investitori abituali del fondo della persona al taglio lo hanno fatto. I
+  co-investitori del fondo seguono la regola della rete (passaggio 4) applicata ai round del fondo: almeno
+  `histories.network.min_shared_rounds` round in comune nei `window_years` anni prima del taglio, mai il fondo
+  stesso (`Histories.org_coinvestors`); 0 senza fondo al taglio. Il fondo stesso non ha un conteggio: le
+  aziende del suo portafoglio non sono candidati (passaggio 3).
+
+Il round candidato non conta mai (data ≥ `cut`); un investitore nelle due reti conta in entrambi i
+conteggi. Misure: [features.md](features.md), sezione B.3.
+
 ### 7. Modelli e valutazione (`models/`, `evaluation.py`, `experiments.py`)
 
 - **Interfaccia.** Un modello riceve `ChoiceData` (eventi, tabelle, storie, caratteristiche);
@@ -189,8 +204,9 @@ solo i round prima del 1° gennaio dell'anno del taglio. Formula, kernel, distri
   scelta contro i negativi, le altre scelte dell'evento tolte (né positivi né negativi). Le tabelle restano intere per i modelli a grafo, che devono rispettare
   `date < cut` da sé.
 - **Modelli.** Il punteggio casuale (riferimento), LightGBM LambdaRank (il tetto
-  tabellare: colonne di corrispondenza, caratteristiche della persona, il candidato da solo e
-  `prior_network` con gli stessi valori dei transformer, `features/candidate.py`), MoE lineare ([moe.md](moe.md): resta nel codice ma non negli esperimenti, l'AttentionMoE fa
+  tabellare: colonne di corrispondenza, caratteristiche della persona, il candidato da solo e i
+  conteggi d'accesso `prior_network` e `prior_org` delle fonti attive, con gli stessi valori dei
+  transformer, `features/candidate.py`), MoE lineare ([moe.md](moe.md): resta nel codice ma non negli esperimenti, l'AttentionMoE fa
   meglio con la stessa lettura del gate), `SplitByAngel`
   (una copia del modello per gli angel e una per gli altri: controllo di robustezza), `AttentionMoE`
   (il MoE con un esperto transformer sulla storia di ogni fonte, attenzione alternata sulla riga e
@@ -201,7 +217,7 @@ solo i round prima del 1° gennaio dell'anno del taglio. Formula, kernel, distri
   `models/tokens.py`: righe di celle, valore più identità della colonna, come in FT-Transformer e
   TabPFN; settore, stadio, paese, percorso; importo, età dell'azienda, team, stadio come numero, anni
   prima del taglio con il *piecewise linear encoding*; niente lead né identificativi degli investitori;
-  quanti co-investitori abituali sono già nell'azienda candidata; colonne del mercato; la riga della
+  quanti co-investitori abituali della persona e del fondo sono già nell'azienda candidata; colonne del mercato; la riga della
   persona con gli ingressi del gate dell'`AttentionMoE`. Diverso solo nell'architettura: le righe di
   persona, fondo e rete stanno in un contesto unico con l'etichetta della fonte, attenzione alternata
   sulla colonna e sulla riga, lettura del candidato colonna per colonna e un punteggio libero, che può

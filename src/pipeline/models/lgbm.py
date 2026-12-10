@@ -2,8 +2,9 @@
 
 Every candidate is a row with the match columns of the active sources (step 6; the market columns
 when the market is active), the candidate's own attributes (:mod:`pipeline.features.candidate`, the
-same values the transformers read as cells: ``cand_*``), ``prior_network`` (how many of the person's
-usual co-investors already invested in the candidate's company; not there without the network) and the
+same values the transformers read as cells: ``cand_*``), ``prior_network`` and ``prior_org`` (how many of
+the usual co-investors of the person, and of the person's org at the cut, already invested in the candidate's
+company; each not there without its source) and the
 event's features (:func:`pipeline.features.event.event_features`, without ``n_past_rounds``: the same
 rounds as ``n_person``; the history sizes of the active sources only). One query group per event, label = chosen. It learns from the
 training candidates of ``candidates.train_sampler`` (499 uniform negatives), a quarter at
@@ -19,7 +20,7 @@ import numpy as np
 import polars as pl
 
 from pipeline.config import apply_override
-from pipeline.features.candidate import prior_network, round_cells
+from pipeline.features.candidate import PRIORS, round_cells
 from pipeline.features.event import (
     EVENT_CATEGORICAL,
     EVENT_NUMERIC,
@@ -84,12 +85,13 @@ class LambdaRank:
             *[pl.col(c).cast(pl.Float32).alias(f"cand_{c}") for c in CANDIDATE_NUMERIC],
         )
         f = f.join(ev, on="event_id", how="left").join(cells, on="round_id", how="left")
-        if "network" in self.active:
-            c = data.candidates.select("event_id", "round_id").join(
-                data.events.select("event_id", "cut"), on="event_id", maintain_order="left"
-            )
-            prior = pl.Series("prior_network", prior_network(c, data.tables, data.histories), dtype=pl.Float32)
-            f = f.join(c.select("event_id", "round_id", prior), on=["event_id", "round_id"], how="left")
+        c = data.candidates.select("event_id", "round_id").join(
+            data.events.select("event_id", "cut"), on="event_id", maintain_order="left"
+        )
+        for s, count in PRIORS.items():
+            if s in self.active:
+                prior = pl.Series(f"prior_{s}", count(c, data.tables, data.histories), dtype=pl.Float32)
+                f = f.join(c.select("event_id", "round_id", prior), on=["event_id", "round_id"], how="left")
         return f.sort("event_id", "round_id")
 
     def _native(self) -> list[str]:
@@ -129,7 +131,7 @@ class LambdaRank:
             [c for c in parts[0].columns if c.startswith("match_")]
             + [c for c in EVENT_NUMERIC if c in parts[0].columns]
             + [f"cand_{c}" for c in CANDIDATE_NUMERIC]
-            + [c for c in ("prior_network",) if c in parts[0].columns]
+            + [f"prior_{s}" for s in PRIORS if f"prior_{s}" in parts[0].columns]
             + CATEGORICAL
         )
         X, label, group = [], [], []
@@ -155,13 +157,11 @@ class LambdaRank:
         )
 
     def importance_by_source(self) -> dict[str, float]:
-        """Total gain of the features of each source (``match_<source>_*``, ``n_<source>``, ``prior_network`` for the
-        network), of the candidate alone (``cand_*``); the rest is ``event``."""
+        """Total gain of the features of each source (``match_<source>_*``, ``n_<source>``, ``prior_<source>``: the
+        network's and the org's), of the candidate alone (``cand_*``); the rest is ``event``."""
         out: dict[str, float] = {}
         for name, gain in zip(self.feature_names, self.booster.feature_importance("gain"), strict=True):
-            source = next((s for s in SOURCES if name.startswith((f"match_{s}_", f"n_{s}"))), None)
-            source = source or (
-                "network" if name == "prior_network" else "candidate" if name.startswith("cand_") else "event"
-            )
+            source = next((s for s in SOURCES if name.startswith((f"match_{s}_", f"n_{s}", f"prior_{s}"))), None)
+            source = source or ("candidate" if name.startswith("cand_") else "event")
             out[source] = out.get(source, 0.0) + float(gain)
         return out

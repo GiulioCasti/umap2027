@@ -21,9 +21,10 @@ the last training cut) and turns a :class:`ChoiceData` (one quarter) into arrays
   age, team size, the stage as a number (its place in ``pitchbook.round_types``, Angel < Seed < Early <
   Later), years before the cut. No lead and no investor ids (see :mod:`.attention_moe`);
 - ``C_*``: the candidate rows, the same cells without years before the cut; ``C_chosen`` (with the labels),
-  the chosen rounds; ``C_prior_network``, log1p of
-  how many of the person's usual co-investors invested in the candidate's company before the cut (0
-  without the network); ``C_mkt``, the market match columns (0 without the market);
+  the chosen rounds; ``C_prior_network`` and ``C_prior_org``, log1p of how many of the usual co-investors of
+  the person, and of the person's org at the cut, invested in the candidate's company before the cut
+  (:data:`pipeline.features.candidate.PRIORS`; 0 without the network, without the org); ``C_mkt``, the market
+  match columns (0 without the market);
 - ``U_*``: the person row, the inputs of the AttentionMoE's gate (:class:`.moe.GateInputs`): the history
   sizes of the active sources, years since the last round, org size, the org's median round amount,
   investor type, role group.
@@ -39,7 +40,7 @@ import torch
 from torch import nn
 
 from pipeline.config import apply_override
-from pipeline.features.candidate import prior_network, round_cells
+from pipeline.features.candidate import PRIORS, round_cells
 from pipeline.features.event import EVENT_CATEGORICAL, event_features
 from pipeline.features.match import attributes, match_features
 from pipeline.models.base import ChoiceData
@@ -54,7 +55,7 @@ ROUND_NUMERIC = ("amount", "company_age", "team_size", "stage_rank", "years_befo
 PERSON_CATEGORICAL = tuple(EVENT_CATEGORICAL)
 PERSON_NUMERIC = ("n_person", "n_org", "n_network", "years_since_last", "org_size", "org_median_round_amount")
 #: Column ids.
-COLUMNS = (*ROUND_CATEGORICAL, *ROUND_NUMERIC, *PERSON_CATEGORICAL, *PERSON_NUMERIC, "prior_network")
+COLUMNS = (*ROUND_CATEGORICAL, *ROUND_NUMERIC, *PERSON_CATEGORICAL, *PERSON_NUMERIC, "prior_network", "prior_org")
 
 
 def ple(x: torch.Tensor, edges: torch.Tensor) -> torch.Tensor:
@@ -258,14 +259,15 @@ class RoundTokenizer:
         values |= {c: self._signed_log(ev[c]) for c in PERSON_NUMERIC}
         self.edges = {c: self._edges(v) for c, v in values.items()}
 
-    def learn_prior_network(self, t: dict[str, Any]) -> None:
-        """The edges of ``prior_network`` from the encoded training arrays ``t``: most candidates have none, so
-        the bins are the quantiles of the others, 0 below them."""
-        v = t["C_prior_network"][t["C_mask"]]
-        v = v[v > 0]
-        self.edges["prior_network"] = (
-            np.unique(np.r_[0.0, self._edges(pl.Series(v))]) if len(v) else np.array([0.0, 1.0])
-        )
+    def learn_priors(self, t: dict[str, Any]) -> None:
+        """The edges of ``prior_network`` and ``prior_org`` from the encoded training arrays ``t``: most candidates
+        have none, so the bins are the quantiles of the others, 0 below them."""
+        for s in PRIORS:
+            v = t[f"C_prior_{s}"][t["C_mask"]]
+            v = v[v > 0]
+            self.edges[f"prior_{s}"] = (
+                np.unique(np.r_[0.0, self._edges(pl.Series(v))]) if len(v) else np.array([0.0, 1.0])
+            )
 
     @property
     def cat_sizes(self) -> dict[str, int]:
@@ -368,14 +370,15 @@ class RoundTokenizer:
             "C_num": np.zeros((n, Kc, nn_), np.float32),
             "C_num_on": np.zeros((n, Kc, nn_), bool),
             "C_mkt": np.zeros((n, Kc, self.n_market), np.float32),
-            "C_prior_network": np.zeros((n, Kc), np.float32),
+            **{f"C_prior_{s}": np.zeros((n, Kc), np.float32) for s in PRIORS},
             "C_mask": np.zeros((n, Kc), bool),
         }
         C["C_cat"][e, p] = self._cat(c, self.categorical)
         C["C_num"][e, p] = c.select(pl.col(self.numeric).cast(pl.Float32).fill_null(float("nan"))).to_numpy()
         C["C_num_on"][e, p] = np.array([col != "years_before" for col in self.numeric])
-        if "network" in active:
-            C["C_prior_network"][e, p] = np.log1p(prior_network(c, tables, data.histories))
+        for s, count in PRIORS.items():
+            if s in active:
+                C[f"C_prior_{s}"][e, p] = np.log1p(count(c, tables, data.histories))
         C["C_mkt"][e, p] = market
         C["C_mask"][e, p] = True
         if with_label:

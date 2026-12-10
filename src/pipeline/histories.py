@@ -13,6 +13,10 @@ For an event (person, ``cut``) the four sources are:
   referent for only ~38% of participations);
 - **market**: every round in the ``market_months`` before the cut.
 
+:meth:`Histories.coinvestors` gives the person's usual co-investors, :meth:`Histories.org_coinvestors` those of
+the org at the cut (the same rule on the org's rounds): :mod:`pipeline.features.candidate` counts how many of
+them already invested in a candidate's company.
+
 Every round of a history has a date strictly before ``cut`` and a role
 (``is_lead``; null for the market, where there is no one to be lead). The person,
 org and network histories keep only the rounds of the ``years`` years before the cut
@@ -162,24 +166,36 @@ class Histories:
         ev = self.events.filter(pl.col("event_id").is_in(pl.Series(event_ids).implode()))
         return self._coinvestors(ev).select("event_id", pl.col("other_id").alias("org_id"))
 
+    def org_coinvestors(self, event_ids: pl.Series | list[str]) -> pl.DataFrame:
+        """``event_id``, ``org_id``: the usual co-investors of each event's org at the cut, by the network's rule
+        applied to the org's rounds (at least ``min_shared_rounds`` in common in the ``window_years`` before the
+        cut), never the org itself; none without an org at the cut."""
+        ev = self.events.filter(pl.col("event_id").is_in(pl.Series(event_ids).implode())).drop_nulls("org_at_t")
+        shared = ev.join(self.org_rounds, left_on="org_at_t", right_on="org_id")
+        usual = self._usual(shared, pl.col("other_id") != pl.col("org_at_t"))
+        return usual.select("event_id", pl.col("other_id").alias("org_id"))
+
     def _coinvestors(self, ev: pl.DataFrame) -> pl.DataFrame:
         """``event_id``, ``other_id``, ``cut``: the orgs with at least ``min_shared_rounds`` of the person's rounds
         in the ``window_years`` before the cut."""
-        net = self.opts["network"]
-        shared = (
-            ev.join(self.person_rounds.rename({"entity_id": "_round_entity"}), on="person_id")
-            .filter(
-                pl.col("date") < pl.col("cut"), pl.col("date") >= pl.col("cut").dt.offset_by(f"-{net['window_years']}y")
-            )
-            .select("event_id", "cut", "person_id", "org_at_t", "round_id", "_round_entity")
-        )
-        others = self.org_rounds.select("round_id", pl.col("org_id").alias("other_id"))
+        shared = ev.join(self.person_rounds.rename({"entity_id": "_round_entity"}), on="person_id")
         # never the investor the person acts for: in that round, or the person's org at the cut
         not_self = pl.col("other_id").ne_missing(pl.col("_round_entity")) & pl.col("other_id").ne_missing(
             pl.col("org_at_t")
         )
+        return self._usual(shared, not_self)
+
+    def _usual(self, shared: pl.DataFrame, not_self: pl.Expr) -> pl.DataFrame:
+        """``event_id``, ``other_id``, ``cut``: the other investors (``org_rounds``, where ``not_self``) of at least
+        ``min_shared_rounds`` of the rounds ``shared`` (``event_id``, ``cut``, ``round_id``, ``date``) dated in the
+        ``window_years`` before the cut."""
+        net = self.opts["network"]
+        others = self.org_rounds.select("round_id", pl.col("org_id").alias("other_id"))
         return (
-            shared.join(others, on="round_id")
+            shared.filter(
+                pl.col("date") < pl.col("cut"), pl.col("date") >= pl.col("cut").dt.offset_by(f"-{net['window_years']}y")
+            )
+            .join(others, on="round_id")
             .filter(not_self)
             .group_by("event_id", "other_id", "cut")
             .agg(pl.col("round_id").n_unique().alias("shared"))

@@ -121,11 +121,27 @@ def test_candidates_do_not_look_at_each_other(d):
     assert torch.allclose(s[:, 1:][on], z[:, 1:][on], atol=1e-5)
 
 
-def test_without_network_no_prior_network(d):
-    m = small()
-    m.fit(d[("W1", "train")], None, ("person", "org", "market"))
-    x = m.tok.encode(next(d[("W1", "val")].batches()).for_scoring(), m.active, with_label=False)
-    assert not x["C_prior_network"].any()
+def test_access_counts_go_with_their_source(d):
+    """prior_network only with the network, prior_org only with the org: in the arrays and in the scores."""
+    import torch
+
+    b = next(d[("W1", "val")].batches()).for_scoring()
+    for active, gone, kept in (
+        (("person", "org", "market"), "network", "org"),
+        (("person", "network"), "org", "network"),
+    ):
+        m = small()
+        m.fit(d[("W1", "train")], None, active)
+        x = m.tok.encode(b, m.active, with_label=False)
+        assert not x[f"C_prior_{gone}"].any() and x[f"C_prior_{kept}"].any()
+        t = m._batch(x, np.arange(len(x["C_mask"])))
+        m.net.eval()
+        with torch.no_grad():
+            s = m.net(t)
+            changed = {k: m.net(dict(t, **{k: t[k] + 2.0})) for k in (f"C_prior_{gone}", f"C_prior_{kept}")}
+        on = t["C_mask"]
+        assert torch.equal(changed[f"C_prior_{gone}"][on], s[on])
+        assert not torch.allclose(changed[f"C_prior_{kept}"][on], s[on])
 
 
 def test_one_example_per_chosen_round(d):

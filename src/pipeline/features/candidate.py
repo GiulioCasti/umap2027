@@ -5,8 +5,9 @@ answer.
 - :func:`round_cells`: sector, stage, country, path (strings); amount (log1p of millions), company age
   (years at the round), team size (as of the year before the round), the stage as a number (its place in
   ``pitchbook.round_types``: Angel < Seed < Early < Later).
-- :func:`prior_network`: how many of the event's person's usual co-investors invested in the candidate's
-  company before the cut.
+- the access counts (:data:`PRIORS`): :func:`prior_network`, how many of the event's person's usual
+  co-investors invested in the candidate's company before the cut; :func:`prior_org`, how many of the usual
+  co-investors of the person's org at the cut did. Each belongs to its source and goes with it.
 """
 
 from __future__ import annotations
@@ -21,6 +22,23 @@ def prior_network(candidates: pl.DataFrame, tables: dict[str, pl.DataFrame], his
     """For each row of ``candidates`` (``event_id``, ``round_id``, ``cut``): how many of the event's person's
     usual co-investors (:meth:`Histories.coinvestors`) invested in the candidate's company in a round dated
     before the cut. Never the candidate round (dated at or after the cut)."""
+    return _held_by(candidates, tables, histories.coinvestors(candidates["event_id"].unique()))
+
+
+def prior_org(candidates: pl.DataFrame, tables: dict[str, pl.DataFrame], histories) -> np.ndarray:
+    """As :func:`prior_network`, for the usual co-investors of the event's org at the cut
+    (:meth:`Histories.org_coinvestors`, never the org itself): 0 without an org at the cut. An investor in both
+    networks counts in both."""
+    return _held_by(candidates, tables, histories.org_coinvestors(candidates["event_id"].unique()))
+
+
+#: The access counts by source: the column ``prior_<source>``, there only when the source is active.
+PRIORS = {"network": prior_network, "org": prior_org}
+
+
+def _held_by(candidates: pl.DataFrame, tables: dict[str, pl.DataFrame], investors: pl.DataFrame) -> np.ndarray:
+    """For each row of ``candidates``: how many of its event's ``investors`` (``event_id``, ``org_id``) invested in
+    the candidate's company in a round dated before the cut."""
     rounds = tables["rounds"].select("round_id", "company_id", "date")
     held = (
         candidates.select("event_id", "round_id", "cut")
@@ -32,7 +50,7 @@ def prior_network(candidates: pl.DataFrame, tables: dict[str, pl.DataFrame], his
         )
         .filter(pl.col("prev_date") < pl.col("cut"))
         .join(tables["org_rounds"].select(pl.col("round_id").alias("prev"), "org_id"), on="prev")
-        .join(histories.coinvestors(candidates["event_id"].unique()), on=["event_id", "org_id"])
+        .join(investors, on=["event_id", "org_id"])
         .group_by("event_id", "round_id")
         .agg(pl.col("org_id").n_unique().alias("n"))
     )

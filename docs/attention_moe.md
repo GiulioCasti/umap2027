@@ -55,12 +55,13 @@ log P(c) = logsumexp_s ( log w_s(x) + log P_s(c) ),  P_s = softmax sui candidati
   delle feature di corrispondenza, imparato. I candidati guardano la storia solo in questa lettura, e il
   punteggio non ha termini del solo candidato: uno così imparerebbe la popolarità invece di leggere la
   storia.
-- **Rete: chi ha già investito.** L'esperto rete vede anche quanti co-investitori abituali della
-  persona hanno già investito nell'azienda candidata prima del taglio (`prior_network`, log1p del
-  conteggio, PLE). Entra solo nella sua copia del candidato, sommato al vettore della riga.
-  - Il fondo non ha un indicatore simile: le aziende del suo portafoglio non sono candidati
+- **Rete e fondo: chi ha già investito.** L'esperto rete vede anche quanti co-investitori abituali della
+  persona hanno già investito nell'azienda candidata prima del taglio (`prior_network`), l'esperto fondo
+  quanti co-investitori abituali del fondo al taglio (`prior_org`; [features.md](features.md), B.3): log1p
+  del conteggio, PLE. Ognuno entra solo nella copia del candidato del suo esperto, sommato al vettore della
+  riga.
+  - Il fondo stesso e la persona non hanno un conteggio: le aziende del loro portafoglio non sono candidati
     ([design.md](design.md), passaggio 3), quindi varrebbe sempre 0.
-  - Lo stesso vale per la persona.
 - **Esperto di mercato.** È lineare sulle colonne `match_market_*` (il logaritmo della quota, tra i round
   del mercato, di ogni valore del candidato), s_M(c) = Σ_j θ_j m_j(c), con θ libero di segno e che parte
   da 0 (nessuna preferenza). Un θ_j positivo segue ciò che è frequente nel mercato ora, uno negativo lo
@@ -98,8 +99,8 @@ log P(c) = logsumexp_s ( log w_s(x) + log P_s(c) ),  P_s = softmax sui candidati
   registra come per il MoE.
 - `placebo(data, fonte)`: MRR dell'esperto da solo con le storie vere e con le storie mescolate tra
   gli eventi dello stesso trimestre che ne hanno una. Se il calo è piccolo, l'esperto legge il
-  candidato e non la storia, e il suo peso non si interpreta. Per la rete l'indicatore
-  `prior_network` resta quello dell'evento: il calo misura solo la storia.
+  candidato e non la storia, e il suo peso non si interpreta. Per rete e fondo i conteggi
+  `prior_network` e `prior_org` restano quelli dell'evento: il calo misura solo la storia.
 
 ## Controlli da riportare
 
@@ -110,8 +111,8 @@ log P(c) = logsumexp_s ( log w_s(x) + log P_s(c) ),  P_s = softmax sui candidati
    confrontato con il suo peso medio. Il calo di MRR misura quanto la fonte serve; i pesi sono la
    lettura per persona.
 
-Che `prior_network` usi solo round dell'azienda con data < `cut` è un test
-(`tests/test_attention_moe.py`).
+Che `prior_network` e `prior_org` usino solo round dell'azienda con data < `cut` è un test
+(`tests/test_attention_moe.py`, `tests/test_histories.py`).
 
 ## Test
 
@@ -122,12 +123,13 @@ Che `prior_network` usi solo round dell'azienda con data < `cut` è un test
   inattive;
 - con una sola fonte, la miscela coincide con l'esperto;
 - un θ del mercato per colonna;
-- nessun array di investitori; `prior_network` cambia solo l'esperto rete;
+- nessun array di investitori; `prior_network` cambia solo l'esperto rete, `prior_org` solo l'esperto fondo;
 - cambiare un candidato non cambia i punteggi degli altri (i candidati non si guardano tra loro);
 - stesso seme, stesse posizioni;
 - placebo: sui dati sintetici, dove ogni persona ha un gruppo preferito, l'MRR dell'esperto persona
   scende con le storie mescolate;
-- `prior_network` conta solo i round prima del taglio.
+- `prior_network` conta solo i round prima del taglio; `prior_org` (`tests/test_histories.py`) conta i
+  co-investitori del fondo prima del taglio, mai il fondo stesso, 0 senza fondo.
 
 ## Scelte aperte
 

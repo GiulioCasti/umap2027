@@ -131,6 +131,47 @@ def test_angel_through_group_has_the_group_in_network():
     assert H.get("org", eid).height == 0
 
 
+def with_org_round(t, org_id, round_id, day):
+    """``t`` with ``org_id`` also an investor in ``round_id`` (dated ``day``)."""
+    row = {"org_id": [org_id], "round_id": [round_id], "date": [day], "fund_ids": [[]], "is_lead": [False]}
+    t["org_rounds"] = pl.concat([t["org_rounds"], pl.DataFrame(row, schema=schema.SCHEMA["org_rounds"])])
+    return t
+
+
+def test_org_coinvestors():
+    # R4's cut is 2023-04-01 and P1's org at the cut is O1, with R1, R2, R3 in the 3 years before: A3 shares R1 and
+    # R3, O2 only R1 (its R4 is after the cut); O1 itself never counts
+    t = with_org_round(tables_with_coinvestor(), "O2", "R4", date(2023, 6, 1))
+    ev = E.build_events(t, PIPELINE)
+    eid = event_of(ev, "R4")
+    assert set(Histories(ev, t, PIPELINE).org_coinvestors([eid])["org_id"]) == {"A3"}
+    p1 = apply_override(PIPELINE, {"histories": {"network": {"min_shared_rounds": 1}}})
+    assert set(Histories(ev, t, p1).org_coinvestors([eid])["org_id"]) == {"A3", "O2"}
+
+
+def test_prior_org_counts_the_orgs_coinvestors_before_the_cut():
+    from pipeline.features.candidate import prior_network, prior_org
+
+    # A3 also in R4 (C2, at the cut or after): never counted, nor is the candidate round itself
+    t = with_org_round(tables_with_coinvestor(), "A3", "R4", date(2023, 6, 1))
+    ev = E.build_events(t, PIPELINE)
+    eid = event_of(ev, "R4")
+    h = Histories(ev, t, PIPELINE)
+    rows = pl.DataFrame({"event_id": [eid] * 2, "round_id": ["R10", "R4"], "cut": [date(2023, 4, 1)] * 2})
+    # C1 before the cut: R1 (O1, A3, O2), R3 (O1, A3), R9 (A3): of O1's usual co-investors, A3 (O1 itself never)
+    assert prior_org(rows, t, h).tolist() == [1.0, 0.0]
+    assert prior_network(rows, t, h).tolist() == [1.0, 0.0]  # A3 is also P1's usual co-investor: it counts in both
+    # P1 as an angel, without an org at the cut: no co-investors of an org
+    p1 = pl.col("person_id") == "P1"
+    t["person_rounds"] = t["person_rounds"].with_columns(
+        pl.when(p1).then(None).otherwise(pl.col(c)).alias(c) for c in ("entity_id", "org_id")
+    )
+    ev = E.build_events(t, PIPELINE)
+    h = Histories(ev, t, PIPELINE)
+    assert h.events.filter(pl.col("event_id") == eid)["org_at_t"].is_null().all()
+    assert prior_org(rows, t, h).tolist() == [0.0, 0.0]
+
+
 def test_org_includes_person_variant():
     p = apply_override(PIPELINE, {"histories": {"org_includes_person": True}})
     assert history(p, "org") == {"R1", "R2", "R3"}

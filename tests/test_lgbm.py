@@ -95,9 +95,9 @@ def test_frequency_encoding(d):
 
 
 def test_lgbm_sees_the_candidate_as_the_transformers_do(d):
-    """The candidate's own columns and prior_network: the values of pipeline.features.candidate, the same the
-    transformers read as cells; no prior_network without the network."""
-    from pipeline.features.candidate import prior_network, round_cells
+    """The candidate's own columns and the access counts: the values of pipeline.features.candidate, the same the
+    transformers read as cells; no prior_network without the network, no prior_org without the org."""
+    from pipeline.features.candidate import prior_network, prior_org, round_cells
 
     m = small()
     m.fit(d[("W1", "train")], None)
@@ -110,10 +110,20 @@ def test_lgbm_sees_the_candidate_as_the_transformers_do(d):
     assert j.select((pl.col("cand_stage_rank").eq_missing(pl.col("stage_rank").cast(pl.Float32))).all()).item()
     assert (j["cand_country"] == j["country"]).all()
     c = b.candidates.select("event_id", "round_id").join(b.events.select("event_id", "cut"), on="event_id")
-    want = c.with_columns(pl.Series("p", prior_network(c, b.tables, b.histories)))
-    got = f.select("event_id", "round_id", "prior_network").join(want, on=["event_id", "round_id"])
-    assert (got["prior_network"] == got["p"]).all()
+    want = c.with_columns(
+        pl.Series("p", prior_network(c, b.tables, b.histories)), pl.Series("o", prior_org(c, b.tables, b.histories))
+    )
+    got = f.select("event_id", "round_id", "prior_network", "prior_org").join(want, on=["event_id", "round_id"])
+    assert (got["prior_network"] == got["p"]).all() and (got["prior_org"] == got["o"]).all()
+    assert got["prior_org"].max() > 0
     assert {f"cand_{x}" for x in ("sector", "stage", "country", "path")} <= set(m.feature_names)
+    assert {"prior_network", "prior_org"} <= set(m.feature_names)
     no_net = small()
     no_net.fit(d[("W1", "train")], None, ("person", "org", "market"))
     assert "prior_network" not in no_net._frame(b).columns and "prior_network" not in no_net.feature_names
+    assert "prior_org" in no_net.feature_names
+    no_org = small()
+    no_org.fit(d[("W1", "train")], None, ("person", "network", "market"))
+    assert "prior_org" not in no_org._frame(b).columns and "prior_org" not in no_org.feature_names
+    assert "prior_network" in no_org.feature_names
+    assert set(no_org.importance_by_source()) <= {"person", "network", "market", "candidate", "event"}

@@ -1,16 +1,17 @@
 """One transformer over the rounds of every source: the prediction model (B).
 
 The same inputs as the AttentionMoE (:mod:`.tokens`: the same history rows, candidate rows, person row,
-``prior_network`` and market columns) and the same pieces, but no source is kept apart and the score is
+access counts and market columns) and the same pieces, but no source is kept apart and the score is
 free: B - AttentionMoE is what keeping the sources apart costs.
 
 - **Context**: the rows of person, org and network together (each token plus its source's embedding),
   after a ``[SUM]`` row that also carries the person row, through ``layers`` blocks of attention on the
   column (with the time bias) and on the row (:class:`.tokens.History`): the rows of one source see the
   others'.
-- **Candidate**: its cells (``row_layers``, shared with the history rows), the market columns and
-  ``prior_network`` added to its ``[ROW]`` token, through an MLP; each cell attends to the same column of
-  the context (:func:`.tokens.column_readout`), never to the other candidates.
+- **Candidate**: its cells (``row_layers``, shared with the history rows), the market columns and the
+  access counts of the active sources (``prior_network`` with the network, ``prior_org`` with the org) added
+  to its ``[ROW]`` token, through an MLP; each cell attends to the same column of the context
+  (:func:`.tokens.column_readout`), never to the other candidates.
 - **Score**: an MLP of the readout, the candidate, their product (each averaged over the candidate's
   cells) and the person: it can use the candidate alone and the person, which the AttentionMoE cannot.
 
@@ -19,7 +20,7 @@ chosen round, the event's other chosen rounds left out. The epoch
 count is chosen on the last ``early_stopping_quarters`` quarters of the training events (trained on the
 others), then the model is trained again on all of them for that many epochs: the validation set is
 never seen. Ablations drop the rows of a source (the market: its columns; the network: also
-``prior_network``). Runs on the GPU when there is one.
+``prior_network``; the org: also ``prior_org``). Runs on the GPU when there is one.
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ import polars as pl
 import torch
 from torch import nn
 
+from pipeline.features.candidate import PRIORS
 from pipeline.histories import SOURCES
 from pipeline.models.base import ChoiceData
 from pipeline.models.tokens import (
@@ -53,9 +55,10 @@ log = logging.getLogger(__name__)
 
 
 class _Net(nn.Module):
-    def __init__(self, tok: RoundTokenizer, d, layers, row_layers, heads, dropout):
+    def __init__(self, tok: RoundTokenizer, active, d, layers, row_layers, heads, dropout):
         super().__init__()
         self.categorical, self.numeric = tok.categorical, tok.numeric
+        self.priors = [s for s in PRIORS if s in active]  # the access counts of the active sources
         T = 1 + len(self.categorical) + len(self.numeric)
         self.cells = Cells(tok.cat_sizes, tok.edges, d, row_layers, heads, dropout)
         self.src = nn.Embedding(len(TOKEN_SOURCES), d)
@@ -75,7 +78,9 @@ class _Net(nn.Module):
         x, bias = self.context(h, years, b["H_mask"], self.cells.edges_years_before, extra=user)
         c, on = row_tokens(self.cells, b, "C_", b["C_mask"], self.categorical, self.numeric)
         on[..., 0] = True
-        row = c[:, :, 0] + self.market(b["C_mkt"]) + self.cells.numeric_cell("prior_network", b["C_prior_network"])
+        row = c[:, :, 0] + self.market(b["C_mkt"])
+        for s in self.priors:
+            row = row + self.cells.numeric_cell(f"prior_{s}", b[f"C_prior_{s}"])
         q = self.cand(torch.cat([row.unsqueeze(2), c[:, :, 1:]], 2))
         a = column_readout(self.read, q, x, bias)
         w = on.unsqueeze(-1).float()
@@ -156,7 +161,9 @@ class AttentionRanker:
         E, P = chosen_pairs(t)
         torch.manual_seed(self.seed)
         rng = np.random.default_rng(self.seed)
-        self.net = _Net(self.tok, self.d, self.layers, self.row_layers, self.heads, self.dropout).to(self.device)
+        self.net = _Net(self.tok, self.active, self.d, self.layers, self.row_layers, self.heads, self.dropout).to(
+            self.device
+        )
         opt = torch.optim.AdamW(self.net.parameters(), lr=self.lr, weight_decay=self.weight_decay)
         curve = []
         for epoch in range(epochs):
@@ -186,7 +193,7 @@ class AttentionRanker:
         t = self.tok.stack(
             [self.tok.encode(b, self.active, with_label=True) for b in train.sampled_batches() if b.events.height]
         )
-        self.tok.learn_prior_network(t)
+        self.tok.learn_priors(t)
         E, _ = chosen_pairs(t)
         keep = np.arange(len(E))
         quarter = t["quarter"][E]

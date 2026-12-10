@@ -109,7 +109,7 @@ qualunque tipo.
 | Modello | Numeriche | Categoriche |
 |---|---|---|
 | MoE (gate) | `n_person`, `n_org`, `n_network`, `org_size` in log(1+x); `years_since_last`; indicatore 0/1 di mancante per `org_size` e `years_since_last` (il mancante vale 0); `org_median_round_amount` in log(1+x) con il suo indicatore di mancante; tutte standardizzate sull'addestramento. Lo stesso gate è quello dell'AttentionMoE, e Attention riceve le stesse caratteristiche nella riga della persona. **Non usa** `n_past_rounds` (gli stessi round di `n_person`). | one-hot: una colonna 0/1 per categoria vista in addestramento; `null` è una categoria a sé; una categoria mai vista vale tutti zeri |
-| LightGBM | tutte tranne `n_past_rounds`, grezze (i mancanti restano mancanti); in più gli attributi del candidato da soli (`cand_*`: settore, stadio, paese, percorso come categorie; importo, età, team, stadio come numero) e `prior_network`, con gli stessi valori che i transformer leggono come celle (`features/candidate.py`) | categoriche native di LightGBM: codici interi del vocabolario dell'addestramento, gli alberi raggruppano le categorie da soli; null o mai vista = mancante |
+| LightGBM | tutte tranne `n_past_rounds`, grezze (i mancanti restano mancanti); in più gli attributi del candidato da soli (`cand_*`: settore, stadio, paese, percorso come categorie; importo, età, team, stadio come numero) e i conteggi d'accesso `prior_network` e `prior_org` (sezione B.3), con gli stessi valori che i transformer leggono come celle (`features/candidate.py`) | categoriche native di LightGBM: codici interi del vocabolario dell'addestramento, gli alberi raggruppano le categorie da soli; null o mai vista = mancante |
 
 Nel MoE il gate dà a ogni fonte un logit `W x + b`, quindi ogni categoria ha un peso proprio
 verso ogni fonte. Una fonte con la storia vuota (dimensione 0) è mascherata: per quell'evento
@@ -192,6 +192,43 @@ Quote tra i candidati della validazione di W1 e, tra parentesi, tra i round scel
 | `team_size` | 2: 22,9 (20,7) · 3: 20,5 (21,4) · 4: 13,1 (15,1) · na: 11,8 (11,1) · 1: 11,2 (6,4) · 5: 7,7 (9,1) · 6: 4,5 (5,3) · 10: 3,0 (4,4) · 7: 2,6 (2,9) · 8: 1,6 (1,8) · 9: 1,2 (1,7) |
 | `country` | United Kingdom 30,5 (31,7) · France 11,5 (12,2) · Germany 10,1 (14,4) · Spain 6,1 (3,9) · Sweden 5,3 (6,3) · Netherlands 4,1 (3,9) · Switzerland 4,1 (3,5) · Denmark 3,1 (3,0) · Ireland 2,9 (1,4) · Finland 2,9 (2,9) · Belgium 2,6 (2,2) · Italy 2,5 (2,1) · Norway 2,0 (1,6) · Poland 2,0 (1,6) · other 2,0 (1,5) · Estonia 1,4 (2,8) · Austria 1,1 (1,3) · Hungary 1,1 (0,2) · Portugal 1,0 (0,9) · Russia 0,9 (0,5) · Bulgaria 0,7 (0,3) · Lithuania 0,6 (1,0) · Czech Republic 0,6 (0,4) · Luxembourg 0,4 (0,3) · Iceland 0,2 (0,2) · Greece 0,2 (0,1) |
 | `sector` | Software 38,9 (49,1) · Commercial Services 9,2 (7,5) · Pharmaceuticals and Biotechnology 5,3 (5,6) · Consumer Non-Durables 4,7 (3,4) · Healthcare Devices and Supplies 4,4 (2,9) · Services (Non-Financial) 3,8 (3,5) · Commercial Products 3,5 (2,4) · Computer Hardware 3,3 (2,5) · Healthcare Technology Systems 3,1 (3,4) · Media 2,6 (1,9) · Other Financial Services 2,4 (2,4) · Transportation 2,1 (1,5) · Healthcare Services 2,0 (2,6) · Consumer Durables 1,9 (1,3) · Retail 1,6 (1,6) · Restaurants, Hotels and Leisure 1,6 (1,1) · Apparel and Accessories 1,2 (0,9) · Energy Equipment 1,0 (0,8) · Insurance 0,8 (1,0) · Agriculture 0,8 (0,5) · IT Services 0,7 (0,5) · Commercial Transportation 0,6 (0,3) · Energy Services 0,6 (0,5) · Chemicals and Gases 0,5 (0,3) · Capital Markets/Institutions 0,5 (0,4) · Communications and Networking 0,5 (0,3) · Exploration, Production and Refining 0,4 (0,2) · Semiconductors 0,4 (0,4) · Containers and Packaging 0,4 (0,3) · Other Materials 0,3 (0,2) · Commercial Banks 0,2 (0,1) · Other Business Products and Services 0,2 (0,2) · Utilities 0,2 (0,2) · Textiles 0,1 (0,1) · Metals, Minerals and Mining 0,1 (0,2) · Construction (Non-Wood) 0,1 (0,1) · Other Energy, Forestry, Other Consumer Products and Services, Other Healthcare < 0,1 |
+
+### B.3 Chi ha già investito nell'azienda: `prior_network`, `prior_org`
+
+Due conteggi d'accesso per (evento, candidato), in `features/candidate.py` (`PRIORS`):
+
+- **`prior_network`**: quanti co-investitori abituali della persona (la rete, `Histories.coinvestors`) hanno
+  investito nell'azienda candidata in un round con data < `cut`.
+- **`prior_org`**: quanti co-investitori abituali del **fondo della persona al taglio** (`histories.org_at_t`)
+  hanno investito nell'azienda candidata in un round con data < `cut`. Co-investitori del fondo = gli
+  investitori di `org_rounds` con almeno `histories.network.min_shared_rounds` (2) round in comune con il fondo
+  nei `histories.network.window_years` (3) anni prima del taglio, mai il fondo stesso: la regola della rete
+  della persona applicata ai round del fondo (`Histories.org_coinvestors`). Vale 0 senza fondo al taglio.
+- Il round candidato non conta mai (ha data ≥ `cut`). I due conteggi sono indipendenti: un investitore che sta
+  in entrambe le reti conta in entrambi.
+
+**Perché.** Chi ha già investito nell'azienda è una via d'accesso al round. Il fondo stesso non ha un
+conteggio, perché le aziende del suo portafoglio non sono candidati (passaggio 3 di [design.md](design.md));
+i suoi co-investitori abituali sì, e sono la via d'accesso del fondo, come la rete lo è della persona. Ogni
+conteggio appartiene alla sua fonte: c'è solo quando la fonte è attiva, e l'ablazione della fonte lo toglie.
+
+**Quanto separa** (validazione di W1, tutti i candidati): quota di scelte e di non scelti con il conteggio > 0.
+
+| | Scelte | Non scelti |
+|---|---|---|
+| `prior_org` > 0 | 4,5% | 0,60% |
+| `prior_org` > 0 e `prior_network` = 0 | 3,4% | 0,53% |
+| almeno uno dei due > 0 | 7,1% | 0,68% |
+
+Tre quarti delle scelte con `prior_org` > 0 non hanno co-investitori della persona nell'azienda: il fondo porta
+un accesso che la rete della persona non vede.
+
+**Nei modelli.** LightGBM li legge grezzi, come colonne (il guadagno di `prior_network` va alla rete, quello di
+`prior_org` al fondo in `importance_by_source`). I transformer li leggono come celle numeriche, log(1 + conteggio)
+con il *piecewise linear encoding*; i confini sono lo 0 e i quantili dei candidati d'addestramento con un
+conteggio positivo (`RoundTokenizer.learn_priors`). `Attention` somma le celle delle fonti attive al token [ROW] del
+candidato; l'AttentionMoE somma ognuna solo alla copia del candidato dell'esperto della sua fonte
+([attention_moe.md](attention_moe.md)).
 
 ---
 
