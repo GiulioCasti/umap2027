@@ -115,10 +115,9 @@ Il gate dell'AttentionMoE dà a ogni fonte con una storia un logit `W x + b`, qu
 un peso proprio verso ogni fonte. Una fonte con la storia vuota (dimensione 0) è mascherata: per quell'evento
 il suo peso è 0.
 
-**Frequency encoding** (`encoding="frequency"` in `LambdaRank`). In alternativa alle
-categoriche native, ogni categoria diventa la sua quota tra gli eventi di addestramento. Sulla
-validazione di W1 dà lo stesso MRR, e in un gate sposta i pesi delle categorie rare: categorie con
-quote simili diventano lo stesso numero. Resta un'opzione; il default sono le categoriche native.
+**Perché il one-hot e le categoriche native, non il frequency encoding** (ogni categoria come la sua
+quota tra gli eventi di addestramento): sulla validazione di W1 dà lo stesso MRR, e nel gate sposta i
+pesi delle categorie rare, perché categorie con quote simili diventano lo stesso numero.
 
 ---
 

@@ -21,13 +21,7 @@ import polars as pl
 
 from pipeline.config import apply_override
 from pipeline.features.candidate import PRIORS, round_cells
-from pipeline.features.event import (
-    EVENT_CATEGORICAL,
-    EVENT_NUMERIC,
-    category_frequencies,
-    event_features,
-    frequency_encoded,
-)
+from pipeline.features.event import EVENT_CATEGORICAL, EVENT_NUMERIC, event_features
 from pipeline.features.match import match_features
 from pipeline.histories import SOURCES
 from pipeline.models.base import ChoiceData
@@ -47,12 +41,8 @@ class LambdaRank:
         min_data_in_leaf: int = 50,
         seed: int = 0,
         name: str = "LightGBM",
-        encoding: str = "native",
     ):
-        if encoding not in ("native", "frequency"):
-            raise ValueError(f"encoding must be native or frequency, got {encoding!r}")
-        self.n_estimators, self.name, self.encoding = n_estimators, name, encoding
-        self.frequencies: dict[str, dict[str, float]] = {}
+        self.n_estimators, self.name = n_estimators, name
         self.params = {
             "objective": "lambdarank",
             "learning_rate": learning_rate,
@@ -94,19 +84,12 @@ class LambdaRank:
                 f = f.join(c.select("event_id", "round_id", prior), on=["event_id", "round_id"], how="left")
         return f.sort("event_id", "round_id")
 
-    def _native(self) -> list[str]:
-        """The categorical columns read as LightGBM categories (the event's only by share with ``frequency``)."""
-        return CATEGORICAL if self.encoding == "native" else CATEGORICAL[len(EVENT_CATEGORICAL) :]
-
     def _matrix(self, df: pl.DataFrame) -> np.ndarray:
-        """``feature_names`` as float32; categories as codes of the training vocabulary, unseen or null -> missing
-        (``native``); with ``frequency`` the event's categories as their training share (unseen -> 0)."""
-        if self.encoding == "frequency":
-            df = df.with_columns(frequency_encoded(c, self.frequencies) for c in EVENT_CATEGORICAL)
+        """``feature_names`` as float32; categories as codes of the training vocabulary, unseen or null -> missing."""
         cats = [
             pl.col(c).replace_strict(self.categories[c], list(range(len(self.categories[c]))), default=None,
                                      return_dtype=pl.Int32).alias(c)
-            for c in self._native()
+            for c in CATEGORICAL
         ]  # fmt: skip
         return df.with_columns(cats).select(pl.col(self.feature_names).cast(pl.Float32)).to_numpy()
 
@@ -124,9 +107,6 @@ class LambdaRank:
         self.categories = {
             c: sorted(pl.concat([p[c].drop_nulls().unique() for p in parts]).unique().to_list()) for c in CATEGORICAL
         }
-        self.frequencies = category_frequencies(
-            pl.concat([p.unique("event_id").select(EVENT_CATEGORICAL) for p in parts])
-        )
         self.feature_names = (
             [c for c in parts[0].columns if c.startswith("match_")]
             + [c for c in EVENT_NUMERIC if c in parts[0].columns]
@@ -145,7 +125,7 @@ class LambdaRank:
             label=np.concatenate(label),
             group=np.concatenate(group),
             feature_name=self.feature_names,
-            categorical_feature=self._native(),
+            categorical_feature=CATEGORICAL,
         )
         del X
         self.booster = lgb.train(self.params, ds, num_boost_round=self.n_estimators)

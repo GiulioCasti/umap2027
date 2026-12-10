@@ -144,7 +144,7 @@ models:
   # params = the settings every experiment uses: the chosen ones (after a search, copy the best point
   # here); grid = the values the hyperparameter search tries (scripts/run.py search).
   LightGBM:
-    params: {n_estimators: 500, num_leaves: 15, learning_rate: 0.05, min_data_in_leaf: 50, encoding: native}
+    params: {n_estimators: 500, num_leaves: 15, learning_rate: 0.05, min_data_in_leaf: 50}
     grid: {n_estimators: [50, 100, 200, 500, 1000], num_leaves: [15, 31, 63]}
   AttentionMoE:
     # A mixture of experts: one transformer expert per source with a history (person, org, network) over its

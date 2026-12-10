@@ -81,19 +81,6 @@ def test_lgbm_frame_is_float32(d):
     assert numeric and all(f.schema[c] == pl.Float32 for c in numeric)
 
 
-def test_frequency_encoding(d):
-    from pipeline.features.event import category_frequencies, frequency_encoded
-
-    ev = pl.DataFrame({"investor_type": ["VC", "VC", "Angel", None], "role_group": [None, "partner", None, None]})
-    f = category_frequencies(ev)
-    assert f["investor_type"] == {"VC": 0.5, "Angel": 0.25, "null": 0.25}
-    new = pl.DataFrame({"investor_type": ["Angel", "Corporate", None], "role_group": ["partner", "x", None]})
-    assert new.select(frequency_encoded("investor_type", f))["investor_type"].to_list() == [0.25, 0.0, 0.25]
-    m = small(encoding="frequency")
-    m.fit(d[("W1", "train")], None)
-    assert m.score(d[("W1", "val")].for_scoring()).height == d[("W1", "val")].candidates.height
-
-
 def test_lgbm_sees_the_candidate_as_the_transformers_do(d):
     """The candidate's own columns and the access counts: the values of pipeline.features.candidate, the same the
     transformers read as cells; no prior_network without the network, no prior_org without the org."""
