@@ -10,15 +10,13 @@ from pipeline.models.base import ChoiceData
 
 
 class RandomRanker:
-    """A uniform random score; ``fit`` only records the active sources."""
-
-    active_sources: tuple[str, ...] = SOURCES
+    """A uniform random score; ``fit`` learns nothing."""
 
     def __init__(self, seed: int = 0, name: str = "random"):
         self.name, self.rng = name, np.random.default_rng(seed)
 
     def fit(self, train, val, active_sources=SOURCES) -> None:
-        self.active_sources = tuple(active_sources)
+        pass
 
     def score(self, data: ChoiceData) -> pl.DataFrame:
         c = data.candidates.sort("event_id", "round_id")

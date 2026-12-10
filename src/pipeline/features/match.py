@@ -50,7 +50,6 @@ import polars as pl
 from pipeline.histories import Histories
 
 ATTRIBUTES = ("sector", "stage", "country", "size", "age")
-STARTUP_ATTRIBUTES = ("path", "team_size", "team_experience", "team_women")
 #: Grid step of each numeric attribute, in its units (the bin label times the step is the value).
 NUMERIC = {"team_size": 1.0, "team_experience": 0.25}
 TEAM_SIZE_MAX = 10

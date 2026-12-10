@@ -5,7 +5,7 @@ are built **one quarter at a time** (:meth:`ChoiceData.batches`): all the test
 candidates of a window together would not fit in memory. Each event (a person in a quarter)
 keeps its chosen rounds and the uniform sample of ``candidates.eval_sampler`` (all the others by
 default), the same for every model. A training set can ask for the candidates of
-``candidates.train_sampler`` (:meth:`ChoiceData.sampled_batches`, :meth:`ChoiceData.sampled`).
+``candidates.train_sampler`` (:meth:`ChoiceData.sampled_batches`).
 
 Ablations are the ``active_sources`` passed to :meth:`Ranker.fit`, the same for
 every model (``sources:`` in ``pipeline.yaml``).
@@ -21,7 +21,6 @@ import polars as pl
 from pipeline import candidates as C
 from pipeline.histories import SOURCES, Histories
 
-SCORE_COLUMNS = ["event_id", "round_id", "score"]
 #: The answer, or what gives it away: hidden from :meth:`Ranker.score`. ``choices`` holds the chosen rounds, their
 #: dates (the rounds of the same day are a few dozen of ~3,000 candidates), the entity the person represented
 #: and whether as an angel.
@@ -63,9 +62,6 @@ class ChoiceData:
         if self._candidates is None:
             self._candidates = pl.concat([b.candidates for b in self.batches()])
         return self._candidates
-
-    def history(self, source: str, event_id: str) -> pl.DataFrame:
-        return self.histories.get(source, event_id)
 
     def subset(self, events: pl.DataFrame, candidates: pl.DataFrame | None = None) -> ChoiceData:
         cands = candidates if candidates is not None else self._candidates
@@ -109,10 +105,6 @@ class ChoiceData:
         """One :class:`ChoiceData` per quarter with the candidates of ``candidates.train_sampler``, drawn from
         all of the quarter's candidates (not from the evaluation sample): what a model trains on."""
         yield from self._quarters(C.sample_train)
-
-    def sampled(self) -> ChoiceData:
-        """The same events with the candidates of ``candidates.train_sampler``, all quarters together."""
-        return self.subset(self.events, pl.concat([b.candidates for b in self.sampled_batches()]))
 
 
 @runtime_checkable

@@ -52,11 +52,11 @@ def _commit() -> str | None:
     return sha + ("-dirty" if dirty else "")
 
 
-def metrics(pos: pl.DataFrame, pipeline: dict[str, Any], prefix: str = "") -> dict[str, float]:
-    """``events`` and ``<metric> mean`` / ``<metric> se`` of the positions ``pos``, names after ``prefix``."""
-    out = {f"{prefix}events": pos["event_id"].n_unique(), f"{prefix}chosen_rounds": pos.height}
+def metrics(pos: pl.DataFrame, pipeline: dict[str, Any]) -> dict[str, float]:
+    """``events``, ``chosen_rounds`` and ``<metric> mean`` / ``<metric> se`` of the positions ``pos``."""
+    out = {"events": pos["event_id"].n_unique(), "chosen_rounds": pos.height}
     for r in V.metrics(pos, pipeline).iter_rows(named=True):
-        out |= {f"{prefix}{r['metric']} mean": r["mean"], f"{prefix}{r['metric']} se": r["se"]}
+        out |= {f"{r['metric']} mean": r["mean"], f"{r['metric']} se": r["se"]}
     return out
 
 

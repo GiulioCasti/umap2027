@@ -1,5 +1,5 @@
 # Pipeline configuration: every setting of every step, in the order of the pipeline.
-# Variants: pipeline.config.apply_override, or `scripts/pipeline.py ... --override key.sub=value`.
+# Variants: pipeline.config.apply_override, or `scripts/run.py ... --override key.sub=value`.
 # Every run saves a copy of this file with its results. The sections marked [key] enter the
 # key of the saved common tables (pipeline.store): changing them rebuilds the tables.
 #

@@ -15,8 +15,8 @@ then resamples people as with one seed.
   event: investor type and history band at the cut; of the chosen round: angel or not, stage, lead,
   syndicate). A group of chosen rounds keeps only those rounds: the others of the event are neither
   positives nor negatives there; the scores are the same, only read again.
-- :func:`run`: the protocol: ``fit(train, val)``, then (``refit``) ``fit(train + val,
-  None)`` with the chosen settings, then positions on the test events.
+- :func:`run`: the protocol: ``fit(train, val)``, then ``fit(train + val, None)`` with the chosen
+  settings, then positions on the test events.
 - :func:`save_run`: positions per chosen round and the configuration used, in ``results/``.
 """
 
@@ -343,7 +343,6 @@ def run(
     data: dict[tuple[str, str], ChoiceData],
     window: str,
     active_sources: tuple[str, ...] | None = None,
-    refit: bool = True,
 ) -> pl.DataFrame:
     """Fit on the window's train (val for early stopping / settings), refit on train + val, score the test.
 
@@ -356,8 +355,7 @@ def run(
     train, val, test = _checked(data, window)
     active = tuple(active_sources or train.pipeline["sources"])
     model.fit(train, val, active)
-    if refit:
-        model.fit(train.subset(pl.concat([train.events, val.events])), None, active)
+    model.fit(train.subset(pl.concat([train.events, val.events])), None, active)
     return evaluate(model, test)
 
 

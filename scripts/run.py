@@ -114,7 +114,7 @@ def run(args: argparse.Namespace) -> None:
 
     if args.no_wandb:
         for r in runs[: args.count]:
-            X.execute(r, data, tables, pipeline, out)
+            X.execute(r, data, pipeline, out)
     else:
         import wandb
 
@@ -137,9 +137,7 @@ def run(args: argparse.Namespace) -> None:
             with wandb.init(dir=ROOT / "log") as w:
                 r = X.run_from_sweep(dict(w.config), pipeline)
                 tracker.start(r["stage"], r["window"], X.name(r), r["settings"], pipeline, run=w, seed=r["seed"])
-                X.execute(
-                    r, data, tables, pipeline, out, log=lambda pos, m, d, e: tracker.record(w, pos, pipeline, m, d, e)
-                )
+                X.execute(r, data, pipeline, out, log=lambda pos, m, d, e: tracker.record(w, pos, pipeline, m, d, e))
 
         wandb.agent(sweep_id, function=agent_run, project=tracker.project, entity=tracker.entity, count=args.count)
     if args.command == "search" and (out / "search" / "summary.csv").exists():

@@ -17,9 +17,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture(scope="module")
-def setup():
+def d():
     t = make_random_tables()
-    return t, V.build_choice_data(E.build_events(t, RANDOM_PIPELINE), t, RANDOM_PIPELINE)
+    return V.build_choice_data(E.build_events(t, RANDOM_PIPELINE), t, RANDOM_PIPELINE)
 
 
 def test_models_come_from_the_configuration():
@@ -84,11 +84,10 @@ def test_every_model_runs_once_per_seed():
     assert len(X.experiment_runs(quick)) == len(models)
 
 
-def test_execute_saves_positions_and_summary(setup, tmp_path):
-    t, d = setup
+def test_execute_saves_positions_and_summary(d, tmp_path):
     got = []
     for r in [X.search_runs(RANDOM_PIPELINE, "LightGBM")[0], *X.experiment_runs(RANDOM_PIPELINE)[:3]]:
-        X.execute(r, d, t, RANDOM_PIPELINE, tmp_path, log=lambda pos, m, data, extra: got.append((pos.height, extra)))
+        X.execute(r, d, RANDOM_PIPELINE, tmp_path, log=lambda pos, m, data, extra: got.append((pos.height, extra)))
     assert (tmp_path / "search" / "W1" / "LightGBM_n_estimators=5_num_leaves=7_seed=0" / "positions.parquet").exists()
     assert (tmp_path / "val" / "W1" / "LightGBM_without_person_seed=0" / "config.yaml").exists()
     s = pl.read_csv(tmp_path / "val" / "summary.csv")
@@ -96,11 +95,11 @@ def test_execute_saves_positions_and_summary(setup, tmp_path):
     assert all(n == d[("W1", "val")].events["choices"].list.len().sum() and "seconds" in e for n, e in got)
     s = pl.read_csv(tmp_path / "search" / "summary.csv")
     assert s["evaluation"].to_list() == ["8 negatives"]  # the search is scored like every run (eval_sampler)
-    X.execute(X.experiment_runs(RANDOM_PIPELINE)[0], d, t, RANDOM_PIPELINE, tmp_path)  # rerun: replaced, not doubled
+    X.execute(X.experiment_runs(RANDOM_PIPELINE)[0], d, RANDOM_PIPELINE, tmp_path)  # rerun: replaced, not doubled
     assert pl.read_csv(tmp_path / "val" / "summary.csv").height == 3
     assert X.best(tmp_path, "LightGBM") == {"n_estimators": 5, "num_leaves": 7}
     second = next(r for r in X.experiment_runs(RANDOM_PIPELINE) if r["model"] == "random" and r["seed"] == 1)
-    X.execute(second, d, t, RANDOM_PIPELINE, tmp_path)  # another seed: a row of its own
+    X.execute(second, d, RANDOM_PIPELINE, tmp_path)  # another seed: a row of its own
     assert pl.read_csv(tmp_path / "val" / "summary.csv").height == 4
     pos = X.load_positions(tmp_path, "val", "W1", "random")  # both seeds
     assert pos["seed"].unique().sort().to_list() == [0, 1]
@@ -123,10 +122,9 @@ def test_best_averages_the_seeds(tmp_path):
     assert X.best(tmp_path, "LightGBM") == {"a": 2}
 
 
-def test_execute_test_stage(setup, tmp_path):
-    t, d = setup
+def test_execute_test_stage(d, tmp_path):
     extras = []
-    rows = X.execute(X.experiment_runs(RANDOM_PIPELINE, "test")[0], d, t, RANDOM_PIPELINE, tmp_path,
+    rows = X.execute(X.experiment_runs(RANDOM_PIPELINE, "test")[0], d, RANDOM_PIPELINE, tmp_path,
                      log=lambda pos, m, data, extra: extras.append(extra))  # fmt: skip
     assert [r["evaluation"] for r in rows] == ["8 negatives"]  # candidates.eval_sampler of the tests
     assert "seconds" in extras[0] and (tmp_path / "test" / "W1" / "random_seed=0").exists()

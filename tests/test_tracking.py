@@ -10,11 +10,11 @@ def test_metrics_and_gate_tables():
     d = V.build_choice_data(E.build_events(t, RANDOM_PIPELINE), t, RANDOM_PIPELINE)
     m = make_model("AttentionMoE", {}, RANDOM_PIPELINE)
     pos = V.validate(m, d, "W1")
-    values = metrics(pos, RANDOM_PIPELINE, "x/")
+    values = metrics(pos, RANDOM_PIPELINE)
     assert (
-        values["x/events"] == pos["event_id"].n_unique()
-        and values["x/chosen_rounds"] == pos.height
-        and {"x/MRR mean", "x/MRR se", "x/HR@10 mean"} <= set(values)
+        values["events"] == pos["event_id"].n_unique()
+        and values["chosen_rounds"] == pos.height
+        and {"MRR mean", "MRR se", "HR@10 mean"} <= set(values)
     )
     tables = gate_tables(m, d[("W1", "val")])
     assert set(tables) == {"gate_by_investor_type"}

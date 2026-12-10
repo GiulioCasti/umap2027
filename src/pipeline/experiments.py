@@ -44,7 +44,6 @@ from pipeline.models.lgbm import LambdaRank
 
 #: The families with settings to choose (``models.<family>.grid``).
 FAMILIES = ("LightGBM", "AttentionMoE", "Attention")
-STAGES = ("search", "val", "test")
 
 
 def references(pipeline: dict[str, Any], seed: int | None = None) -> dict[str, Callable[[], Any]]:
@@ -179,7 +178,6 @@ def _write_summary(rows: list[dict[str, Any]], path: Path) -> None:
 def execute(
     run: dict[str, Any],
     data: dict[tuple[str, str], ChoiceData],
-    tables: dict[str, pl.DataFrame],
     pipeline: dict[str, Any],
     out: Path | str = "results",
     log: Callable[..., None] | None = None,
