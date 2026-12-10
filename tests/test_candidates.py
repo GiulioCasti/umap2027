@@ -116,16 +116,54 @@ def test_exclusions():
 
 def test_fund_portfolio_not_candidates():
     """R9 (C9, 2023Q2): O1 invested in C9 in R2 (org_rounds only, not through P1) -> not a candidate of R4."""
-    t = tables_q2_2023()
+    t = with_r9(tables_q2_2023())
+    assert "R9" not in cands(t, PIPELINE, "R4")
+    t["org_rounds"] = t["org_rounds"].filter(pl.col("round_id") != "R2")
+    assert "R9" in cands(t, PIPELINE, "R4")
+
+
+def with_r9(t):
+    """R9: a round of C9 in 2023Q2 (O1 has been in C9 since R2, 2022)."""
     r9 = (
         t["rounds"]
         .filter(pl.col("round_id") == "R6")
         .with_columns(pl.lit("R9").alias("round_id"), pl.lit("C9").alias("company_id"))
     )
     t["rounds"] = pl.concat([t["rounds"], r9])
-    assert "R9" not in cands(t, PIPELINE, "R4")
-    t["org_rounds"] = t["org_rounds"].filter(pl.col("round_id") != "R2")
+    return t
+
+
+def test_the_portfolio_is_the_org_at_the_cut_not_the_org_of_the_choice():
+    """P1 chooses R4 for O2 (a mover; O1 is the org at the cut). C9 is held by O2, not O1: R9 stays a candidate,
+    because which org P1 invests for is known only from the answer."""
+    t = with_r9(tables_q2_2023())
+    t["person_rounds"] = t["person_rounds"].with_columns(
+        pl.when(pl.col("round_id") == "R4").then(pl.lit("O2")).otherwise(pl.col("entity_id")).alias("entity_id"),
+        pl.when(pl.col("round_id") == "R4").then(pl.lit("O2")).otherwise(pl.col("org_id")).alias("org_id"),
+    )
+    t["org_rounds"] = t["org_rounds"].with_columns(
+        pl.when(pl.col("round_id") == "R2").then(pl.lit("O2")).otherwise(pl.col("org_id")).alias("org_id")
+    )
     assert "R9" in cands(t, PIPELINE, "R4")
+
+
+def test_a_choice_in_the_portfolio_of_the_org_at_the_cut_is_not_a_choice():
+    """P1 also invests in R9 as an angel: new for P1, not for O1 (P1's org at the cut, in C9 since R2)."""
+    t = with_r9(tables_q2_2023())
+    angel = (
+        t["person_rounds"]
+        .filter(pl.col("round_id") == "R8")
+        .with_columns(
+            pl.lit("R9").alias("round_id"),
+            pl.lit("A1").alias("entity_id"),
+            pl.lit(None, dtype=pl.String).alias("org_id"),
+            pl.lit(True).alias("is_angel"),
+        )
+    )
+    t["person_rounds"] = pl.concat([t["person_rounds"], angel])
+    assert "R9" in E.new_investments(t)["round_id"].to_list()
+    assert "R9" not in cands(t, PIPELINE, "R4")
+    assert "R9" not in E.chosen(E.build_events(t, PIPELINE))["round_id"].to_list()
 
 
 def test_other_rounds_of_the_chosen_company_are_not_candidates():

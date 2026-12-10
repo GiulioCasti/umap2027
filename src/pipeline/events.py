@@ -20,7 +20,9 @@ date (the rounds of that day are ~40 of ~3,000 candidates), and the rounds of th
 quarter before it would be in the histories while the chosen one never is.
 
 Follow-on is decided on the event's own date, whatever the cut: it defines which
-choices are new, it is not information handed to a model.
+choices are new, it is not information handed to a model. A choice must also be new for the
+person's org at the cut (:func:`drop_org_portfolio`): the org is read at the cut, never from the
+chosen round, and the candidates leave out the same companies.
 
 :func:`movers` marks the choices made for an org the person never invested with (the mover
 test of the analysis; not a column of ``events``).
@@ -75,12 +77,7 @@ def new_investments(tables: dict[str, pl.DataFrame]) -> pl.DataFrame:
     company = tables["rounds"].select("round_id", "company_id", "quarter", "date_quality")
     pr = tables["person_rounds"].join(company, on="round_id")
     first_person = pr.group_by("person_id", "company_id").agg(pl.col("date").min().alias("_first_person"))
-    entity_rounds = (
-        tables["org_rounds"]
-        .join(company, on="round_id")
-        .select(pl.col("org_id").alias("entity_id"), "company_id", "date")
-    )
-    first_entity = entity_rounds.group_by("entity_id", "company_id").agg(pl.col("date").min().alias("_first_entity"))
+    first_entity = first_org_rounds(tables).rename({"org_id": "entity_id", "first": "_first_entity"})
     return (
         pr.join(first_person, on=["person_id", "company_id"])
         .join(first_entity, on=["entity_id", "company_id"], how="left")
@@ -90,6 +87,28 @@ def new_investments(tables: dict[str, pl.DataFrame]) -> pl.DataFrame:
         )
         .drop("_first_person", "_first_entity")
     )
+
+
+def first_org_rounds(tables: dict[str, pl.DataFrame]) -> pl.DataFrame:
+    """``org_id``, ``company_id``, ``first``: the date of each org's first round in each company, from all its
+    participations (``org_rounds``)."""
+    company = tables["rounds"].select("round_id", "company_id")
+    return (
+        tables["org_rounds"]
+        .join(company, on="round_id")
+        .group_by("org_id", "company_id")
+        .agg(pl.col("date").min().alias("first"))
+    )
+
+
+def drop_org_portfolio(rows: pl.DataFrame, tables: dict[str, pl.DataFrame], pipeline: dict[str, Any]) -> pl.DataFrame:
+    """Drop the rows (``person_id``, ``company_id``, ``cut``) whose company the person's org at the cut
+    (:func:`pipeline.histories.represented_org`) had invested in before the cut: new for the person, not for
+    their fund (an angel investing where their fund already is). The org is read at the cut, never from the
+    chosen round, which is the answer; the candidates leave out the same companies."""
+    org = rows.select("company_id").with_columns(represented_org(rows, tables, pipeline).alias("org_id"))
+    first = org.join(first_org_rounds(tables), on=["org_id", "company_id"], how="left", maintain_order="left")["first"]
+    return rows.filter(~(first < rows["cut"]).fill_null(False))
 
 
 def assign_windows(new: pl.DataFrame, pipeline: dict[str, Any]) -> pl.DataFrame:
@@ -175,10 +194,11 @@ def chosen(events: pl.DataFrame) -> pl.DataFrame:
 
 def build_events(tables: dict[str, pl.DataFrame], pipeline: dict[str, Any]) -> pl.DataFrame:
     """The events of every window and split: :func:`new_investments`,
-    :func:`assign_windows`, :func:`count_history`, :func:`select_events`."""
+    :func:`assign_windows`, :func:`count_history`, :func:`drop_org_portfolio`, :func:`select_events`."""
     rows = assign_windows(new_investments(tables), pipeline)
     years = pipeline["histories"]["history_years"]  # n_history counts the rounds of the person's history window
     rows = rows.with_columns(count_history(rows, tables["person_rounds"], years).alias("n_history"))
+    rows = drop_org_portfolio(rows, tables, pipeline)
     return select_events(rows, pipeline)
 
 

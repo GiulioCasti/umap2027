@@ -14,7 +14,7 @@ PIPELINE = {
         "W2": {"T": 2024, "start": "2024-01-01", "end": "2025-08-31"},
     },
     "events": {"min_history": 0, "exclude_jan1_rounds": False, "past_years": 1, "validation_months": [10, 11, 12]},
-    "histories": {"history_years": None},
+    "histories": {"history_years": None, "org_at_t": "last_round"},
 }
 
 

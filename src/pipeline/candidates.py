@@ -2,11 +2,11 @@
 
 The candidates of an event (a person in a quarter) are every VC round of that quarter,
 except the person's other rounds of the quarter that are not choices (follow-ons, ...),
-the rounds of companies already in the portfolio of the person or of an entity they
-represented in a chosen round, before the cut (as in :func:`pipeline.events.new_investments`,
-where an investment there is a follow-on and never a choice), and the other rounds of a
-chosen company in that quarter (a duplicate, another close of the same raise or the next
-round: never an independent alternative). Every choice of the event is among them, exactly
+the rounds of companies already in the portfolio of the person or of their org at the cut
+(:func:`pipeline.histories.represented_org`, never the org of a chosen round, which is the
+answer), before the cut (as in :mod:`pipeline.events`, where an investment there is never a
+choice), and the other rounds of a chosen company in that quarter (a duplicate, another close
+of the same raise or the next round: never an independent alternative). Every choice of the event is among them, exactly
 once, as a positive of the same list.
 
 All events of all windows times ~3,000 rounds per quarter would be ~90M rows, too
@@ -28,6 +28,7 @@ import numpy as np
 import polars as pl
 
 from pipeline.events import chosen
+from pipeline.histories import represented_org
 
 
 def candidate_pool(tables: dict[str, pl.DataFrame], pipeline: dict[str, Any]) -> pl.DataFrame:
@@ -56,27 +57,25 @@ def build_candidates(
     :return: ``event_id``, ``round_id``, ``is_chosen`` (the answer).
     """
     pool = candidate_pool(tables, pipeline) if pool is None else pool
-    picks = chosen(events).select("event_id", "person_id", "cut", "round_id", "company_id", "entity_id")
+    picks = chosen(events).select("event_id", "round_id", "company_id")
     company = tables["rounds"].select("round_id", "company_id")
     pr = tables["person_rounds"].join(tables["rounds"].select("round_id", "company_id", "quarter"), on="round_id")
     # The person's other rounds of that quarter (follow-ons, ...): neither chosen nor alternatives.
     own = pr.select("person_id", "quarter", "round_id").unique().with_columns(pl.lit(True).alias("_own"))
-    # The portfolio before the cut of the person and of each entity they represented in a chosen round.
-    entity = (
-        tables["org_rounds"]
-        .join(company, on="round_id")
-        .select(pl.col("org_id").alias("entity_id"), "company_id", "date")
+    # The portfolio before the cut of the person and of their org at the cut (never read from the choices).
+    org = (
+        events.select("event_id", "cut")
+        .with_columns(represented_org(events, tables, pipeline).alias("org_id"))
+        .drop_nulls("org_id")
     )
+    org_rounds = tables["org_rounds"].join(company, on="round_id").select("org_id", "company_id", "date")
     portfolio = (
         pl.concat(
             [
                 events.select("event_id", "cut", "person_id").join(
                     pr.select("person_id", "company_id", "date"), on="person_id"
                 ),
-                picks.select("event_id", "cut", "entity_id")
-                .drop_nulls("entity_id")
-                .unique()
-                .join(entity, on="entity_id"),
+                org.join(org_rounds, on="org_id"),
             ],
             how="diagonal",
         )

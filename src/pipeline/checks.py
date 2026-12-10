@@ -1,8 +1,7 @@
 """Step 8: the leakage checks, run on every run (:func:`pipeline.evaluation.run` calls them).
 
 Each check returns a count. A count on an **error** check stops the run with a
-ValueError; a **report** check is only reported (companies already in the fund's
-portfolio: worth knowing, not an error).
+ValueError; a **report** check is only reported.
 
 - histories: no round of person, org or network dated at or after the cut (the
   market is built on ``[cut - months, cut)`` and its bounds are checked);
@@ -14,7 +13,8 @@ portfolio: worth knowing, not an error).
   reference date (:func:`check_reference`, every cut year);
 - no outcome or snapshot column among those a model sees when it scores
   (:meth:`ChoiceData.for_scoring`), and no label either;
-- report: chosen companies, and candidates, already in the fund's portfolio before the cut.
+- no chosen company, and no candidate, in the portfolio of the person's org at the cut (org rounds
+  before the cut): not new for the fund (:func:`pipeline.events.drop_org_portfolio`).
 """
 
 from __future__ import annotations
@@ -103,8 +103,8 @@ def cut_checks(data: ChoiceData) -> dict[str, int]:
     }
 
 
-def portfolio_report(data: ChoiceData) -> dict[str, int]:
-    """Chosen companies and candidates already in the fund's portfolio (org rounds before the cut)."""
+def portfolio_checks(data: ChoiceData) -> dict[str, int]:
+    """Chosen companies and candidates already in the portfolio of the org at the cut (org rounds before it)."""
     held = (
         data.histories.events.select("event_id", "org_at_t", "cut")
         .drop_nulls("org_at_t")
@@ -123,8 +123,8 @@ def portfolio_report(data: ChoiceData) -> dict[str, int]:
         n_total += others.height
         n_cand += others.join(company, on="round_id").join(held, on=["event_id", "company_id"]).height
     return {
-        "chosen company already in the fund's portfolio": n_chosen,
-        "candidates already in the fund's portfolio": n_cand,
+        "chosen company in the portfolio of the org at the cut": n_chosen,
+        "candidates in the portfolio of the org at the cut": n_cand,
         "candidates (not chosen), total": n_total,
     }
 
@@ -138,6 +138,8 @@ ERROR_CHECKS = (
     "events with candidates dated before the cut",
     "outcome or snapshot columns visible",
     "label columns visible when scoring",
+    "chosen company in the portfolio of the org at the cut",
+    "candidates in the portfolio of the org at the cut",
 )
 
 
@@ -151,7 +153,7 @@ def run_checks(datasets: list[ChoiceData], *, portfolio: bool = True) -> pl.Data
     for d in datasets:
         if d.events.height == 0:
             continue
-        parts = [history_checks(d), cut_checks(d), visibility_checks(d)] + ([portfolio_report(d)] if portfolio else [])
+        parts = [history_checks(d), cut_checks(d), visibility_checks(d)] + ([portfolio_checks(d)] if portfolio else [])
         for part in parts:
             for k, v in part.items():
                 total[k] = total.get(k, 0) + v

@@ -6,15 +6,15 @@ from pipeline import evaluation as V
 from test_models import LatestFirst, data
 
 
-def test_checks_pass_and_report_the_portfolio():
+def test_checks_pass_and_nothing_in_the_portfolio_of_the_org_at_the_cut():
     d = data()
     report = {
         r["check"]: (r["n"], r["kind"])
         for r in K.run_checks([d[("W1", s)] for s in ("train", "val", "test")]).iter_rows(named=True)
     }
     assert all(n == 0 for n, kind in report.values() if kind == "error")
-    # the fund follow-on rule (org_rounds) already keeps out every company the fund held
-    assert report["chosen company already in the fund's portfolio"] == (0, "report")
+    assert report["chosen company in the portfolio of the org at the cut"] == (0, "error")
+    assert report["candidates in the portfolio of the org at the cut"] == (0, "error")
 
 
 def test_run_calls_the_checks_once():

@@ -96,6 +96,10 @@ tabelle: si calcolano un trimestre o un blocco di eventi alla volta.
 
 - Scelta = nuovo investimento persona → azienda: né la persona né l'entità che rappresenta
   avevano investito prima nell'azienda (il follow-on del fondo si legge da `org_rounds`).
+- La scelta dev'essere nuova anche per il **fondo della persona al taglio** (`drop_org_portfolio`):
+  fuori le scelte in aziende dove quel fondo aveva investito prima del `cut` (lo 0,8% delle scelte,
+  quattro su cinque da angel). Il fondo si legge al taglio, mai dal round scelto, e i candidati
+  tolgono le stesse aziende.
 - **Evento = una persona in un trimestre** con almeno una scelta (`event_id` = finestra|persona|
   trimestre): tutte le scelte del trimestre sono positivi della stessa lista, contro gli stessi
   negativi (il 12–14% degli eventi ne ha più di una). Le scelte sono la risposta: stanno nella
@@ -123,13 +127,15 @@ tabelle: si calcolano un trimestre o un blocco di eventi alla volta.
 
 - Tutti i round VC del trimestre, tutte le scelte dell'evento comprese una volta, tranne gli altri
   round della stessa persona nel trimestre che non sono scelte (follow-on, ...), quelli delle aziende
-  già nel suo portafoglio o in quello di un'entità che rappresenta in un round scelto (prima del
-  `cut`: come negli eventi, dove un investimento lì è un follow-on e mai una scelta; se restassero,
-  "il fondo ha già investito" separerebbe i negativi dai round scelti per costruzione), e gli altri
-  round di un'azienda scelta
-  nello stesso trimestre: sono doppioni, altre chiusure della stessa raccolta o il round
-  successivo a poche settimane, mai alternative indipendenti (0,5% delle aziende-trimestre). Hanno
-  tutti data ≥ `cut`, quindi nessuno è in una storia.
+  già nel suo portafoglio o in quello del suo fondo al taglio (prima del `cut`: come negli eventi,
+  dove un investimento lì non è mai una scelta; se restassero, "il fondo ha già investito"
+  separerebbe i negativi dai round scelti per costruzione). Il fondo è quello al taglio, non
+  quello del round scelto: per un mover, per quale fondo investirà si sa solo dalla risposta, e
+  togliere il portafoglio del fondo nuovo toglierebbe, sapendo la risposta, negativi simili alla
+  scelta (in W1 validazione sono 296 candidati su 14,9 milioni). Fuori anche gli altri round di
+  un'azienda scelta nello stesso trimestre: sono doppioni, altre chiusure della stessa raccolta o
+  il round successivo a poche settimane, mai alternative indipendenti (0,5% delle
+  aziende-trimestre). Hanno tutti data ≥ `cut`, quindi nessuno è in una storia.
 - **Valutazione su tutti i candidati del trimestre** (`eval_sampler.n_negatives: null`, D2), gli
   stessi per ogni modello, ricerca degli iperparametri compresa: 1.800–3.700 per evento.
   L'addestramento usa 499 negativi uniformi per evento (`train_sampler`), estratti per evento con
@@ -222,8 +228,8 @@ solo i round prima del 1° gennaio dell'anno del taglio. Formula, kernel, distri
 A ogni run: nessun round delle storie con data ≥ `cut`; un round scelto mai in una storia;
 nessun candidato prima del `cut`; caratteristiche della persona e riferimenti delle feature
 senza informazione dal taglio in poi; nessuna colonna di esito o etichetta tra quelle che un
-modello vede quando dà i punteggi. Si riporta, senza errore, quante aziende scelte erano già
-nel portafoglio del fondo. Un controllo nuovo va in `checks.py` con il suo test.
+modello vede quando dà i punteggi; nessuna scelta e nessun candidato in un'azienda del
+portafoglio del fondo al taglio. Un controllo nuovo va in `checks.py` con il suo test.
 
 ## Regole temporali
 
