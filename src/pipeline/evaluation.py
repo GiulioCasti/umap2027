@@ -344,7 +344,9 @@ def run(
     window: str,
     active_sources: tuple[str, ...] | None = None,
 ) -> pl.DataFrame:
-    """Fit on the window's train (val for early stopping / settings), refit on train + val, score the test.
+    """Fit on the window's train + val, score the test. No model reads the validation set while fitting (the
+    settings are chosen on it beforehand, early stopping uses the last training quarters), so one fit on train + val
+    is the refit.
 
     The leakage checks (:func:`pipeline.checks.run_checks`) run first, once per window
     and ``data``: a failed check stops the run.
@@ -354,7 +356,6 @@ def run(
     """
     train, val, test = _checked(data, window)
     active = tuple(active_sources or train.pipeline["sources"])
-    model.fit(train, val, active)
     model.fit(train.subset(pl.concat([train.events, val.events])), None, active)
     return evaluate(model, test)
 

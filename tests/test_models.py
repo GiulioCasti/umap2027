@@ -70,9 +70,8 @@ def test_fake_model_runs_through_the_protocol():
     m = LatestFirst()
     assert isinstance(m, Ranker)
     pos = V.run(m, data(apply_override(PIPELINE, {"events": {"validation_months": [3]}})), "W1")
-    # W1: R1 (2021-03-10) is the only event of 2021 and falls in val -> fit(train = {}, val = {P1 in 2021Q1}),
-    # then the refit on train + val
-    assert m.calls == [(set(), {"W1|P1|2021Q1"}), ({"W1|P1|2021Q1"}, None)]
+    # W1: R1 (2021-03-10) is the only event of 2021 and falls in val: one fit, on train + val
+    assert m.calls == [({"W1|P1|2021Q1"}, None)]
     # W1 test event P1 in 2023Q2, chose R4 (06-01) and R8 (06-15): R7 (06-20) is later than both, R8 than R4
     got = dict(pos.filter(pl.col("event_id") == "W1|P1|2023Q2").select("round_id", "position").iter_rows())
     assert got == {"R4": 3.0, "R8": 2.0}

@@ -113,9 +113,10 @@ tabelle: si calcolano un trimestre o un blocco di eventi alla volta.
 - Finestre: W1 = 2022–23 (T = 2022), W2 = gennaio 2024–giugno 2025 (T = 2024; luglio–agosto 2025, gli ultimi
   mesi dell'estrazione, hanno solo circa 590 candidati e restano fuori). Test = la finestra;
   validazione = l'anno T−1; training = i 5 anni prima (`events.past_years: 6`). Dopo la scelta
-  delle impostazioni, `evaluation.run` riaddestra su training + validazione.
+  delle impostazioni, `evaluation.run` addestra una volta sola su training + validazione (nessun modello
+  legge la validazione mentre si addestra).
 - Finestra mobile della RQ3: un modello per anno valutato 2020–2024, addestrato sui 6 anni prima
-  (l'ultimo come validazione, poi riaddestrato su tutti e 6), con gli iperparametri già scelti; valuta
+  (l'ultimo è la validazione; il modello del test si addestra su tutti e 6), con gli iperparametri già scelti; valuta
   le unità di quell'anno una volta sola. 2020, 2021 e 2023 sono le finestre `R2020`, `R2021`, `R2023`
   (T = l'anno, test = l'anno); 2022 e 2024 sono gli anni di test di W1 e W2, letti con i loro modelli
   sulle sole unità di quell'anno. Il 2025 (gennaio–giugno) resta fuori. Il primo modello impara dal
