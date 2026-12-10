@@ -72,12 +72,12 @@ def test_inactive_source_and_single_source(d):
 
 
 def test_no_market_expert(d, fitted):
-    """The market is not an expert: the gate weighs the sources with a history only, and W&B gets no θ."""
-    from pipeline.tracking import moe_tables
+    """The market is not an expert: the gate weighs the sources with a history only."""
+    from pipeline.tracking import gate_tables
 
     assert fitted.experts == ("person", "org", "network") and "market" in fitted.sources
-    assert fitted.net.gate.weight.shape[0] == 3 and not hasattr(fitted, "attribute_weights")
-    assert set(moe_tables(fitted, d[("W1", "val")])) == {"gate_by_investor_type"}
+    assert fitted.net.gate.weight.shape[0] == 3
+    assert set(gate_tables(fitted, d[("W1", "val")])) == {"gate_by_investor_type"}
     assert "w_market" not in fitted.source_weights(d[("W1", "val")]).columns
     with pytest.raises(ValueError, match="no active source with a history"):
         small().fit(d[("W1", "train")], None, ("market",))

@@ -10,8 +10,7 @@ Each W&B run carries:
   items that made the variant;
 - the whole configuration (``pipeline``), to filter on any setting;
 - the metrics of :func:`pipeline.evaluation.metrics` with their standard errors, and the seconds;
-- for the MoE and the AttentionMoE, the mean gate weights by investor type; for the MoE also the θ of its
-  experts (the AttentionMoE has none).
+- for the AttentionMoE, the mean gate weights by investor type.
 
 ``results/`` stays the record: the positions per event are never uploaded. Entity and project come
 from ``.env`` (``entity=``, ``project=``, as in ``.env.example``), else from ``tracking`` in the
@@ -61,9 +60,9 @@ def metrics(pos: pl.DataFrame, pipeline: dict[str, Any], prefix: str = "") -> di
     return out
 
 
-def moe_tables(model: Any, data: ChoiceData) -> dict[str, pl.DataFrame]:
-    """For a model with a gate (MoE, AttentionMoE): its mean gate weights by investor type on ``data`` and, if it
-    has them (the MoE), its θ (empty for other models)."""
+def gate_tables(model: Any, data: ChoiceData) -> dict[str, pl.DataFrame]:
+    """For a model with a gate (the AttentionMoE): its mean gate weights by investor type on ``data`` (empty for
+    other models)."""
     if not isinstance(model, SourceWeighted):
         return {}
     types = data.person_features.select("event_id", "investor_type")  # at the cut
@@ -74,8 +73,7 @@ def moe_tables(model: Any, data: ChoiceData) -> dict[str, pl.DataFrame]:
         .agg(pl.len().alias("events"), pl.col("^w_.*$").mean())
         .sort("events", descending=True)
     )
-    theta = {"theta": model.attribute_weights()} if hasattr(model, "attribute_weights") else {}
-    return {**theta, "gate_by_investor_type": gate}
+    return {"gate_by_investor_type": gate}
 
 
 class WandbTracker:
@@ -159,10 +157,10 @@ class WandbTracker:
         data: ChoiceData | None = None,
         extra: dict[str, float] | None = None,
     ) -> None:
-        """Log on ``run`` the metrics of ``pos`` (also as summary) plus ``extra``, and for a MoE ``model`` its
-        tables on ``data``."""
+        """Log on ``run`` the metrics of ``pos`` (also as summary) plus ``extra``, and for a ``model`` with a gate
+        its tables on ``data``."""
         values = {**metrics(pos, pipeline), **(extra or {})}
-        tables = moe_tables(model, data) if data is not None else {}
+        tables = gate_tables(model, data) if data is not None else {}
         run.log({**values, **{n: wandb.Table(dataframe=t.to_pandas()) for n, t in tables.items()}})
         run.summary.update(values)
 

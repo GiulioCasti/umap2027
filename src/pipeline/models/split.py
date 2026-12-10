@@ -2,7 +2,7 @@
 
 An angel is a person without an org at the cut (``investor_type`` "Angel (individual)" in the person's
 features; never read from the chosen rounds). Angels have no fund: in a single model their choices
-shape the parameters shared with everyone (in the MoE, the experts' weights, mostly the person's), so
+shape the parameters shared with everyone (in the AttentionMoE, the experts' weights, mostly the person's), so
 for a VC the person expert may describe how an angel chooses. Here each group has its own copy, fitted
 on its own training events; the angels' copy runs without the ``org`` source (always empty for them).
 Every event is scored, weighted and explained by the copy of its group.

@@ -29,7 +29,8 @@ def test_models_come_from_the_configuration():
     assert (
         X.make_model("LightGBM", {}, apply_override(RANDOM_PIPELINE, {"seeds": {"models": [4, 5]}})).params["seed"] == 4
     )  # default: the first of seeds.models
-    assert X.make_model("MoE", {}, RANDOM_PIPELINE).l2_theta == 1.0
+    m = X.make_model("AttentionMoE", {}, RANDOM_PIPELINE, seed=3)
+    assert m.d == 8 and m.seed == 3  # d_model from params
     assert X.make_model("Attention", {"layers": 3}, RANDOM_PIPELINE).layers == 3
     assert X.make_model("random", {}, RANDOM_PIPELINE).name == "random"
     r0, r1 = (X.make_model("random", {}, RANDOM_PIPELINE, seed=k).rng.random() for k in (0, 1))
@@ -38,21 +39,21 @@ def test_models_come_from_the_configuration():
         {"n_estimators": 5, "num_leaves": 7},
         {"n_estimators": 10, "num_leaves": 7},
     ]
-    assert X.run_name("MoE", {"l2_theta": 0.1}) == "MoE l2_theta=0.1"
+    assert X.run_name("AttentionMoE", {"lr": 0.0005}) == "AttentionMoE lr=0.0005"
 
 
 def test_the_lists_of_runs():
-    search = X.search_runs(RANDOM_PIPELINE, "MoE")
+    search = X.search_runs(RANDOM_PIPELINE, "LightGBM")
     assert [(r["stage"], r["window"], X.name(r), r["seed"]) for r in search] == [
-        ("search", "W1", "MoE l2_theta=1", 0),
-        ("search", "W1", "MoE l2_theta=10", 0),
-        ("search", "W1", "MoE l2_theta=1", 1),
-        ("search", "W1", "MoE l2_theta=10", 1),
+        ("search", "W1", "LightGBM n_estimators=5 num_leaves=7", 0),
+        ("search", "W1", "LightGBM n_estimators=10 num_leaves=7", 0),
+        ("search", "W1", "LightGBM n_estimators=5 num_leaves=7", 1),
+        ("search", "W1", "LightGBM n_estimators=10 num_leaves=7", 1),
     ]
     exp = X.experiment_runs(RANDOM_PIPELINE, "val")
     names = [X.name(r) for r in exp]
     assert names[:3] == ["random", "LightGBM", "LightGBM without person"] and "AttentionMoE without market" in names
-    assert "MoE" not in names and all(r["settings"] == {} for r in exp)  # experiments use the params
+    assert all(r["settings"] == {} for r in exp)  # experiments use the params
     no_abl = apply_override(RANDOM_PIPELINE, {"sweeps": {"experiments": {"ablations": []}}})
     assert [(X.name(r), r["seed"]) for r in X.experiment_runs(no_abl, "test")] == [
         (m, k) for k in (0, 1) for m in ("random", "LightGBM", "AttentionMoE", "Attention")
@@ -167,6 +168,6 @@ def test_script():
     spec.loader.exec_module(run)
     assert run.variant_name(run.parse_args(["experiments"])) == "main"
     assert run.variant_name(run.parse_args(["experiments", "--out", "results/variants/market"])) == "market"
-    assert run.variant_name(run.parse_args(["search", "--model", "MoE", "--variant", "seed1"])) == "seed1"
+    assert run.variant_name(run.parse_args(["search", "--model", "LightGBM", "--variant", "seed1"])) == "seed1"
     with pytest.raises(SystemExit):
         run.parse_args(["search"])  # search needs --model

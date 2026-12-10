@@ -51,7 +51,7 @@ vecchia. Per far girare gli esperimenti su un'altra macchina basta copiare
 ├── docs/
 │   ├── design.md            # la specifica: passaggi, regole, regole temporali, scelte aperte
 │   ├── features.md          # tutte le feature: calcolo, distribuzioni, uso nei modelli
-│   ├── moe.md               # il MoE
+│   ├── attention_moe.md     # l'AttentionMoE, il modello principale
 │   ├── test_mover.md        # i mover e il controllo dei pesi del gate (con l'analisi congelata)
 │   └── dati.md              # le tabelle PitchBook
 ├── notebooks/
@@ -67,7 +67,7 @@ vecchia. Per far girare gli esperimenti su un'altra macchina basta copiare
 │   ├── histories.py         # 4  storie delle quattro fonti
 │   ├── person_features.py   # 5  caratteristiche della persona al taglio
 │   ├── features/            # 6  colonne di corrispondenza e caratteristiche dell'evento
-│   ├── models/              # 7  interfaccia, riferimento casuale, LightGBM, AttentionMoE, Attention (MoE lineare fuori dagli esperimenti)
+│   ├── models/              # 7  interfaccia, riferimento casuale, LightGBM, AttentionMoE, Attention
 │   ├── evaluation.py        # 7  metriche, bootstrap, validate e run
 │   ├── experiments.py       #    griglie, ablazioni, test (usate da scripts/run.py)
 │   ├── checks.py            # 8  controlli di leakage
@@ -101,7 +101,7 @@ anche su un server.
 | Passaggio | Notebook | Comando | Tempo, memoria |
 |---|---|---|---|
 | CSV → tabelle comuni | `01_dati.ipynb` (fino alla fine, salva le tabelle) | `scripts/run.py tables` | ~10 s, 2 GB |
-| esperimenti sulla validazione: casuale, LightGBM, AttentionMoE, Attention con le impostazioni scelte (il MoE lineare non gira più), W1 e W2, senza le fonti di `sweeps.experiments.ablations`, una alla volta; ogni modello una volta per seme di `seeds.models` | `02_modelli.ipynb`, sezioni 1–3 (senza ablazioni, un seme) | `scripts/run.py experiments` | ~20 min per seme, ~2 h con le ablazioni; qualche GB |
+| esperimenti sulla validazione: casuale, LightGBM, AttentionMoE, Attention con le impostazioni scelte, W1 e W2, senza le fonti di `sweeps.experiments.ablations`, una alla volta; ogni modello una volta per seme di `seeds.models` | `02_modelli.ipynb`, sezioni 1–3 (senza ablazioni, un seme) | `scripts/run.py experiments` | ~20 min per seme, ~2 h con le ablazioni; qualche GB |
 | ricerca degli iperparametri, solo sulla validazione di W1, su tutti i candidati, ogni punto con ogni seme | — | `scripts/run.py search --model LightGBM` (o `AttentionMoE`, `Attention`) | ~1 h LightGBM per seme; i neurali sul server con la GPU |
 | test, a configurazione chiusa | `02_modelli.ipynb`, sezione 4 (`ESEGUI_TEST`) | `scripts/run.py experiments --stage test` | |
 

@@ -1,9 +1,9 @@
 # Disegno della pipeline
 
 Che cosa fa la pipeline, con quali regole e perché. Descrive il codice com'è: chi cambia una
-regola aggiorna questo file. Dettagli: le feature in [features.md](features.md), il MoE in
-[moe.md](moe.md), i mover in [test_mover.md](test_mover.md), le tabelle PitchBook in
-[dati.md](dati.md).
+regola aggiorna questo file. Dettagli: le feature in [features.md](features.md), l'AttentionMoE in
+[attention_moe.md](attention_moe.md), i mover in [test_mover.md](test_mover.md), le tabelle PitchBook
+in [dati.md](dati.md).
 
 ## Domanda e compito
 
@@ -207,10 +207,9 @@ conteggi. Misure: [features.md](features.md), sezione B.3.
 - **Modelli.** Il punteggio casuale (riferimento), LightGBM LambdaRank (il tetto
   tabellare: colonne di corrispondenza, caratteristiche della persona, il candidato da solo e i
   conteggi d'accesso `prior_network` e `prior_org` delle fonti attive, con gli stessi valori dei
-  transformer, `features/candidate.py`), MoE lineare ([moe.md](moe.md): resta nel codice ma non negli esperimenti, l'AttentionMoE fa
-  meglio con la stessa lettura del gate), `SplitByAngel`
+  transformer, `features/candidate.py`), `SplitByAngel`
   (una copia del modello per gli angel e una per gli altri: controllo di robustezza), `AttentionMoE`
-  (il MoE con un esperto transformer sulla storia di ogni fonte, attenzione alternata sulla riga e
+  (un mixture of experts con un esperto transformer sulla storia di ogni fonte, attenzione alternata sulla riga e
   sulla colonna e lettura del candidato colonna per colonna, solo attributi e niente identificativi
   degli investitori, la riga della persona in ogni esperto con le sole celle della sua fonte; il mercato
   non è un esperto: entra nella popolarità g(c) del candidato, comune ai tre esperti e fuori dal gate,
@@ -246,8 +245,7 @@ conteggi. Misure: [features.md](features.md), sezione B.3.
   non sono né positivi né negativi (come per i mover, D5).
 - **Semi.** Ogni modello, il casuale compreso, si addestra e si valuta una volta per seme di
   `seeds.models` (5 semi, `[0, 1, 2, 3, 4]`), gli stessi per tutti i modelli: una run = (stage,
-  finestra, modello, impostazioni, fonte tolta, seme). Il MoE lineare è deterministico, ma gira
-  comunque una volta per seme: ogni modello ha lo stesso numero di run. Perché: con un seme solo la
+  finestra, modello, impostazioni, fonte tolta, seme). Perché: con un seme solo la
   differenza tra due modelli si confonde con la variabilità del loro addestramento (inizializzazione e
   ordine dei batch nei transformer). Le metriche si calcolano per evento e seme, si mediano sui semi
   per evento, poi il bootstrap per persona come con un seme solo (`evaluation.per_event`, con la

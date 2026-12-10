@@ -4,7 +4,7 @@ import pytest
 
 from pipeline import evaluation as V
 from pipeline import events as E
-from pipeline.models.moe import MoE
+from pipeline.experiments import make_model
 from pipeline.models.split import SplitByAngel
 from synthetic import RANDOM_PIPELINE, make_random_tables
 
@@ -21,9 +21,14 @@ def angel(data):
     return data.events["event_id"].is_in(a)
 
 
+def gated():
+    """A small AttentionMoE: the model with a gate, whose weights and responsibilities the split must keep."""
+    return make_model("AttentionMoE", {}, RANDOM_PIPELINE)
+
+
 @pytest.fixture(scope="module")
 def fitted(d):
-    m = SplitByAngel(MoE)
+    m = SplitByAngel(gated)
     m.fit(d[("W1", "train")], None)
     return m
 
@@ -50,12 +55,10 @@ def test_split_scores_each_event_with_its_model(fitted, d):
 
 
 def test_split_validate_and_weights(fitted, d):
-    pos = V.validate(SplitByAngel(MoE), d, "W1")
+    pos = V.validate(SplitByAngel(gated), d, "W1")
     assert set(pos["event_id"]) == set(d[("W1", "val")].events["event_id"])
     w = fitted.source_weights(d[("W1", "val")])
     assert w.height == d[("W1", "val")].events.height
-    assert (
-        w.select(pl.sum_horizontal("w_person", "w_org", "w_network", "w_market")).to_series() - 1
-    ).abs().max() < 1e-9
+    assert (w.select(pl.sum_horizontal("w_person", "w_org", "w_network")).to_series() - 1).abs().max() < 1e-5
     r = fitted.responsibilities(d[("W1", "val")])
     assert r.height == d[("W1", "val")].events["choices"].list.len().sum()  # one row per chosen round

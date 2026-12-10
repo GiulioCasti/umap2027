@@ -1,15 +1,14 @@
 # AttentionMoE
 
-Lo schema del [MoE](moe.md), un esperto per fonte e un gate, con due differenze: gli esperti di
-persona, fondo e rete sono transformer sulla storia della propria fonte invece di combinazioni lineari
-di colonne di corrispondenza, e il mercato non è un esperto ma entra nella **popolarità** g(c) del
+Il modello da cui si legge la risposta: un mixture of experts con un esperto per fonte e un gate che
+dà a ogni evento il peso di ciascuna fonte. Gli esperti di persona, fondo e rete sono transformer sulla
+storia della propria fonte; il mercato non è un esperto ma entra nella **popolarità** g(c) del
 candidato, comune a tutti gli esperti. Codice: `src/pipeline/models/attention_moe.py`, classe
 `AttentionMoE`; il tokenizer delle righe e i blocchi sono in `src/pipeline/models/tokens.py`, comuni con
 `Attention`, che riceve gli stessi ingressi.
 
-Sta tra il MoE (lettura chiara, capacità lineare) e `Attention` (capacità alta, nessuna lettura per
-fonte). Se si avvicina all'MRR di `Attention` con pesi del gate coerenti con quelli del MoE, la
-lettura dei pesi è più credibile.
+Rispetto ad `Attention` (stessi ingressi, capacità alta, nessuna lettura per fonte) tiene separate le
+fonti per poter leggere il gate: più si avvicina al suo MRR, più la lettura dei pesi è credibile.
 
 Principio: **ogni esperto fa una cosa sola**. Persona, fondo e rete confrontano *cosa* si sceglie con
 la storia della propria fonte; ciò che sceglierebbe chiunque nel periodo (il candidato da solo e il
@@ -123,14 +122,14 @@ d è `d_model` (64); T = 10 è il numero di token di una riga (il [ROW] e le nov
 
 ### 7. Gate e miscela
 
-- **Cosa fa.** Il gate è quello del MoE sugli stessi ingressi x (`moe.GateInputs`: le tre dimensioni
+- **Cosa fa.** Il gate legge gli ingressi x (`attention_moe.GateInputs`: le tre dimensioni
   delle storie, anni dall'ultimo round, dimensione e importo mediano del fondo con i loro indicatori di
   mancante, standardizzati; tipo d'investitore e fascia di ruolo in one-hot), ma pesa **solo le fonti
   attive con una storia**: w(x) = softmax(W x + b), W di forma (|S| × dim x), che parte uniforme (W = 0,
   b = 0). Una fonte con la storia vuota ha peso 0; se nessuna fonte attiva ha una storia (solo nelle
   ablazioni) restano tutte attive, e ognuna legge solo il suo [SUM_s]. La miscela è log Σ_s w_s P_s.
-- **Perché.** Gli stessi ingressi del MoE rendono i pesi confrontabili; il gate sulle sole
-  caratteristiche della persona dà a ogni evento un peso a priori, prima di vedere i candidati.
+- **Perché.** Il gate sulle sole caratteristiche della persona dà a ogni evento un peso a priori,
+  prima di vedere i candidati.
 - **Ingressi e uscite.** `G_x` (B × dim x), `G_mask` (B × |S|) → log w (B × |S|); con log P_s → log P(c)
   (B × K).
 
@@ -164,16 +163,12 @@ d è `d_model` (64); T = 10 è il numero di token di una riga (il [ROW] e le nov
   gli eventi dello stesso trimestre che ne hanno una. Se il calo è piccolo, l'esperto legge il
   candidato e non la storia, e il suo peso non si interpreta. La riga della persona u_s, i conteggi
   `prior_network` e `prior_org` e g restano quelli dell'evento: il calo misura solo la storia.
-- Il tracciamento W&B registra i pesi medi del gate per tipo d'investitore (`tracking.moe_tables`);
-  l'AttentionMoE non ha θ.
+- Il tracciamento W&B registra i pesi medi del gate per tipo d'investitore (`tracking.gate_tables`).
 
 ## Controlli da riportare
 
 1. **Placebo per fonte** (`placebo`), per ogni esperto.
-2. **Coerenza con il MoE:** correlazione tra i pesi del gate di AttentionMoE e MoE, per evento e per
-   gruppo (`evaluation.groups`: tipo d'investitore, fascia di storia, angel), sulla stessa finestra.
-   Il MoE pesa anche il mercato: il confronto si fa sulle tre fonti con una storia.
-3. **Ablazione contro gate:** il calo di MRR togliendo una fonte (le fonti di `sweeps.experiments.ablations`),
+2. **Ablazione contro gate:** il calo di MRR togliendo una fonte (le fonti di `sweeps.experiments.ablations`),
    confrontato con il suo peso medio. Il calo di MRR misura quanto la fonte serve; i pesi sono la
    lettura per persona. Il mercato ha solo il calo di MRR.
 
@@ -188,7 +183,7 @@ Che `prior_network` e `prior_org` usino solo round dell'azienda con data < `cut`
 - pesi e responsabilità che sommano a 1 sulle tre fonti, con peso 0 per le fonti con storia vuota e per
   quelle inattive;
 - con una sola fonte, la miscela coincide con l'esperto;
-- niente esperto mercato: il gate ha una riga per fonte con una storia, niente `w_market` né θ, e con il
+- niente esperto mercato: il gate ha una riga per fonte con una storia, niente `w_market`, e con il
   solo mercato `fit` si ferma;
 - g è uno solo per i tre esperti e cambia con il mercato, mai con i conteggi d'accesso, le storie o la
   persona; senza mercato non c'è la proiezione;
@@ -211,7 +206,7 @@ Che `prior_network` e `prior_org` usino solo round dell'azienda con data < `cut`
   mercato, lo dice l'ablazione.
 - Investitori solo come conteggi d'accesso di rete e fondo invece che come ID.
 - La riga della persona in ogni esperto con le sole celle della sua fonte; il gate solo sulle
-  caratteristiche x, per la confrontabilità con il MoE.
+  caratteristiche x (un peso a priori, prima di vedere i candidati).
 - Encoder separati per fonte invece che condivisi.
 - Candidati che guardano la storia solo nella lettura finale, non in ogni blocco.
 - Valori categorici rari: un'eventuale soglia sotto cui un valore diventa "altro".

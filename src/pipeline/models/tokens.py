@@ -26,7 +26,7 @@ the last training cut) and turns a :class:`ChoiceData` (one quarter) into arrays
   the person, and of the person's org at the cut, invested in the candidate's company before the cut
   (:data:`pipeline.features.candidate.PRIORS`; 0 without the network, without the org); ``C_mkt``, the market
   match columns (0 without the market);
-- ``U_*``: the person row, the inputs of the AttentionMoE's gate (:class:`.moe.GateInputs`): the history
+- ``U_*``: the person row, the inputs of the AttentionMoE's gate (:class:`.attention_moe.GateInputs`): the history
   sizes of the active sources, years since the last round, org size, the org's median round amount,
   investor type, role group.
 """

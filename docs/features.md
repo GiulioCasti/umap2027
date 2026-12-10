@@ -108,18 +108,17 @@ qualunque tipo.
 
 | Modello | Numeriche | Categoriche |
 |---|---|---|
-| MoE (gate) | `n_person`, `n_org`, `n_network`, `org_size` in log(1+x); `years_since_last`; indicatore 0/1 di mancante per `org_size` e `years_since_last` (il mancante vale 0); `org_median_round_amount` in log(1+x) con il suo indicatore di mancante; tutte standardizzate sull'addestramento. Lo stesso gate è quello dell'AttentionMoE, e Attention riceve le stesse caratteristiche nella riga della persona. **Non usa** `n_past_rounds` (gli stessi round di `n_person`). | one-hot: una colonna 0/1 per categoria vista in addestramento; `null` è una categoria a sé; una categoria mai vista vale tutti zeri |
+| AttentionMoE (gate) | `n_person`, `n_org`, `n_network`, `org_size` in log(1+x); `years_since_last`; indicatore 0/1 di mancante per `org_size` e `years_since_last` (il mancante vale 0); `org_median_round_amount` in log(1+x) con il suo indicatore di mancante; tutte standardizzate sull'addestramento (`attention_moe.GateInputs`). Attention riceve le stesse caratteristiche nella riga della persona. **Non usa** `n_past_rounds` (gli stessi round di `n_person`). | one-hot: una colonna 0/1 per categoria vista in addestramento; `null` è una categoria a sé; una categoria mai vista vale tutti zeri |
 | LightGBM | tutte tranne `n_past_rounds`, grezze (i mancanti restano mancanti); in più gli attributi del candidato da soli (`cand_*`: settore, stadio, paese, percorso come categorie; importo, età, team, stadio come numero) e i conteggi d'accesso `prior_network` e `prior_org` (sezione B.3), con gli stessi valori che i transformer leggono come celle (`features/candidate.py`) | categoriche native di LightGBM: codici interi del vocabolario dell'addestramento, gli alberi raggruppano le categorie da soli; null o mai vista = mancante |
 
-Nel MoE il gate dà a ogni fonte un logit `W x + b`, quindi ogni categoria ha un peso proprio
-verso ogni fonte. Una fonte con la storia vuota (dimensione 0) è mascherata: per quell'evento
+Il gate dell'AttentionMoE dà a ogni fonte con una storia un logit `W x + b`, quindi ogni categoria ha
+un peso proprio verso ogni fonte. Una fonte con la storia vuota (dimensione 0) è mascherata: per quell'evento
 il suo peso è 0.
 
-**Frequency encoding** (`encoding="frequency"` in `MoE` e `LambdaRank`). In alternativa al
-one-hot e alle categoriche native, ogni categoria diventa la sua quota tra gli eventi di
-addestramento. Sulla validazione di W1 dà lo stesso MRR, e nel gate sposta i pesi delle
-categorie rare: categorie con quote simili diventano lo stesso numero. Resta un'opzione; il
-default è il one-hot.
+**Frequency encoding** (`encoding="frequency"` in `LambdaRank`). In alternativa alle
+categoriche native, ogni categoria diventa la sua quota tra gli eventi di addestramento. Sulla
+validazione di W1 dà lo stesso MRR, e in un gate sposta i pesi delle categorie rare: categorie con
+quote simili diventano lo stesso numero. Resta un'opzione; il default sono le categoriche native.
 
 ---
 
@@ -176,8 +175,8 @@ taglio nell'anno Y, quindi la startup è sempre nota prima del taglio.
   come log(1 + numero), standardizzato sulle persone presenti nei team di quell'anno o prima.
 - `team_women` vale vero se nel team c'è almeno una donna.
 
-Le due colonne si possono aggiungere a `features.match.attributes`. Sulla validazione di W1 il
-MoE dava loro un peso ≈ 0, e senza di esse LightGBM e MoE non cambiano.
+Le due colonne si possono aggiungere a `features.match.attributes`. Non ci sono perché sulla
+validazione di W1 avevano un peso ≈ 0 e senza di esse LightGBM non cambia.
 
 ### B.2 Distribuzioni
 
@@ -261,7 +260,7 @@ P_s(v) = (w_s(v) + α / K) / (n_s + α)        α = 2  (features.match.alpha)
 - Lo smussamento va verso l'uniforme (`features.match.prior: uniform`) e non verso il
   mercato, così il mercato resta solo nella sua fonte. Con `prior: market` al posto di `1/K`
   c'è la quota di `v` nel mercato, `m(v)`. Sulla validazione di W1 l'uniforme dà un MRR più
-  alto a LightGBM e al MoE.
+  alto a LightGBM.
 
 La **colonna di corrispondenza** di un candidato `c` è `log P_s(a(c))`, cioè quanto il valore
 del candidato è frequente nella storia della fonte. Nome: `match_<fonte>_<attributo>`.
@@ -315,19 +314,6 @@ colonne con decadimento 0,5 differiscono di ≤ 0,03 in ogni statistica, e per `
 | `team_size` | −2,40 | −2,06 / −2,08 / 0,68 | −2,32 / −2,38 / 0,66 | −2,40 / −2,39 / 0,54 | −2,40 / −2,34 / 0,44 |
 
 ### C.4 Come le usano i modelli
-
-**MoE** (`models/moe.py`).
-
-- Ogni fonte è un esperto: `P_s(c) ∝ exp(Σ_j θ_sj · f_sj(c))`, normalizzato sui 500 candidati
-  dell'evento. `f_sj` sono le 14 colonne della fonte (7 attributi × 2 decadimenti; 7 per il
-  mercato).
-- Il vincolo `θ_sj ≥ 0` fa sì che ogni esperto premi solo ciò che somiglia alla sua storia.
-  I `θ` dicono quanto conta ogni attributo (`attribute_weights`).
-- Il gate (sezione A.3) dà a ogni fonte un peso `w_s(x)`, e la probabilità del candidato è
-  `Σ_s w_s(x) · P_s(c)`.
-- Partenza: ogni esperto è la somma delle sue colonne senza decadimento, `log Π_a P_s(a(c))`,
-  a una temperatura (`fit_betas`).
-- Adattamento congiunto di `θ` e del gate, con L-BFGS-B.
 
 **LightGBM LambdaRank** (`models/lgbm.py`). Le 49 colonne più le 9 caratteristiche
 dell'investitore sono le 58 colonne di un modello che ordina i candidati dell'evento. È il

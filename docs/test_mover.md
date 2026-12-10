@@ -45,7 +45,7 @@ Alternative scartate:
   fondo nuovo non cambia il risultato.
 - **`01_dati.ipynb`, 2.6**: conteggi per finestra e split, quota per tipo d'investitore, esempi,
   distribuzione di `prev_shared`.
-- **`02_modelli.ipynb`, 3.2**: pesi a priori e responsabilità del MoE per persona e fondo, su
+- **`02_modelli.ipynb`, 3.2**: pesi a priori e responsabilità dell'AttentionMoE per persona e fondo, su
   mover e stayer (gli altri eventi con un fondo), in totale e per fascia di storia, sulla
   validazione. Se il gate legge davvero l'autonomia, il peso della persona non dovrebbe crollare
   nei mover rispetto agli stayer della stessa fascia.
@@ -76,8 +76,9 @@ dato la fonte); "NB all" era la media dei quattro punteggi. Non si addestrava.
    fascia 2 in su i mover sono troppo pochi. Sul test, la stessa analisi su W1 e W2 uniti.
 
 **Come riprenderla senza naive Bayes** (proposta, non implementata):
-- ogni fonte da sola = il MoE con una sola fonte attiva (un esperto con i suoi pesi per
-  attributo, senza gate), sulla validazione di W1 e W2: circa 28 minuti;
+- ogni fonte da sola = un MoE con una sola fonte attiva (un esperto, senza gate), sulla
+  validazione di W1 e W2: circa 28 minuti con il MoE lineare (un peso per attributo, un esperto
+  anche per il mercato), che non è più nel codice: com'era nel commit `31714b9`;
 - test sui mover = esperti persona e fondo addestrati apposta su W1 2016–18 (7.263 eventi) e
   valutati sul 2019–21 (245 mover, 7.730 eventi con un fondo): fuori campione e nell'ordine del
   tempo, circa 7 minuti. Un esperto addestrato non si può valutare sugli eventi su cui ha

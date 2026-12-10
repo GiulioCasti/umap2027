@@ -1,4 +1,5 @@
-"""AttentionMoE: the MoE of :mod:`.moe` with a transformer expert per source with a history.
+"""AttentionMoE: a mixture of experts, one transformer expert per source with a history and a learned gate (its
+weights are the answer to the research question).
 
 For an event with gate inputs x and a candidate c, over the active sources with a history (person, org,
 network):
@@ -39,7 +40,7 @@ expert: it is the popularity g(c), the same in every expert and outside the gate
   person's usual co-investors invested in the company before the cut), the org expert's ``prior_org`` (how
   many of the org's did), each added to the ``[ROW]`` token after g is read. The person has no such count:
   the companies of the person's (and of the org's) portfolio are not candidates (:mod:`pipeline.candidates`).
-- **Gate**: the MoE's inputs (:class:`.moe.GateInputs`, x), over the active sources with a history only;
+- **Gate**: over the active sources with a history only, on the person's features x (:class:`GateInputs`);
   a source with an empty history has weight 0, and an event where no active source has one (an ablation)
   keeps them all, each reading only its ``[SUM_s]``. ``w(x) = softmax(W x + b)``, starting uniform (W = 0).
 
@@ -68,9 +69,9 @@ import torch
 from torch import nn
 
 from pipeline.features.candidate import PRIORS
+from pipeline.features.event import EVENT_CATEGORICAL, event_features
 from pipeline.histories import SOURCES
 from pipeline.models.base import ChoiceData
-from pipeline.models.moe import GateInputs
 from pipeline.models.tokens import (
     PERSON_CATEGORICAL,
     PERSON_NUMERIC,
@@ -95,6 +96,51 @@ PERSON_CELLS = {
     "org": ("n_org", "org_size", "org_median_round_amount", "years_since_last"),
     "network": ("n_network", "years_since_last"),
 }
+
+
+class GateInputs:
+    """The inputs x of the gate and which sources an event can weigh. x: log1p of the history sizes of person, org
+    and network; ``years_since_last``, log1p(``org_size``) and log1p(``org_median_round_amount``), each with a missing
+    indicator (missing -> 0); all standardised on the training events; ``investor_type`` and ``role_group`` one-hot
+    (training categories, null a category of its own; unseen -> all zero). Means, standard deviations and categories
+    from the training events (``fit=True``)."""
+
+    def __init__(self):
+        self.categories: dict[str, list[str]] = {}
+
+    def __call__(
+        self, data: ChoiceData, sources: tuple[str, ...], fit: bool = False
+    ) -> tuple[pl.Series, np.ndarray, np.ndarray]:
+        """``event_id``, design matrix X and availability mask (events x ``sources``, sources with a history: an
+        empty history is masked), sorted by event. An event where no source of ``sources`` has a history (an
+        ablation) keeps them all."""
+        f = event_features(data).sort("event_id")
+        num = (
+            f.select(
+                *[pl.col(f"n_{s}").fill_null(0).log1p().alias(f"n_{s}") for s in TOKEN_SOURCES],
+                pl.col("years_since_last").fill_null(0.0),
+                pl.col("years_since_last").is_null().cast(pl.Float64).alias("years_missing"),
+                pl.col("org_size").fill_null(0).log1p().alias("org_size"),
+                pl.col("org_size").is_null().cast(pl.Float64).alias("org_size_missing"),
+                pl.col("org_median_round_amount").fill_null(0).log1p().alias("org_median_round_amount"),
+                pl.col("org_median_round_amount").is_null().cast(pl.Float64).alias("org_median_round_amount_missing"),
+            )
+            .to_numpy()
+            .astype(float)
+        )
+        cats = {c: f[c].fill_null("null") for c in EVENT_CATEGORICAL}
+        if fit:
+            self.mean, self.std = num.mean(0), num.std(0)
+            self.std[self.std == 0] = 1.0
+            self.categories = {c: sorted(v.unique().to_list()) for c, v in cats.items()}
+        onehot = [
+            np.stack([(cats[c] == v).to_numpy() for v in vs], axis=1).astype(float) if vs else np.zeros((f.height, 0))
+            for c, vs in self.categories.items()
+        ]
+        X = np.hstack([(num - self.mean) / self.std, *onehot])
+        mask = np.stack([(f[f"n_{s}"].fill_null(0) > 0).to_numpy() for s in sources], axis=1)
+        mask[~mask.any(1)] = True
+        return f["event_id"], X, mask
 
 
 class _Net(nn.Module):
@@ -349,7 +395,7 @@ class AttentionMoE:
 
     def _frame(self, data: ChoiceData, values: np.ndarray, ids: pl.Series, prefix: str) -> pl.DataFrame:
         cols = {
-            f"{prefix}_{s}": values[:, self.experts.index(s)] if s in self.experts else np.zeros(len(ids))
+            f"{prefix}_{s}": values[:, self.experts.index(s)] if s in self.experts else np.zeros(len(ids), values.dtype)
             for s in TOKEN_SOURCES
         }
         return (
@@ -390,7 +436,8 @@ class AttentionMoE:
                 maintain_order="left",
             )
             cols = {
-                f"r_{s}": r[:, self.experts.index(s)] if s in self.experts else np.zeros(len(E)) for s in TOKEN_SOURCES
+                f"r_{s}": r[:, self.experts.index(s)] if s in self.experts else np.zeros(len(E), r.dtype)
+                for s in TOKEN_SOURCES
             }
             parts.append(
                 pl.DataFrame({"event_id": t["event_id"][E], "round_id": rows["round_id"], **cols})

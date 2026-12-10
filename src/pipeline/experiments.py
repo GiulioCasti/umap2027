@@ -1,14 +1,14 @@
 """The experiments of every model, without a notebook (``scripts/run.py``), as lists of runs.
 
 A **run** is one model fitted and scored once: ``stage``, ``window``, ``model`` (``random``,
-``LightGBM``, ``MoE``, ``AttentionMoE``, ``Attention``), its ``settings``, the source left out (``without``: ``none`` or a
+``LightGBM``, ``AttentionMoE``, ``Attention``), its ``settings``, the source left out (``without``: ``none`` or a
 source) and the ``seed``. Every model runs once per seed of ``seeds.models``, the same seeds for every model.
 Two lists, from the ``sweeps`` section of the configuration:
 
 - :func:`search_runs` (stage ``search``): the hyperparameter search of one family, every
   combination of ``models.<family>.grid``, on the validation of ``sweeps.search.window`` only.
 - :func:`experiment_runs` (stage ``val`` or ``test``): the models of ``sweeps.experiments.models`` (the
-  random score, LightGBM, the MoE, the MoE with transformer experts ``AttentionMoE``, the transformer
+  random score, LightGBM, the mixture of transformer experts ``AttentionMoE``, the transformer
   ``Attention``) with ``models.<family>.params`` (the chosen settings: after a search, copy the best point
   there), on every window of ``sweeps.experiments.windows``, with all sources and, with
   ``sweeps.experiments.ablations``, without one of those sources at a time. ``test`` only at closed
@@ -41,10 +41,9 @@ from pipeline.models.attention_moe import AttentionMoE
 from pipeline.models.base import ChoiceData
 from pipeline.models.baselines import RandomRanker
 from pipeline.models.lgbm import LambdaRank
-from pipeline.models.moe import MoE
 
 #: The families with settings to choose (``models.<family>.grid``).
-FAMILIES = ("LightGBM", "MoE", "AttentionMoE", "Attention")
+FAMILIES = ("LightGBM", "AttentionMoE", "Attention")
 STAGES = ("search", "val", "test")
 
 
@@ -55,17 +54,14 @@ def references(pipeline: dict[str, Any], seed: int | None = None) -> dict[str, C
 
 
 def make_model(family: str, settings: dict[str, Any], pipeline: dict[str, Any], seed: int | None = None) -> Any:
-    """``random``, or LightGBM / MoE / AttentionMoE / Attention with ``models.<family>.params`` updated by
-    ``settings`` (a grid point); all but the MoE (deterministic) get ``seed`` (None = the first of
-    ``seeds.models``)."""
+    """``random``, or LightGBM / AttentionMoE / Attention with ``models.<family>.params`` updated by ``settings`` (a
+    grid point), with ``seed`` (None = the first of ``seeds.models``)."""
     seed = pipeline["seeds"]["models"][0] if seed is None else seed
     if family == "random":
         return references(pipeline, seed)["random"]()
     params = {**pipeline["models"][family]["params"], **settings}
     if family == "LightGBM":
         return LambdaRank(seed=seed, name=family, **params)
-    if family == "MoE":
-        return MoE(name=family, **params)
     if family == "AttentionMoE":
         return AttentionMoE(seed=seed, name=family, **params)
     if family == "Attention":
@@ -101,8 +97,8 @@ def _run(
 
 
 def name(run: dict[str, Any]) -> str:
-    """The run's name, without the seed: ``random``, ``MoE``, ``MoE without org``, ``LightGBM n_estimators=500
-    num_leaves=15``."""
+    """The run's name, without the seed: ``random``, ``AttentionMoE``, ``AttentionMoE without org``, ``LightGBM
+    n_estimators=500 num_leaves=15``."""
     base = run_name(run["model"], run["settings"]) if run["stage"] == "search" else run["model"]
     return base if run["without"] == "none" else f"{base} without {run['without']}"
 

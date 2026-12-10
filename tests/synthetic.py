@@ -272,7 +272,6 @@ def _random_pipeline() -> dict:
                     "params": {"n_estimators": 10, "num_leaves": 7, "min_data_in_leaf": 1},
                     "grid": {"n_estimators": [5, 10], "num_leaves": [7]},
                 },
-                "MoE": {"params": {"l2_theta": 1.0}, "grid": {"l2_theta": [1.0, 10.0]}},
                 "AttentionMoE": {
                     "params": {
                         "d_model": 8,

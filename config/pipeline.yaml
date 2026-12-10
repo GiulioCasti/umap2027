@@ -146,13 +146,10 @@ models:
   LightGBM:
     params: {n_estimators: 500, num_leaves: 15, learning_rate: 0.05, min_data_in_leaf: 50, encoding: native}
     grid: {n_estimators: [50, 100, 200, 500, 1000], num_leaves: [15, 31, 63]}
-  MoE:
-    params: {l2: 1.0, l2_theta: 0.1, encoding: onehot}   # l2 = gate penalty, l2_theta = experts' pull to the start
-    grid: {l2_theta: [0.1, 1.0, 10.0]}
   AttentionMoE:
-    # The MoE with one transformer expert per source with a history (person, org, network) over its own
-    # rounds and the person row, the market in the candidate's popularity g shared by every expert, and the
-    # MoE's gate over the three experts
+    # A mixture of experts: one transformer expert per source with a history (person, org, network) over its
+    # own rounds and the person row, the market in the candidate's popularity g shared by every expert, and a
+    # gate over the three experts
     # (src/pipeline/models/attention_moe.py, docs/attention_moe.md). Rows carry attributes only (no investor
     # ids); the network expert also sees how many of the person's usual co-investors already invested in the
     # company (prior_network), the org expert how many of the org's did (prior_org).
@@ -197,14 +194,13 @@ models:
     grid: {d_model: [64, 128], layers: [1, 2], lr: [0.0005, 0.001]}   # the same as AttentionMoE
 
 sweeps:
-  # Hyperparameter search (scripts/run.py search --model LightGBM|MoE): models.<family>.grid on the
-  # validation of one window only, on all its candidates like every run; W&B picks the points
+  # Hyperparameter search (scripts/run.py search --model LightGBM|AttentionMoE|Attention): models.<family>.grid
+  # on the validation of one window only, on all its candidates like every run; W&B picks the points
   # (method: grid, random or bayes).
   search: {window: W1, method: grid}
   # Experiments (scripts/run.py experiments [--stage test]): these models (random and the families of
   # experiments.FAMILIES) with their params, on these windows; with ablations, the models also without
-  # one source at a time. One model only: --override "sweeps.experiments.models=[AttentionMoE]". The
-  # linear MoE is left out: the AttentionMoE does better with the same reading of the gate.
+  # one source at a time. One model only: --override "sweeps.experiments.models=[AttentionMoE]".
   experiments:
     windows: [W1, W2]
     models: [random, LightGBM, AttentionMoE, Attention]
