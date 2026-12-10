@@ -10,7 +10,8 @@ Each W&B run carries:
   items that made the variant;
 - the whole configuration (``pipeline``), to filter on any setting;
 - the metrics of :func:`pipeline.evaluation.metrics` with their standard errors, and the seconds;
-- for the MoE and the AttentionMoE, the θ of the experts and the mean gate weights by investor type.
+- for the MoE and the AttentionMoE, the mean gate weights by investor type; for the MoE also the θ of its
+  experts (the AttentionMoE has none).
 
 ``results/`` stays the record: the positions per event are never uploaded. Entity and project come
 from ``.env`` (``entity=``, ``project=``, as in ``.env.example``), else from ``tracking`` in the
@@ -61,8 +62,8 @@ def metrics(pos: pl.DataFrame, pipeline: dict[str, Any], prefix: str = "") -> di
 
 
 def moe_tables(model: Any, data: ChoiceData) -> dict[str, pl.DataFrame]:
-    """For a model with a gate (MoE, AttentionMoE): its θ and its mean gate weights by investor type on ``data``
-    (empty for other models)."""
+    """For a model with a gate (MoE, AttentionMoE): its mean gate weights by investor type on ``data`` and, if it
+    has them (the MoE), its θ (empty for other models)."""
     if not isinstance(model, SourceWeighted):
         return {}
     types = data.person_features.select("event_id", "investor_type")  # at the cut

@@ -9,8 +9,9 @@ Codice della pipeline e degli esperimenti per un articolo a UMAP 2027.
 tra i round VC dello stesso trimestre (tutti i candidati del trimestre, 1.800–3.700). Un
 modello ordina i candidati usando le storie di quattro **fonti**: la **persona**, il **fondo**
 che rappresenta, la **rete** dei suoi co-investitori abituali, il **mercato**. Il modello
-principale è un **mixture of experts** con un esperto per fonte: i pesi del suo gate dicono
-quanto ogni fonte conta, per tipo d'investitore e per esperienza. LightGBM LambdaRank è il tetto
+principale è un **mixture of experts** con un esperto per ognuna delle tre fonti con una storia
+(il mercato entra in tutti come popolarità del candidato): i pesi del suo gate dicono quanto
+persona, fondo e rete contano, per tipo d'investitore e per esperienza. LightGBM LambdaRank è il tetto
 tabellare; un punteggio casuale è il riferimento. I pesi del gate si controllano sui
 **mover**, le persone che investono per un fondo nuovo.
 
@@ -148,8 +149,8 @@ uv run wandb login
   `results/` e per il notebook), il tipo di job lo stadio (`search`, `val`, `test`);
 - la **configurazione** contiene tutta `pipeline.yaml`, la macchina, il commit del codice (con
   `-dirty` se ci sono modifiche non committate), l'origine (`cli` o `notebook`) e gli `--override`;
-- si registrano metriche ed errori standard, i secondi e, per l'AttentionMoE, i θ del mercato e i pesi medi del gate per
-  tipo d'investitore.
+- si registrano metriche ed errori standard, i secondi e, per l'AttentionMoE, i pesi medi del gate (persona, fondo,
+  rete) per tipo d'investitore.
 
 Si spegne con `--no-wandb` (riga di comando) o `USE_WANDB = False` (prima cella di `02_modelli`).
 Senza rete: `WANDB_MODE=offline`, poi `uv run wandb sync log/wandb/offline-*`. Le posizioni per

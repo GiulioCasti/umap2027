@@ -12,9 +12,10 @@ regola aggiorna questo file. Dettagli: le feature in [features.md](features.md),
 
 **Compito.** Per ogni nuovo investimento persona → azienda, i candidati sono i round VC dello
 stesso trimestre. Un modello li ordina usando le storie di quattro fonti: **persona**, **fondo**,
-**rete** di co-investitori, **mercato**. La risposta sono i pesi che il modello migliore dà a
-ciascuna fonte (il gate del MoE), letti per tipo d'investitore e per esperienza, e controllati
-sui **mover**, le persone che investono per un fondo nuovo.
+**rete** di co-investitori, **mercato**. La risposta sono i pesi che il modello migliore dà alle
+fonti con una storia, persona, fondo e rete (il gate dell'AttentionMoE; il mercato vi entra come
+popolarità comune, e quanto conta lo dice la sua ablazione), letti per tipo d'investitore e per
+esperienza, e controllati sui **mover**, le persone che investono per un fondo nuovo.
 
 ## Principi
 
@@ -211,7 +212,9 @@ conteggi. Misure: [features.md](features.md), sezione B.3.
   (una copia del modello per gli angel e una per gli altri: controllo di robustezza), `AttentionMoE`
   (il MoE con un esperto transformer sulla storia di ogni fonte, attenzione alternata sulla riga e
   sulla colonna e lettura del candidato colonna per colonna, solo attributi e niente identificativi
-  degli investitori, mercato lineare e gate del MoE: [attention_moe.md](attention_moe.md)),
+  degli investitori, la riga della persona in ogni esperto con le sole celle della sua fonte; il mercato
+  non è un esperto: entra nella popolarità g(c) del candidato, comune ai tre esperti e fuori dal gate,
+  che pesa solo persona, fondo e rete: [attention_moe.md](attention_moe.md)),
   `Attention`
   (`models/attention.py`, il modello B: gli **stessi ingressi** dell'`AttentionMoE` e gli stessi pezzi di
   `models/tokens.py`: righe di celle, valore più identità della colonna, come in FT-Transformer e

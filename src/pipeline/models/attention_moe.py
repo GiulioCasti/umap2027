@@ -1,19 +1,24 @@
 """AttentionMoE: the MoE of :mod:`.moe` with a transformer expert per source with a history.
 
-For an event with gate inputs x and a candidate c:
+For an event with gate inputs x and a candidate c, over the active sources with a history (person, org,
+network):
 
-    log P(c) = logsumexp_s ( log w_s(x) + log P_s(c) ),   P_s = softmax over the event's candidates of s_s(c)
+    log P(c) = logsumexp_s ( log w_s(x) + log P_s(c) ),   P_s = softmax over the event's candidates of s_s(c) + g(c)
 
 Every expert does **one thing**: it compares *what* is chosen with its own source, so that its gate weight
-reads as "how much this person follows that source".
+reads as "how much this person follows that source". What any investor of the period would choose is not an
+expert: it is the popularity g(c), the same in every expert and outside the gate.
 
 - **Rows** (:mod:`.tokens`, one tokenizer for history and candidate rows, so both live in the same
   space): attributes only, the same as the match features (sector, stage, country, path; amount,
   company age, team size, the stage as a number; years before the cut in the histories). **No
   investor ids**: with them the person's expert could learn "choose where my network already
   invested" and take the network's weight.
-- **Person, org, network experts** (as TabPFN v2 / TabICL, every cell stays a token): the cells of a round
-  first attend to each other (``row_layers``, shared, :class:`.tokens.Cells`); then the source's own
+- **Candidate** (one copy for every expert): its cells attend to each other (``row_layers``, shared,
+  :class:`.tokens.Cells`). With the market active, its shares m pass through one linear map added to the
+  ``[ROW]`` token, and g(c) is read from that token (:class:`.tokens.Popularity`, before any access count):
+  what the round is and the market, never the access, the histories or the person.
+- **Person, org, network experts** (as TabPFN v2 / TabICL, every cell stays a token): the source's own
   ``layers`` pre-norm blocks over ``[SUM_s]`` and its rows (``features.history``) alternate the
   attention on the **column** (each cell attends to the same column of the other rows) and on the
   **row**. No causal mask (the whole history is before the cut) and no positional encoding: the time is
@@ -23,32 +28,32 @@ reads as "how much this person follows that source".
   column of the history (``[SUM_s]`` among the keys, so a one-round history always has a place to look),
   never to the other candidates; the score is bilinear per column and averaged over the candidate's
   cells, ``s_s(c) = mean_f c_f' W_s a_f(c) / sqrt(d)``: the field-by-field comparison of the match
-  features, learned. No term of the candidate alone, which would learn popularity instead of reading
-  the history: the candidates read the history only there.
-- The **network** expert also sees how many of the person's usual co-investors invested in the
-  candidate's company before the cut (``prior_network``), the **org** expert how many of the org's usual
-  co-investors did (``prior_org``): each count is added to the ``[ROW]`` token of its expert's copy of the
-  candidate only. The person has no such count: the companies of the person's (and of the org's) portfolio
-  are not candidates (:mod:`pipeline.candidates`), so it would always be 0.
-- **Market expert**: linear in the market match columns (the log share of each of the candidate's values
-  among the market's rounds), ``s_M(c) = sum_j theta_j m_j(c)``, ``theta`` free and starting at 0 (no
-  preference): a positive ``theta_j`` follows what is frequent in the market now, a negative one avoids
-  it; the gate weight is read with the signs of ``theta``. Linear: a flexible market would learn the
-  average taste of the training investors and take weight from the sources with a history.
-- **Gate**: the MoE's (:class:`.moe.GateInputs`: same inputs, same masks; a source with an empty
-  history has weight 0), ``w(x) = softmax(W x + b)``, starting uniform (W = 0).
+  features, learned. ``s_s`` has no term of the candidate alone: that is g(c), shared, so no expert can
+  take a source's weight by learning popularity.
+- **The person in each expert** (u_s): the person row (the cells of the gate inputs) through the shared
+  cells and row attention with only the cells of source s on (:data:`PERSON_CELLS`: its own history size,
+  for the org also the org's size and median round, the years since the person's last round, investor type
+  and role group); its ``[ROW]`` token is added to every token of ``[SUM_s]``. An expert knows how large
+  its history is and whose it is, and never how large the other sources' are.
+- **Access counts**: the network expert's copy of the candidate also gets ``prior_network`` (how many of the
+  person's usual co-investors invested in the company before the cut), the org expert's ``prior_org`` (how
+  many of the org's did), each added to the ``[ROW]`` token after g is read. The person has no such count:
+  the companies of the person's (and of the org's) portfolio are not candidates (:mod:`pipeline.candidates`).
+- **Gate**: the MoE's inputs (:class:`.moe.GateInputs`, x), over the active sources with a history only;
+  a source with an empty history has weight 0, and an event where no active source has one (an ablation)
+  keeps them all, each reading only its ``[SUM_s]``. ``w(x) = softmax(W x + b)``, starting uniform (W = 0).
 
 **Fit**: one example per chosen round, the event's other chosen rounds left out (neither positives nor
-negatives). ``warmup_epochs`` with each expert alone (its cross-entropy on the events where its source has
-a history; the market on all), so that the expert favoured by the initialisation does not take all the
+negatives). ``warmup_epochs`` with each expert alone (its cross-entropy, g included, on the events where
+its source has a history), so that the expert favoured by the initialisation does not take all the
 responsibilities; then everything together on ``-log sum_s w_s P_s(chosen)``. No load-balancing loss:
 the weights are the answer. The number of joint epochs is chosen on the last ``early_stopping_quarters``
 quarters of the training events (trained on the others), then the model is trained again on all of them
 (warm-up included): the validation set is never seen. Runs on the GPU when there is one.
 
 :meth:`source_weights` gives ``w_s(x)``, :meth:`responsibilities` the posterior shares (reads the answer:
-analysis only), :meth:`expert_scores` one expert's ``log P_s``, :meth:`attribute_weights` the market's
-``theta``, :meth:`placebo` each expert with true and shuffled histories.
+analysis only), :meth:`expert_scores` one expert's ``log P_s``, :meth:`placebo` each expert with true and
+shuffled histories.
 """
 
 from __future__ import annotations
@@ -63,15 +68,17 @@ import torch
 from torch import nn
 
 from pipeline.features.candidate import PRIORS
-from pipeline.features.match import attributes, column_name
 from pipeline.histories import SOURCES
 from pipeline.models.base import ChoiceData
 from pipeline.models.moe import GateInputs
 from pipeline.models.tokens import (
+    PERSON_CATEGORICAL,
+    PERSON_NUMERIC,
     TOKEN_SOURCES,
     Cells,
     History,
     MultiHead,
+    Popularity,
     RoundTokenizer,
     alone,
     chosen_pairs,
@@ -82,29 +89,45 @@ from pipeline.models.tokens import (
 
 log = logging.getLogger(__name__)
 
+#: The numeric cells of the person row each expert reads (u_s); investor type and role group always.
+PERSON_CELLS = {
+    "person": ("n_person", "years_since_last"),
+    "org": ("n_org", "org_size", "org_median_round_amount", "years_since_last"),
+    "network": ("n_network", "years_since_last"),
+}
+
 
 class _Net(nn.Module):
     def __init__(self, tok: RoundTokenizer, sources, n_gate, d, layers, row_layers, heads, dropout):
         super().__init__()
-        self.sources, self.d = sources, d
+        self.d = d
         self.categorical, self.numeric, self.max_len = tok.categorical, tok.numeric, tok.max_len
         T = 1 + len(self.categorical) + len(self.numeric)
         self.history = [s for s in sources if s in TOKEN_SOURCES]
         self.cells = Cells(tok.cat_sizes, tok.edges, d, row_layers, heads, dropout)
+        self.popularity = Popularity(tok.n_market, d, "market" in sources)
         n_years = len(tok.edges["years_before"]) - 1
         hs = self.history
         self.context = nn.ModuleDict({s: History(T, d, heads, layers, dropout, n_years) for s in hs})
         self.cand = nn.ModuleDict({s: nn.Sequential(nn.Linear(d, d), nn.GELU(), nn.Linear(d, d)) for s in hs})
         self.read = nn.ModuleDict({s: MultiHead(d, heads, dropout) for s in hs})
         self.bilinear = nn.ModuleDict({s: nn.Linear(d, d, bias=False) for s in hs})
-        self.theta = nn.Parameter(torch.zeros(tok.n_market))  # the market's weights, 0 = no preference
-        self.gate = nn.Linear(n_gate, len(sources))
+        self.gate = nn.Linear(n_gate, len(hs))
         nn.init.zeros_(self.gate.weight)
         nn.init.zeros_(self.gate.bias)
 
+    def _person(self, b: dict, s: str) -> torch.Tensor:
+        """u_s: the ``[ROW]`` token of the person row with only the cells of source ``s`` on (:data:`PERSON_CELLS`):
+        (B, 1, d)."""
+        on = torch.tensor([c in PERSON_CELLS[s] for c in PERSON_NUMERIC], device=b["U_num_on"].device)
+        u = {"U_cat": b["U_cat"][:, None], "U_num": b["U_num"][:, None], "U_num_on": (b["U_num_on"] & on)[:, None]}
+        one = torch.ones(len(b["U_cat"]), 1, dtype=torch.bool, device=on.device)
+        return row_tokens(self.cells, u, "U_", one, PERSON_CATEGORICAL, PERSON_NUMERIC)[0][:, :, 0]
+
     def _history(self, h: torch.Tensor, b: dict, s: str):
-        """The rows of source ``s`` (packed after the earlier sources) through its :class:`.tokens.History`:
-        tokens (B, 1 + max_len, T, d) and each row's time bias as a key (B, heads, 1 + max_len)."""
+        """The rows of source ``s`` (packed after the earlier sources) through its :class:`.tokens.History`, u_s
+        on its ``[SUM]`` row: tokens (B, 1 + max_len, T, d) and each row's time bias as a key (B, heads,
+        1 + max_len)."""
         j = TOKEN_SOURCES.index(s)
         mine = b["H_mask"] & (b["H_src"] == j)
         offset = (b["H_mask"] & (b["H_src"] < j)).sum(1, keepdim=True)
@@ -114,33 +137,31 @@ class _Net(nn.Module):
         _, _, T, d = h.shape
         x = h.gather(1, idx[..., None, None].expand(-1, -1, T, d)) * valid[..., None, None]
         years = b["H_num"][..., self.numeric.index("years_before")].gather(1, idx)
-        return self.context[s](x, years, valid, self.cells.edges_years_before)
+        return self.context[s](x, years, valid, self.cells.edges_years_before, extra=self._person(b, s))
 
     def experts(self, b: dict) -> torch.Tensor:
-        """log P_s(c): (B, candidates, sources), -inf on padded candidates."""
+        """log P_s(c): (B, candidates, sources with a history), -inf on padded candidates."""
         c, c_on = row_tokens(self.cells, b, "C_", b["C_mask"], self.categorical, self.numeric)
         c_on[..., 0] = True
-        if self.history:
-            h, _ = row_tokens(self.cells, b, "H_", b["H_mask"], self.categorical, self.numeric)
+        row, g = self.popularity(c[:, :, 0], b["C_mkt"])  # g before the access counts, the same for every expert
+        c = torch.cat([row.unsqueeze(2), c[:, :, 1:]], 2)
+        h, _ = row_tokens(self.cells, b, "H_", b["H_mask"], self.categorical, self.numeric)
         out = []
-        for s in self.sources:
-            if s == "market":
-                score = b["C_mkt"] @ self.theta
-            else:
-                x, bias = self._history(h, b, s)
-                q = c
-                if s in PRIORS:  # network, org: the source's own access count, on its copy of the candidate only
-                    prior = self.cells.numeric_cell(f"prior_{s}", b[f"C_prior_{s}"])
-                    q = torch.cat([q[:, :, :1] + prior.unsqueeze(2), q[:, :, 1:]], 2)
-                q = self.cand[s](q)
-                a = column_readout(self.read[s], q, x, bias)
-                per_column = (q * self.bilinear[s](a)).sum(-1) / math.sqrt(self.d)  # (B, K, T)
-                score = (per_column * c_on).sum(-1) / c_on.sum(-1)
+        for s in self.history:
+            x, bias = self._history(h, b, s)
+            q = c
+            if s in PRIORS:  # network, org: the source's own access count, on its copy of the candidate only
+                prior = self.cells.numeric_cell(f"prior_{s}", b[f"C_prior_{s}"])
+                q = torch.cat([q[:, :, :1] + prior.unsqueeze(2), q[:, :, 1:]], 2)
+            q = self.cand[s](q)
+            a = column_readout(self.read[s], q, x, bias)
+            per_column = (q * self.bilinear[s](a)).sum(-1) / math.sqrt(self.d)  # (B, K, T)
+            score = (per_column * c_on).sum(-1) / c_on.sum(-1) + g
             out.append(torch.log_softmax(score.masked_fill(~b["C_mask"], float("-inf")), -1))
         return torch.stack(out, -1)
 
     def log_weights(self, b: dict) -> torch.Tensor:
-        """log w_s(x): (B, sources), -inf where masked."""
+        """log w_s(x): (B, sources with a history), -inf where masked."""
         z = self.gate(b["G_x"]).masked_fill(~b["G_mask"], float("-inf"))
         return torch.log_softmax(z, -1)
 
@@ -180,7 +201,8 @@ class AttentionMoE:
         self.ple_bins = ple_bins
         self.seed, self.name = seed, name
         self.device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
-        self.sources: tuple[str, ...] = SOURCES
+        self.sources: tuple[str, ...] = SOURCES  # the active sources
+        self.experts: tuple[str, ...] = TOKEN_SOURCES  # the active sources with a history: one expert each
         self.epochs = 0
         self.net: _Net | None = None
 
@@ -189,7 +211,7 @@ class AttentionMoE:
     def _encode(self, data: ChoiceData, with_label: bool) -> dict[str, Any]:
         """The tokenizer's arrays of ``data`` (one quarter) plus the gate inputs ``G_x``, ``G_mask``."""
         t = self.tok.encode(data, self.sources, with_label)
-        ids, X, mask = self.gate_inputs(data, self.sources)
+        ids, X, mask = self.gate_inputs(data, self.experts)
         g = (
             pl.DataFrame({"event_id": t["event_id"]})
             .join(
@@ -208,7 +230,7 @@ class AttentionMoE:
         other chosen rounds are not candidates: :func:`.tokens.alone`)."""
         b = {}
         for k, v in t.items():
-            if k[:2] in ("H_", "C_", "G_"):
+            if k[:2] in ("H_", "C_", "U_", "G_"):
                 x = torch.from_numpy(v[idx])
                 b[k] = (x.long() if x.dtype == torch.int32 else x).to(self.device)
         return b if pos is None else alone(b, torch.from_numpy(pos).to(self.device))
@@ -237,7 +259,7 @@ class AttentionMoE:
     # ------------------------------------------------------------------ training
 
     def _loss(self, b: dict, y: torch.Tensor, warmup: bool) -> torch.Tensor:
-        logp = self.net.experts(b)[torch.arange(len(y), device=y.device), y]  # (B, sources)
+        logp = self.net.experts(b)[torch.arange(len(y), device=y.device), y]  # (B, experts)
         if warmup:  # each expert alone, on the events where its source has a history
             m = b["G_mask"]
             return -(logp * m).sum(0).div(m.sum(0).clamp(min=1)).sum()
@@ -279,13 +301,15 @@ class AttentionMoE:
         if train.events.height == 0:
             raise ValueError("AttentionMoE: no training events")
         self.sources = tuple(s for s in SOURCES if s in active_sources)
+        self.experts = tuple(s for s in self.sources if s in TOKEN_SOURCES)
+        if not self.experts:
+            raise ValueError("AttentionMoE: no active source with a history (person, org, network)")
         self.tok = RoundTokenizer(self.ple_bins)
         self.tok.learn(train)
         self.gate_inputs = GateInputs()
-        self.gate_inputs(train, self.sources, fit=True)
+        self.gate_inputs(train, self.experts, fit=True)
         t = self.tok.stack([self._encode(b, with_label=True) for b in train.sampled_batches() if b.events.height])
         self.tok.learn_priors(t)
-        self.columns = [column_name("market", a) for a in attributes(train.pipeline)]
         E, _ = chosen_pairs(t)
         keep = np.arange(len(E))
         quarter = t["quarter"][E]
@@ -316,17 +340,17 @@ class AttentionMoE:
         return self._per_candidate(data, self._apply(t, lambda net, b: net(b)), t)
 
     def expert_scores(self, data: ChoiceData, source: str) -> pl.DataFrame:
-        """``score`` = log P_s(c) of expert ``source`` alone."""
+        """``score`` = log P_s(c) of expert ``source`` alone (g included)."""
         t = self._arrays(data, with_label=False)
-        j = self.sources.index(source)
+        j = self.experts.index(source)
         return self._per_candidate(data, self._apply(t, lambda net, b: net.experts(b)[..., j]), t)
 
     # ------------------------------------------------------------------ reading the gate
 
     def _frame(self, data: ChoiceData, values: np.ndarray, ids: pl.Series, prefix: str) -> pl.DataFrame:
         cols = {
-            f"{prefix}_{s}": values[:, self.sources.index(s)] if s in self.sources else np.zeros(len(ids))
-            for s in SOURCES
+            f"{prefix}_{s}": values[:, self.experts.index(s)] if s in self.experts else np.zeros(len(ids))
+            for s in TOKEN_SOURCES
         }
         return (
             data.events.select("event_id", "person_id")
@@ -335,9 +359,9 @@ class AttentionMoE:
         )
 
     def source_weights(self, data: ChoiceData) -> pl.DataFrame:
-        """``event_id``, ``person_id``, ``w_person``, ``w_org``, ``w_network``, ``w_market``: the gate's weights
-        (0 for masked and inactive sources)."""
-        ids, X, mask = self.gate_inputs(data, self.sources)
+        """``event_id``, ``person_id``, ``w_person``, ``w_org``, ``w_network``: the gate's weights (0 for masked and
+        inactive sources)."""
+        ids, X, mask = self.gate_inputs(data, self.experts)
         b = {
             "G_x": torch.from_numpy(X.astype(np.float32)).to(self.device),
             "G_mask": torch.from_numpy(mask).to(self.device),
@@ -347,8 +371,9 @@ class AttentionMoE:
         return self._frame(data, w, ids, "w")
 
     def responsibilities(self, data: ChoiceData) -> pl.DataFrame:
-        """``event_id``, ``person_id``, ``round_id``, ``r_<source>``: each source's posterior share in explaining
-        each chosen round (the event's other chosen rounds left out). Reads the answer: for the analysis only."""
+        """``event_id``, ``person_id``, ``round_id``, ``r_person``, ``r_org``, ``r_network``: each source's posterior
+        share in explaining each chosen round (the event's other chosen rounds left out). Reads the answer: for the
+        analysis only."""
         parts = []
         for b in data.batches():
             t = self._arrays(b, with_label=True)
@@ -364,7 +389,9 @@ class AttentionMoE:
                 how="left",
                 maintain_order="left",
             )
-            cols = {f"r_{s}": r[:, self.sources.index(s)] if s in self.sources else np.zeros(len(E)) for s in SOURCES}
+            cols = {
+                f"r_{s}": r[:, self.experts.index(s)] if s in self.experts else np.zeros(len(E)) for s in TOKEN_SOURCES
+            }
             parts.append(
                 pl.DataFrame({"event_id": t["event_id"][E], "round_id": rows["round_id"], **cols})
                 .join(b.events.select("event_id", "person_id"), on="event_id", how="left", maintain_order="left")
@@ -372,25 +399,17 @@ class AttentionMoE:
             )
         return pl.concat(parts).sort("event_id", "round_id")
 
-    def attribute_weights(self) -> pl.DataFrame:
-        """``source``, ``column``, ``theta``: the market expert's weights (the other experts have none)."""
-        theta = self.net.theta.detach().cpu().numpy() if "market" in self.sources else []
-        return pl.DataFrame(
-            [("market", c, float(v)) for c, v in zip(self.columns, theta, strict=False)],
-            schema=["source", "column", "theta"],
-            orient="row",
-        )
-
     def placebo(self, data: ChoiceData, source: str) -> dict[str, float]:
         """MRR of expert ``source`` alone with the true histories and with the histories shuffled among the
-        events of the same quarter that have one (seed ``seed``). A small drop: the expert reads the
-        candidate, not the history, and its weight says little. Reads the answer: analysis only."""
+        events of the same quarter that have one (seed ``seed``); the person row, the access counts and g stay
+        the event's. A small drop: the expert reads the candidate, not the history, and its weight says little.
+        Reads the answer: analysis only."""
         rng = np.random.default_rng(self.seed)
-        j = self.sources.index(source)
+        j = self.experts.index(source)
         hits = {"true": [], "shuffled": []}
         for b in data.batches():
             t = self._arrays(b, with_label=True)
-            has = np.flatnonzero(t["G_mask"][:, j]) if source != "market" else np.arange(len(t["C_mask"]))
+            has = np.flatnonzero(t["G_mask"][:, j])
             E, P = chosen_pairs(t)
             sel = np.isin(E, has)
             if not sel.any():

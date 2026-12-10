@@ -151,7 +151,8 @@ models:
     grid: {l2_theta: [0.1, 1.0, 10.0]}
   AttentionMoE:
     # The MoE with one transformer expert per source with a history (person, org, network) over its own
-    # rounds, a linear market expert (weights of any sign) and the MoE's gate
+    # rounds and the person row, the market in the candidate's popularity g shared by every expert, and the
+    # MoE's gate over the three experts
     # (src/pipeline/models/attention_moe.py, docs/attention_moe.md). Rows carry attributes only (no investor
     # ids); the network expert also sees how many of the person's usual co-investors already invested in the
     # company (prior_network), the org expert how many of the org's did (prior_org).

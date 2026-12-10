@@ -11,7 +11,7 @@ from pipeline.features.event import event_features
 from pipeline.models.base import SourceWeighted
 from synthetic import RANDOM_PIPELINE, make_random_tables
 
-W = ["w_person", "w_org", "w_network", "w_market"]
+W = ["w_person", "w_org", "w_network"]
 
 
 @pytest.fixture(scope="module")
@@ -71,24 +71,85 @@ def test_inactive_source_and_single_source(d):
     assert np.allclose(one.score(b)["score"], one.expert_scores(b, "person")["score"], atol=1e-5)
 
 
-def test_market_theta_one_per_column(fitted):
-    th = fitted.attribute_weights()
-    assert th.height == len(fitted.columns) and th["theta"].is_finite().all()
+def test_no_market_expert(d, fitted):
+    """The market is not an expert: the gate weighs the sources with a history only, and W&B gets no θ."""
+    from pipeline.tracking import moe_tables
+
+    assert fitted.experts == ("person", "org", "network") and "market" in fitted.sources
+    assert fitted.net.gate.weight.shape[0] == 3 and not hasattr(fitted, "attribute_weights")
+    assert set(moe_tables(fitted, d[("W1", "val")])) == {"gate_by_investor_type"}
+    assert "w_market" not in fitted.source_weights(d[("W1", "val")]).columns
+    with pytest.raises(ValueError, match="no active source with a history"):
+        small().fit(d[("W1", "train")], None, ("market",))
+
+
+def changed_experts(m, b, other) -> list[bool]:
+    """Which experts' log P_s change from batch ``b`` to ``other``."""
+    m.net.eval()
+    with torch.no_grad():
+        a, z = m.net.experts(b), m.net.experts(other)
+    on = b["C_mask"]
+    return [(a[..., j][on] - z[..., j][on]).abs().max().item() > 1e-6 for j in range(len(m.experts))]
+
+
+def test_popularity_is_shared_and_sees_only_the_round_and_the_market(d, fitted):
+    """g(c) is the same in every expert and is read before the access counts: it moves with the market, never with
+    the access counts, the histories or the person. Without the market there is no market map."""
+    t = fitted._arrays(next(d[("W1", "val")].batches()).for_scoring(), with_label=False)
+    b = fitted._batch(t, np.arange(len(t["C_mask"])))
+    changes = {
+        "access": dict(b, C_prior_network=b["C_prior_network"] + 2.0, C_prior_org=b["C_prior_org"] + 2.0),
+        "history": dict(b, H_num=b["H_num"] + 1.0),
+        "person": dict(b, U_num=b["U_num"] + 1.0),
+        "market": dict(b, C_mkt=b["C_mkt"] - 1.0),
+    }
+    got = []
+    hook = fitted.net.popularity.g.register_forward_hook(lambda mod, inp, out: got.append(out.squeeze(-1)))
+    fitted.net.eval()
+    with torch.no_grad():
+        for x in (b, *changes.values()):
+            fitted.net.experts(x)
+    hook.remove()
+    on = b["C_mask"]
+    assert len(got) == 1 + len(changes)  # one g per pass, shared by the three experts
+    same = {k: torch.equal(g[on], got[0][on]) for k, g in zip(changes, got[1:], strict=True)}
+    assert same == {"access": True, "history": True, "person": True, "market": False}
+    assert changed_experts(fitted, b, changes["market"]) == [True] * 3  # the market reaches every expert
+    no_market = small()
+    no_market.fit(d[("W1", "train")], None, ("person", "org", "network"))
+    assert no_market.net.popularity.market is None
+
+
+def test_each_expert_reads_only_its_cells_of_the_person_row(d, fitted):
+    from pipeline.models.tokens import PERSON_NUMERIC
+
+    t = fitted._arrays(next(d[("W1", "val")].batches()).for_scoring(), with_label=False)
+    b = fitted._batch(t, np.arange(len(t["C_mask"])))
+    readers = {
+        "n_person": ["person"],
+        "n_org": ["org"],
+        "org_size": ["org"],
+        "org_median_round_amount": ["org"],
+        "n_network": ["network"],
+        "years_since_last": ["person", "org", "network"],
+    }
+    for cell, who in readers.items():
+        u = b["U_num"].clone()
+        u[:, PERSON_NUMERIC.index(cell)] = 0.0  # below the bins (the synthetic sizes sit at the top one, max_len)
+        assert changed_experts(fitted, b, dict(b, U_num=u)) == [s in who for s in fitted.experts], cell
+    role = b["U_cat"].clone()
+    role[:] = 1  # every categorical cell of the person row unseen: every expert reads them
+    assert changed_experts(fitted, b, dict(b, U_cat=role)) == [True] * 3
 
 
 def test_no_investor_ids_and_access_counts_only_in_their_expert(d, fitted):
     t = fitted._arrays(next(d[("W1", "val")].batches()).for_scoring(), with_label=False)
     assert not [k for k in t if k.endswith("_inv")]
     b = fitted._batch(t, np.arange(len(t["C_mask"])))
-    fitted.net.eval()
-    on = b["C_mask"]
     for source in ("network", "org"):
         k = f"C_prior_{source}"
         other = dict(b, **{k: torch.rand_like(b[k]) * 3})
-        with torch.no_grad():
-            a, z = fitted.net.experts(b), fitted.net.experts(other)
-        changed = [(a[..., j][on] - z[..., j][on]).abs().max().item() > 1e-6 for j in range(len(fitted.sources))]
-        assert changed == [s == source for s in fitted.sources], source
+        assert changed_experts(fitted, b, other) == [s == source for s in fitted.experts], source
 
 
 def test_deterministic(d, fitted):

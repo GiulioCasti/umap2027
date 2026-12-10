@@ -1,115 +1,181 @@
 # AttentionMoE
 
-Lo stesso schema del [MoE](moe.md), un esperto per fonte e un gate, ma gli esperti di persona,
-fondo e rete sono transformer sulla storia della propria fonte invece di combinazioni lineari di
-colonne di corrispondenza. Codice: `src/pipeline/models/attention_moe.py`, classe `AttentionMoE`; il
-tokenizer delle righe e i blocchi sono in `src/pipeline/models/tokens.py`, comuni con `Attention`, che riceve
-gli stessi ingressi.
+Lo schema del [MoE](moe.md), un esperto per fonte e un gate, con due differenze: gli esperti di
+persona, fondo e rete sono transformer sulla storia della propria fonte invece di combinazioni lineari
+di colonne di corrispondenza, e il mercato non è un esperto ma entra nella **popolarità** g(c) del
+candidato, comune a tutti gli esperti. Codice: `src/pipeline/models/attention_moe.py`, classe
+`AttentionMoE`; il tokenizer delle righe e i blocchi sono in `src/pipeline/models/tokens.py`, comuni con
+`Attention`, che riceve gli stessi ingressi.
 
 Sta tra il MoE (lettura chiara, capacità lineare) e `Attention` (capacità alta, nessuna lettura per
 fonte). Se si avvicina all'MRR di `Attention` con pesi del gate coerenti con quelli del MoE, la
 lettura dei pesi è più credibile.
 
 Principio: **ogni esperto fa una cosa sola**. Persona, fondo e rete confrontano *cosa* si sceglie con
-la storia della propria fonte; il mercato segue le tendenze del periodo; "con chi" entra solo
-nell'esperto a cui appartiene. Altrimenti un esperto assorbe il segnale di un altro e il suo peso nel
-gate non si legge più.
+la storia della propria fonte; ciò che sceglierebbe chiunque nel periodo (il candidato da solo e il
+mercato) sta in g(c), uguale per tutti gli esperti e fuori dal gate; "con chi" (i conteggi d'accesso)
+entra solo nell'esperto a cui appartiene. Altrimenti un esperto assorbe il segnale di un altro e il suo
+peso nel gate non si legge più.
 
 ## Il modello
 
-Per un evento con ingressi del gate x e un candidato c:
+Per un evento con ingressi del gate x e un candidato c, sulle fonti attive con una storia S ⊆ {persona,
+fondo, rete}:
 
-log P(c) = logsumexp_s ( log w_s(x) + log P_s(c) ),  P_s = softmax sui candidati dell'evento di s_s(c)
+log P(c) = log Σ_{s ∈ S} w_s(x) · P_s(c),  log P_s(c) = log_softmax sui candidati dell'evento di
+(s_s(c) + g(c))
 
-- **Righe.** Un round (della storia o candidato) è una riga di celle, solo attributi, gli stessi
-  delle feature di corrispondenza:
-  - categorie: settore, stadio, paese, percorso;
-  - numeri: importo (log1p dei milioni), età dell'azienda, team, lo stadio come numero (Angel < Seed <
-    Early < Later, l'ordine di `pitchbook.round_types`) e, solo nella storia, gli anni prima del
-    taglio.
+d è `d_model` (64); T = 10 è il numero di token di una riga (il [ROW] e le nove celle di un round).
 
-  Ogni cella diventa un token: valore più identità della colonna, il *feature tokenizer* di
-  FT-Transformer (Gorishniy et al., 2021). I numeri passano per il *piecewise linear encoding*
-  (Gorishniy et al., 2022), con soglie dai quantili del solo addestramento e un vettore appreso per
-  il valore mancante. Un token [ROW] riassume la riga con `row_layers` strati di attenzione. Lo
-  stesso tokenizer serve storie e candidati, così stanno nello stesso spazio.
-- **Niente identificativi degli investitori.** Con gli ID l'esperto persona potrebbe imparare
-  "scegli dove ha già investito la mia rete" e prendersi il peso della rete.
-- **Esperti di storia (persona, fondo, rete).** Come in TabPFN v2 e TabICL, ogni cella resta un token
-  per tutta la rete:
-  - prima le celle di un round si guardano tra loro (`row_layers`, comune a tutti gli esperti);
-  - poi ogni fonte ha `layers` blocchi propri (pre-norm) su [SUM_s] e le sue righe (le più
-    recenti, `features.history`). Ogni blocco fa l'attenzione sulla **colonna** (ogni cella guarda la stessa colonna degli altri
-    round: il settore i settori, il paese i paesi), poi quella sulla **riga** (le celle dello stesso round),
-    poi un feed-forward;
-  - niente maschera causale: tutta la storia è prima del taglio;
-  - niente posizione. Il tempo entra due volte: come cella degli anni prima del taglio, e come bias appreso
-    per testa sugli anni prima del taglio, sommato ai logit di ogni attenzione sulla colonna (come il bias
-    temporale di HSTU e la codifica temporale di TIN). Così ogni esperto impara quanto contano i round
-    vecchi.
+### 1. Righe di celle (`tokens.RoundTokenizer`, `tokens.Cells`)
 
-  La storia è il contesto, i candidati sono le righe di test. Ogni cella del candidato, dopo un MLP
-  dell'esperto, guarda la stessa colonna della storia ([SUM_s] è tra le chiavi, così una storia di un round
-  ha sempre un posto dove guardare) e mai gli altri candidati. Il punteggio è bilineare per colonna e
-  mediato sulle celle del candidato, s_s(c) = media_f c̃_fᵀ W_s a_f(c) / √d: è il confronto campo per campo
-  delle feature di corrispondenza, imparato. I candidati guardano la storia solo in questa lettura, e il
-  punteggio non ha termini del solo candidato: uno così imparerebbe la popolarità invece di leggere la
-  storia.
-- **Rete e fondo: chi ha già investito.** L'esperto rete vede anche quanti co-investitori abituali della
-  persona hanno già investito nell'azienda candidata prima del taglio (`prior_network`), l'esperto fondo
-  quanti co-investitori abituali del fondo al taglio (`prior_org`; [features.md](features.md), B.3): log1p
-  del conteggio, PLE. Ognuno entra solo nella copia del candidato del suo esperto, sommato al vettore della
-  riga.
-  - Il fondo stesso e la persona non hanno un conteggio: le aziende del loro portafoglio non sono candidati
-    ([design.md](design.md), passaggio 3), quindi varrebbe sempre 0.
-- **Esperto di mercato.** È lineare sulle colonne `match_market_*` (il logaritmo della quota, tra i round
-  del mercato, di ogni valore del candidato), s_M(c) = Σ_j θ_j m_j(c), con θ libero di segno e che parte
-  da 0 (nessuna preferenza). Un θ_j positivo segue ciò che è frequente nel mercato ora, uno negativo lo
-  evita (anti-moda): il peso del mercato nel gate si legge insieme ai segni dei θ. Il weight decay tira i
-  θ verso 0. Lineare: un mercato flessibile imparerebbe il gusto medio degli investitori
-  dell'addestramento e toglierebbe peso alle fonti con una storia.
-- **Gate.** È quello del MoE: stessi ingressi (`moe.GateInputs`) e stesse maschere. Una fonte con la
-  storia vuota ha peso 0; un evento senza fonti attive non vuote le tiene tutte.
-  w(x) = softmax(W x + b), che parte uniforme (W = 0, b = 0).
+- **Cosa fa.** Un round (della storia o candidato) è una riga di celle, solo attributi, gli stessi delle
+  feature di corrispondenza: categorie (settore, stadio, paese, percorso) e numeri (importo come log1p
+  dei milioni, età dell'azienda, team, lo stadio come numero, Angel < Seed < Early < Later, e, solo nella
+  storia, gli anni prima del taglio). Ogni cella diventa un token: valore più identità della colonna, il
+  *feature tokenizer* di FT-Transformer (Gorishniy et al., 2021). I numeri passano per il *piecewise
+  linear encoding* (Gorishniy et al., 2022), con soglie dai quantili del solo addestramento e un vettore
+  appreso per il valore mancante. Un token [ROW] e le celle della riga si guardano per `row_layers` strati
+  di attenzione, comuni a tutti gli esperti.
+- **Perché.** Lo stesso tokenizer serve storie e candidati, così stanno nello stesso spazio e il
+  confronto campo per campo ha senso. **Niente identificativi degli investitori**: con gli ID l'esperto
+  persona potrebbe imparare "scegli dove ha già investito la mia rete" e prendersi il peso della rete.
+- **Ingressi e uscite.** Le righe di `RoundTokenizer.encode` (`H_*` le storie, `C_*` i candidati) →
+  token (righe × T × d).
+
+### 2. Il candidato: mercato e popolarità g(c) (`tokens.Popularity`)
+
+- **Cosa fa.** Una sola copia delle celle del candidato serve tutti gli esperti. Con il mercato attivo,
+  le sue quote m (le colonne `match_market_*`: il logaritmo della quota, tra i round dei 12 mesi prima
+  del taglio, di ognuno dei sette valori del candidato) passano per una proiezione lineare 7 → d sommata
+  al token [ROW] del candidato. Da quel token si legge g(c) = MLP d → d → 1 (GELU): un numero per
+  candidato.
+- **Perché.** g(c) è la popolarità: quanto il candidato sarebbe scelto da un investitore qualunque del
+  periodo, per ciò che è e per il mercato. Si legge **prima** dei conteggi d'accesso, quindi non vede né
+  l'accesso, né le storie, né la persona. Sta fuori dagli esperti e dal gate ed è la stessa per i tre:
+  nessun esperto può prendersi il peso di una fonte imparando la popolarità, e ogni P_s è un modello di
+  scelta completo (popolarità più confronto con la storia). Il mercato è ciò che vede ogni investitore
+  del trimestre, non una fonte della persona: come esperto si contenderebbe il peso del gate con le fonti
+  che hanno una storia; dentro g alza o abbassa gli stessi candidati in ogni esperto, e il gate pesa solo
+  persona, fondo e rete. Quanto conta il mercato lo dice l'ablazione senza mercato.
+- **Ingressi e uscite.** Il token [ROW] del candidato (B × K × d) e `C_mkt` (B × K × 7) → il token [ROW]
+  con il mercato (B × K × d) e g (B × K). Senza mercato (ablazione) niente proiezione: g legge il solo
+  [ROW].
+
+### 3. Conteggi d'accesso (`features/candidate.PRIORS`)
+
+- **Cosa fa.** L'esperto rete riceve `prior_network` (quanti co-investitori abituali della persona hanno
+  già investito nell'azienda candidata prima del taglio), l'esperto fondo `prior_org` (quanti
+  co-investitori abituali del fondo al taglio: [features.md](features.md), B.3). Ognuno, come cella
+  numerica (log1p del conteggio, PLE con i confini dei candidati d'addestramento con un conteggio
+  positivo), si somma al token [ROW] della sola copia del candidato del suo esperto, dopo la lettura di g.
+- **Perché.** "Con chi" è una via d'accesso al round e appartiene alla sua fonte: nella copia degli altri
+  esperti darebbe loro il segnale della rete o del fondo. La persona non ha un conteggio, e nemmeno il
+  fondo stesso: le aziende del loro portafoglio non sono candidati ([design.md](design.md), passaggio 3),
+  quindi varrebbe sempre 0.
+- **Ingressi e uscite.** `C_prior_network`, `C_prior_org` (B × K) → la copia del candidato dell'esperto
+  (B × K × T × d). Senza la fonte (ablazione) il conteggio non c'è.
+
+### 4. Esperti di storia (`tokens.History`, `tokens.RowColumnBlock`, `tokens.column_readout`)
+
+- **Cosa fa.** Come in TabPFN v2 e TabICL, ogni cella resta un token per tutta la rete. Ogni fonte ha
+  `layers` blocchi propri (pre-norm) su [SUM_s] e le sue righe (le più recenti, `features.history`):
+  ogni blocco fa l'attenzione sulla **colonna** (ogni cella guarda la stessa colonna degli altri round:
+  il settore i settori, il paese i paesi), poi quella sulla **riga** (le celle dello stesso round), poi
+  un feed-forward. Niente maschera causale (tutta la storia è prima del taglio) e niente posizione: il
+  tempo entra come cella degli anni prima del taglio e come bias appreso per testa sugli anni prima del
+  taglio, sommato ai logit di ogni attenzione sulla colonna (come il bias temporale di HSTU e la codifica
+  temporale di TIN). La storia è il contesto, i candidati sono le righe di test: ogni cella della copia
+  del candidato, dopo un MLP dell'esperto (q), guarda la stessa colonna della storia ([SUM_s] è tra le
+  chiavi, così una storia di un round ha sempre un posto dove guardare) e mai gli altri candidati (a).
+- **Perché.** Il confronto colonna per colonna è quello delle feature di corrispondenza, imparato; il
+  bias sul tempo fa decidere a ogni esperto quanto contano i round vecchi. I candidati guardano la storia
+  solo nella lettura finale, così non si guardano tra loro.
+- **Ingressi e uscite.** I token della storia della fonte (B × L × T × d), gli anni prima del taglio,
+  u_s (blocco 5) e la copia del candidato (B × K × T × d) → la lettura a (B × K × T × d).
+
+### 5. La persona in ogni esperto (u_s)
+
+- **Cosa fa.** La riga della persona (le stesse celle della riga della persona di `Attention`: 2
+  categoriche e 6 numeriche, gli ingressi del gate) passa per le celle comuni e l'attenzione nella riga
+  (blocco 1) **con accese solo le celle della fonte s** (`PERSON_CELLS`):
+  - persona: `n_person`, `years_since_last`, `role_group`, `investor_type`;
+  - fondo: `n_org`, `org_size`, `org_median_round_amount`, `years_since_last`, `role_group`,
+    `investor_type`;
+  - rete: `n_network`, `years_since_last`, `role_group`, `investor_type`.
+
+  Il token [ROW] che ne esce è u_s e si somma ai 10 token della riga [SUM_s] dell'esperto s.
+- **Perché.** Un esperto legge meglio la sua storia se sa quanto è lunga, quanto è recente e di chi è
+  (tipo d'investitore e ruolo): una storia di tre round di un angel non si legge come quella di un fondo
+  grande. Solo le celle della sua fonte: un esperto che vedesse la dimensione delle storie delle altre
+  fonti potrebbe imparare quando sono deboli e prendersi il loro peso. Il gate continua a vedere i suoi
+  ingressi x, invariati.
+- **Ingressi e uscite.** `U_cat`, `U_num` (B × 8 celle) → u_s (B × 1 × d).
+
+### 6. Punteggio dell'esperto
+
+- **Cosa fa.** s_s(c) = media_f c̃_fᵀ W_s a_f(c) / √d, bilineare per colonna e mediato sulle celle del
+  candidato; log P_s(c) = log_softmax sui candidati dell'evento di s_s(c) + g(c).
+- **Perché.** s_s non ha termini del solo candidato: quella parte è g, comune. Così s_s misura solo
+  quanto il candidato somiglia alla storia della fonte, e la differenza tra gli esperti è tutta nella
+  storia (e, per rete e fondo, nell'accesso).
+- **Ingressi e uscite.** q, a (B × K × T × d), g (B × K) → log P_s (B × K × |S|).
+
+### 7. Gate e miscela
+
+- **Cosa fa.** Il gate è quello del MoE sugli stessi ingressi x (`moe.GateInputs`: le tre dimensioni
+  delle storie, anni dall'ultimo round, dimensione e importo mediano del fondo con i loro indicatori di
+  mancante, standardizzati; tipo d'investitore e fascia di ruolo in one-hot), ma pesa **solo le fonti
+  attive con una storia**: w(x) = softmax(W x + b), W di forma (|S| × dim x), che parte uniforme (W = 0,
+  b = 0). Una fonte con la storia vuota ha peso 0; se nessuna fonte attiva ha una storia (solo nelle
+  ablazioni) restano tutte attive, e ognuna legge solo il suo [SUM_s]. La miscela è log Σ_s w_s P_s.
+- **Perché.** Gli stessi ingressi del MoE rendono i pesi confrontabili; il gate sulle sole
+  caratteristiche della persona dà a ogni evento un peso a priori, prima di vedere i candidati.
+- **Ingressi e uscite.** `G_x` (B × dim x), `G_mask` (B × |S|) → log w (B × |S|); con log P_s → log P(c)
+  (B × K).
 
 ## Stima
 
-- **Riscaldamento** (`warmup_epochs`): ogni esperto da solo con la sua cross-entropy, sugli eventi in
-  cui la sua fonte ha una storia (il mercato su tutti). Evita il collasso, cioè che l'esperto
-  favorito dall'inizializzazione si prenda tutte le responsabilità.
+- **Riscaldamento** (`warmup_epochs`): ogni esperto da solo con la sua cross-entropy, g compreso, sugli
+  eventi in cui la sua fonte ha una storia. Evita il collasso, cioè che l'esperto favorito
+  dall'inizializzazione si prenda tutte le responsabilità.
 - **Un esempio per scelta:** con più scelte nell'evento, ognuna è un positivo da solo contro i negativi;
   le altre scelte dell'evento si tolgono dai candidati (né positivi né negativi).
 - **Insieme:** −log Σ_s w_s P_s(scelto) più il weight decay di AdamW. Niente loss di bilanciamento
   del gate: i pesi sono la risposta. Sui logit del gate il gradiente è w_s − r_es; quello di ogni
-  esperto è pesato dalla sua responsabilità r_es.
+  esperto è pesato dalla sua responsabilità r_es; g riceve il gradiente di tutti gli esperti.
 - **Epoche** (come `Attention`): il numero di epoche congiunte (al massimo `max_epochs`) si sceglie
   sugli ultimi `early_stopping_quarters` trimestri dell'addestramento, allenando sugli altri. Poi si
   riallena da capo su tutto l'addestramento per quel numero, riscaldamento compreso. La validazione
   non si vede mai.
 - **Candidati e calcolo:** quelli di `candidates.train_sampler`; una run per seme di `seeds.models`; GPU se c'è.
+- **Ablazioni** (`active_sources`): senza una fonte con una storia sparisce il suo esperto (e il suo
+  conteggio d'accesso); senza mercato niente m sul [ROW], quindi nemmeno in g. Con il solo mercato attivo
+  il modello non ha esperti e `fit` si ferma con un errore.
 
 ## Uscite
 
 - `fit`, `score` (log P(c) della miscela).
-- `source_weights`: i pesi w_s(x).
-- `responsibilities`: le responsabilità a posteriori, una riga per scelta; usano il round scelto, quindi solo per
-  l'analisi.
-- `expert_scores(data, fonte)`: log P_s(c) del singolo esperto.
-- `attribute_weights`: i θ del mercato, nella stessa forma del MoE, così il tracciamento W&B li
-  registra come per il MoE.
+- `source_weights`: i pesi w_s(x), colonne `w_person`, `w_org`, `w_network`.
+- `responsibilities`: le responsabilità a posteriori `r_person`, `r_org`, `r_network`, una riga per
+  scelta; usano il round scelto, quindi solo per l'analisi.
+- `expert_scores(data, fonte)`: log P_s(c) del singolo esperto, g compreso.
 - `placebo(data, fonte)`: MRR dell'esperto da solo con le storie vere e con le storie mescolate tra
   gli eventi dello stesso trimestre che ne hanno una. Se il calo è piccolo, l'esperto legge il
-  candidato e non la storia, e il suo peso non si interpreta. Per rete e fondo i conteggi
-  `prior_network` e `prior_org` restano quelli dell'evento: il calo misura solo la storia.
+  candidato e non la storia, e il suo peso non si interpreta. La riga della persona u_s, i conteggi
+  `prior_network` e `prior_org` e g restano quelli dell'evento: il calo misura solo la storia.
+- Il tracciamento W&B registra i pesi medi del gate per tipo d'investitore (`tracking.moe_tables`);
+  l'AttentionMoE non ha θ.
 
 ## Controlli da riportare
 
 1. **Placebo per fonte** (`placebo`), per ogni esperto.
 2. **Coerenza con il MoE:** correlazione tra i pesi del gate di AttentionMoE e MoE, per evento e per
    gruppo (`evaluation.groups`: tipo d'investitore, fascia di storia, angel), sulla stessa finestra.
+   Il MoE pesa anche il mercato: il confronto si fa sulle tre fonti con una storia.
 3. **Ablazione contro gate:** il calo di MRR togliendo una fonte (le fonti di `sweeps.experiments.ablations`),
    confrontato con il suo peso medio. Il calo di MRR misura quanto la fonte serve; i pesi sono la
-   lettura per persona.
+   lettura per persona. Il mercato ha solo il calo di MRR.
 
 Che `prior_network` e `prior_org` usino solo round dell'azienda con data < `cut` è un test
 (`tests/test_attention_moe.py`, `tests/test_histories.py`).
@@ -119,10 +185,16 @@ Che `prior_network` e `prior_org` usino solo round dell'azienda con data < `cut`
 `tests/test_attention_moe.py`, su `make_random_tables`:
 - una posizione per evento; punteggi finiti per ogni candidato; `score` uguale con e senza le
   etichette;
-- pesi e responsabilità che sommano a 1, con peso 0 per le fonti con storia vuota e per quelle
-  inattive;
+- pesi e responsabilità che sommano a 1 sulle tre fonti, con peso 0 per le fonti con storia vuota e per
+  quelle inattive;
 - con una sola fonte, la miscela coincide con l'esperto;
-- un θ del mercato per colonna;
+- niente esperto mercato: il gate ha una riga per fonte con una storia, niente `w_market` né θ, e con il
+  solo mercato `fit` si ferma;
+- g è uno solo per i tre esperti e cambia con il mercato, mai con i conteggi d'accesso, le storie o la
+  persona; senza mercato non c'è la proiezione;
+- ogni cella numerica della riga della persona cambia solo gli esperti che la leggono (`n_person` la
+  persona, `n_org`, `org_size`, `org_median_round_amount` il fondo, `n_network` la rete,
+  `years_since_last` tutti), le categoriche tutti;
 - nessun array di investitori; `prior_network` cambia solo l'esperto rete, `prior_org` solo l'esperto fondo;
 - cambiare un candidato non cambia i punteggi degli altri (i candidati non si guardano tra loro);
 - stesso seme, stesse posizioni;
@@ -133,17 +205,18 @@ Che `prior_network` e `prior_org` usino solo round dell'azienda con data < `cut`
 
 ## Scelte aperte
 
-- Punteggio bilineare senza termine del solo candidato invece di un MLP: lettura del gate contro
-  capacità.
-- Investitori solo come indicatore della rete invece che come ID.
-- Mercato lineare con θ libero di segno invece di un MLP (o di θ ≥ 0, che vieterebbe l'anti-moda).
-- Gate solo sulle caratteristiche x, per la confrontabilità con il MoE.
+- Punteggio dell'esperto bilineare senza termine del solo candidato, con la popolarità g(c) fuori e
+  comune: lettura del gate contro capacità.
+- Mercato dentro g(c) invece che un esperto con un peso nel gate: il gate non dice quanto conta il
+  mercato, lo dice l'ablazione.
+- Investitori solo come conteggi d'accesso di rete e fondo invece che come ID.
+- La riga della persona in ogni esperto con le sole celle della sua fonte; il gate solo sulle
+  caratteristiche x, per la confrontabilità con il MoE.
 - Encoder separati per fonte invece che condivisi.
-- Candidati che guardano la storia solo nella lettura finale, non in ogni blocco: il punteggio resta senza
-  termini del solo candidato.
+- Candidati che guardano la storia solo nella lettura finale, non in ogni blocco.
 - Valori categorici rari: un'eventuale soglia sotto cui un valore diventa "altro".
-- Si implementano solo queste scelte: le alternative (MLP, celle degli investitori, gate con i
-  riassunti) non sono opzioni del codice, per non moltiplicare gli esperimenti.
+- Si implementano solo queste scelte: le alternative (MLP al posto del bilineare, celle degli
+  investitori, gate con i riassunti) non sono opzioni del codice, per non moltiplicare gli esperimenti.
 
 ## Riferimenti
 
