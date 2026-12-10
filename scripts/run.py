@@ -8,12 +8,13 @@
     uv run python scripts/run.py experiments --sweep-id ID      # another machine joins the same sweep
     uv run python scripts/run.py experiments --no-wandb         # the same runs, locally, one after the other
     uv run python scripts/run.py experiments --override "sweeps.experiments.models=[AttentionMoE]"   # one model only
+    uv run python scripts/run.py experiments --override "seeds.models=[0]"   # one seed only (quick)
 
 The lists of runs are in experiments.py, the windows, the search window and method in the sweeps
-section of config/pipeline.yaml. Every W&B run is one model run; results/ keeps the positions and
-summary.csv of the runs made on this machine. A search does not change the configuration: copy the
-best point (printed at the end, from this machine's runs, and in the W&B sweep) into
-models.<family>.params.
+section of config/pipeline.yaml; every run once per seed of seeds.models. Every W&B run is one model
+run with one seed; results/ keeps the positions and summary.csv of the runs made on this machine. A
+search does not change the configuration: copy the best point (the highest MRR averaged over the
+seeds, printed at the end, from this machine's runs) into models.<family>.params.
 
 A variant is the configuration with --override key.sub=value (values read as YAML) or --override-file
 file.yaml; its results go to its own --out and its sweeps are named after --variant (default: the
@@ -135,7 +136,7 @@ def run(args: argparse.Namespace) -> None:
         def agent_run() -> None:
             with wandb.init(dir=ROOT / "log") as w:
                 r = X.run_from_sweep(dict(w.config), pipeline)
-                tracker.start(r["stage"], r["window"], X.name(r), r["settings"], pipeline, run=w)
+                tracker.start(r["stage"], r["window"], X.name(r), r["settings"], pipeline, run=w, seed=r["seed"])
                 X.execute(
                     r, data, tables, pipeline, out, log=lambda pos, m, d, e: tracker.record(w, pos, pipeline, m, d, e)
                 )

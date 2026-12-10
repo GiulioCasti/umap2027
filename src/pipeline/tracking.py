@@ -1,10 +1,11 @@
 """Weights & Biases record of the experiments: every model run of ``scripts/run.py`` (the runs of its
-sweeps) and of ``02_modelli`` becomes a W&B run (``--no-wandb`` / ``USE_WANDB = False`` to switch it off).
+sweeps) and of ``02_modelli`` becomes a W&B run (``--no-wandb`` / ``USE_WANDB = False`` to switch it off),
+one per seed.
 
 The variants and the runs of every machine sit in one project, filterable by configuration.
 Each W&B run carries:
 
-- its identity: ``variant`` (the W&B group), stage (the job type), window, model, settings, the
+- its identity: ``variant`` (the W&B group), stage (the job type), window, model, settings, seed, the
   machine, the git commit, where it was launched (``cli`` or ``notebook``) and the ``--override``
   items that made the variant;
 - the whole configuration (``pipeline``), to filter on any setting;
@@ -112,20 +113,24 @@ class WandbTracker:
         settings: dict[str, Any] | None,
         pipeline: dict[str, Any],
         run: Any = None,
+        seed: int | None = None,
     ):
-        """Open the W&B run of model run ``name``, or complete ``run`` (the one a sweep opened for this agent:
+        """Open the W&B run of model run ``name`` with ``seed`` (None = the first of ``seeds.models``, the default
+        of :func:`pipeline.experiments.make_model`), or complete ``run`` (the one a sweep opened for this agent:
         a sweep's runs are grouped by the sweep, so only name, tags and configuration are set)."""
         family = name.split()[0]
+        seed = pipeline["seeds"]["models"][0] if seed is None else seed
         config = {
             "stage": stage,
             "window": window,
             "model": name,
             "family": family,
             "settings": settings or {},
+            "seed": seed,
             **self.common,
             "pipeline": pipeline,
         }
-        title = f"{self.variant} {stage} {window} {name}"
+        title = f"{self.variant} {stage} {window} {name} seed={seed}"
         tags = [self.variant, stage, window, family, self.common["origin"], self.common["host"]]
         if run is not None:
             run.name, run.tags = title, tuple(tags)
@@ -171,8 +176,10 @@ class WandbTracker:
         model: Any = None,
         data: ChoiceData | None = None,
         extra: dict[str, float] | None = None,
+        seed: int | None = None,
     ) -> None:
-        """One W&B run for the positions ``pos`` of model ``name``: :meth:`start`, :meth:`record`, finish."""
-        run = self.start(stage, window, name, settings, pipeline)
+        """One W&B run for the positions ``pos`` of model ``name`` with ``seed``: :meth:`start`, :meth:`record`,
+        finish."""
+        run = self.start(stage, window, name, settings, pipeline, seed=seed)
         self.record(run, pos, pipeline, model, data, extra)
         run.finish()

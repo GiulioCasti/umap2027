@@ -1,7 +1,9 @@
 """Step 7: measure any ordering.
 
 An event (a person in a quarter) can hold several chosen rounds: every metric is computed per event and
-averaged over events, each with weight 1 (D3).
+averaged over events, each with weight 1 (D3). Positions of several seeds of a model (concatenated, with a
+``seed`` column) give each metric per seed and event, averaged over the seeds per event first: the bootstrap
+then resamples people as with one seed.
 
 - :func:`positions`: for every chosen round, its score and how many negatives score higher (ties count
   half); knows nothing about the model. :func:`ranks` reads each chosen round's position among the chosen
@@ -128,7 +130,11 @@ def _idcg(m: int) -> float:
 
 def per_event(pos: pl.DataFrame) -> pl.DataFrame:
     """One row per event of ``pos`` (:func:`positions`, any subset of the chosen rounds, with ``person_id``):
-    ``event_id``, ``person_id`` and the value of each of :data:`METRICS`."""
+    ``event_id``, ``person_id`` and the value of each of :data:`METRICS`. With a ``seed`` column, each value is
+    computed per seed and averaged over the seeds of the event."""
+    if "seed" in pos.columns:
+        per_seed = [per_event(p.drop("seed")) for _, p in pos.group_by("seed")]
+        return pl.concat(per_seed).group_by("event_id", "person_id").mean().sort("event_id")
     r = ranks(pos)
     one = (pl.col("n_candidates") * 0.01).ceil()
     g = r.group_by("event_id", "person_id").agg(
@@ -203,11 +209,12 @@ def metrics(pos: pl.DataFrame, pipeline: dict[str, Any]) -> pl.DataFrame:
 
 def compare(pos_a: pl.DataFrame, pos_b: pl.DataFrame, pipeline: dict[str, Any]) -> pl.DataFrame:
     """Paired differences a − b on the same events and chosen rounds: ``metric``, ``diff``, ``ci_low``, ``ci_high``.
+    With a ``seed`` column, each model is first averaged over its own seeds per event (:func:`per_event`).
 
     :raises ValueError: If the two runs are not on the same chosen rounds.
     """
     keys = ["event_id", "round_id"]
-    if not pos_a.select(keys).sort(keys).equals(pos_b.select(keys).sort(keys)):
+    if not pos_a.select(keys).unique().sort(keys).equals(pos_b.select(keys).unique().sort(keys)):
         raise ValueError("compare: the two runs are not on the same events")
     a, b = per_event(pos_a), per_event(pos_b)
     opts = pipeline["evaluation"]
@@ -297,7 +304,7 @@ def compare_by_group(
     ``ci_low``, ``ci_high``."""
     parts = []
     for value, a in _by_group(pos_a, event_groups, by):
-        b = pos_b.join(a.select("event_id", "round_id"), on=["event_id", "round_id"])
+        b = pos_b.join(a, on=["event_id", "round_id"], how="semi")
         parts.append(
             compare(a.drop(by), b, pipeline).select(
                 pl.lit(value).alias(by), pl.lit(a["event_id"].n_unique()).alias("events"), pl.all()

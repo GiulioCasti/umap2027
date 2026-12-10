@@ -213,5 +213,8 @@ tracking:
 
 seeds:
   candidates: 0    # draw of the negatives (eval_sampler and train_sampler)
-  models: 0        # random score and LightGBM
+  # Every model (the random score too) is fitted and scored once per seed, the same seeds for every model;
+  # the metrics are computed per event and seed, averaged over the seeds per event, then bootstrapped by
+  # person. A quick run: --override "seeds.models=[0]".
+  models: [0, 1, 2, 3, 4]
   bootstrap: 0     # bootstrap of the metrics and of the paired comparisons

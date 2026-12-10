@@ -203,8 +203,8 @@ solo i round prima del 1° gennaio dell'anno del taglio. Formula, kernel, distri
   sceglie sugli ultimi trimestri
   dell'addestramento, mai sulla
   validazione; usa la GPU se c'è). Parametri,
-  griglie e seed: sezioni `models` e `seeds` della configurazione. Ogni run va anche su Weights &
-  Biases (`tracking.py`), raggruppata per variante; `results/` resta il riferimento.
+  griglie e seed: sezioni `models` e `seeds` della configurazione. Ogni run (un seme) va anche su
+  Weights & Biases (`tracking.py`), raggruppata per variante; `results/` resta il riferimento.
 - **Metriche** (D3), per evento e poi in media sugli eventi, ognuno con peso 1. Posizione di un round
   scelto = 1 + candidati con punteggio più alto, le altre scelte comprese, + metà dei pari
   (`evaluation.positions`, `ranks`). `evaluation.METRICS`: HR@k (una scelta nei primi k) per k = 1,
@@ -216,12 +216,25 @@ solo i round prima del 1° gennaio dell'anno del taglio. Formula, kernel, distri
   `compare_by_group`): dell'evento (tipo d'investitore e fascia di storia al taglio) o della scelta
   (angel o no, stadio, lead, sindacato); un gruppo di scelte tiene solo quelle, le altre dell'evento
   non sono né positivi né negativi (come per i mover, D5).
+- **Semi.** Ogni modello, il casuale compreso, si addestra e si valuta una volta per seme di
+  `seeds.models` (5 semi, `[0, 1, 2, 3, 4]`), gli stessi per tutti i modelli: una run = (stage,
+  finestra, modello, impostazioni, fonte tolta, seme). Il MoE lineare è deterministico, ma gira
+  comunque una volta per seme: ogni modello ha lo stesso numero di run. Perché: con un seme solo la
+  differenza tra due modelli si confonde con la variabilità del loro addestramento (inizializzazione e
+  ordine dei batch nei transformer). Le metriche si calcolano per evento e seme, si mediano sui semi
+  per evento, poi il bootstrap per persona come con un seme solo (`evaluation.per_event`, con la
+  colonna `seed` delle posizioni); nei confronti appaiati ogni modello si media sui propri semi, poi
+  la differenza per evento. I negativi (`seeds.candidates`) e le repliche del bootstrap
+  (`seeds.bootstrap`) restano gli stessi per ogni seme. Le posizioni di ogni seme stanno in
+  `results/<stage>/<finestra>/<run>_seed=<seme>/`, con una riga per seme in `summary.csv`;
+  `experiments.load_positions` le raccoglie tutte per `metrics` e `compare`. Prova veloce con un
+  seme solo: `--override "seeds.models=[0]"`; `notebooks/02_modelli` mostra il primo seme.
 - **Validazione e test.** Ogni scelta si fa sulla validazione (`evaluation.validate`); il test
   (`evaluation.run`) solo a configurazione chiusa. Gli iperparametri si cercano solo sulla
-  validazione di W1 (`scripts/run.py search`, sweep W&B) e il punto migliore va in
-  `models.<famiglia>.params`; gli esperimenti (`scripts/run.py experiments`, sweep W&B) usano
-  quelle impostazioni su tutte le finestre, con `sweeps.experiments.ablations` anche le ablazioni (`active_sources`: senza una fonte
-  alla volta).
+  validazione di W1 (`scripts/run.py search`, sweep W&B: ogni punto della griglia con ogni seme) e
+  il punto con l'MRR medio sui semi più alto va in `models.<famiglia>.params`; gli esperimenti
+  (`scripts/run.py experiments`, sweep W&B) usano quelle impostazioni su tutte le finestre, con
+  `sweeps.experiments.ablations` anche le ablazioni (`active_sources`: senza una fonte alla volta).
 
 ### 8. Controlli di leakage (`checks.py`)
 

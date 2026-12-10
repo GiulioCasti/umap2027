@@ -21,6 +21,12 @@ def test_metrics_and_moe_tables():
     assert tables["gate_by_investor_type"]["events"].sum() == d[("W1", "val")].events.height
     assert moe_tables(object(), d[("W1", "val")]) == {}
 
-    tracker = WandbTracker(RANDOM_PIPELINE, "test", ["seeds.models=1"], origin="notebook", mode="disabled")
-    assert tracker.common["origin"] == "notebook" and tracker.common["overrides"] == ["seeds.models=1"]
+    tracker = WandbTracker(RANDOM_PIPELINE, "test", ["seeds.models=[1]"], origin="notebook", mode="disabled")
+    assert tracker.common["origin"] == "notebook" and tracker.common["overrides"] == ["seeds.models=[1]"]
     tracker.log_run("val", "W1", "MoE", {"l2_theta": 1.0}, pos, RANDOM_PIPELINE, m, d[("W1", "val")], {"seconds": 1.0})
+    run = tracker.start("val", "W1", "random", None, RANDOM_PIPELINE, seed=1)  # one W&B run per seed
+    assert run.config["seed"] == 1 and run.name.endswith("seed=1")
+    run.finish()
+    run = tracker.start("val", "W1", "random", None, RANDOM_PIPELINE)  # the default of make_model
+    assert run.config["seed"] == RANDOM_PIPELINE["seeds"]["models"][0]
+    run.finish()

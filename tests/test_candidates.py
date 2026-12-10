@@ -18,7 +18,7 @@ PIPELINE = apply_override(
             "train_sampler": {"n_negatives": None},
             "eval_sampler": {"n_negatives": None},
         },
-        "seeds": {"candidates": 0, "models": 0, "bootstrap": 0},
+        "seeds": {"candidates": 0, "models": [0], "bootstrap": 0},
     },
 )
 

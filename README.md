@@ -100,8 +100,8 @@ anche su un server.
 | Passaggio | Notebook | Comando | Tempo, memoria |
 |---|---|---|---|
 | CSV → tabelle comuni | `01_dati.ipynb` (fino alla fine, salva le tabelle) | `scripts/run.py tables` | ~10 s, 2 GB |
-| esperimenti sulla validazione: casuale, LightGBM, AttentionMoE, Attention con le impostazioni scelte (il MoE lineare non gira più), W1 e W2, ablazioni se `sweeps.experiments.ablations` | `02_modelli.ipynb`, sezioni 1–3 (senza ablazioni) | `scripts/run.py experiments` | ~20 min, ~2 h con le ablazioni; qualche GB |
-| ricerca degli iperparametri, solo sulla validazione di W1, su tutti i candidati | — | `scripts/run.py search --model LightGBM` (o `AttentionMoE`, `Attention`) | ~1 h LightGBM; i neurali sul server con la GPU |
+| esperimenti sulla validazione: casuale, LightGBM, AttentionMoE, Attention con le impostazioni scelte (il MoE lineare non gira più), W1 e W2, ablazioni se `sweeps.experiments.ablations`; ogni modello una volta per seme di `seeds.models` | `02_modelli.ipynb`, sezioni 1–3 (senza ablazioni, un seme) | `scripts/run.py experiments` | ~20 min per seme, ~2 h con le ablazioni; qualche GB |
+| ricerca degli iperparametri, solo sulla validazione di W1, su tutti i candidati, ogni punto con ogni seme | — | `scripts/run.py search --model LightGBM` (o `AttentionMoE`, `Attention`) | ~1 h LightGBM per seme; i neurali sul server con la GPU |
 | test, a configurazione chiusa | `02_modelli.ipynb`, sezione 4 (`ESEGUI_TEST`) | `scripts/run.py experiments --stage test` | |
 
 Esperimenti e ricerca sono **sweep di Weights & Biases**: la lista delle run sta in
@@ -117,12 +117,13 @@ uv run python scripts/run.py experiments                       # sweep: crea e l
 uv run python scripts/run.py experiments --sweep-id <id>       # un'altra macchina sullo stesso sweep
 uv run python scripts/run.py experiments --no-wandb --count 3  # in locale, le prime 3 run (prova)
 uv run python scripts/run.py experiments --override "sweeps.experiments.models=[AttentionMoE]"  # un solo modello
+uv run python scripts/run.py experiments --override "seeds.models=[0]"   # un seme solo (prova veloce)
 uv run python scripts/run.py search --model AttentionMoE          # ricerca: alla fine stampa il punto migliore
 uv run python scripts/run.py experiments --stage test          # solo quando la configurazione è decisa
 ```
 
-La ricerca non cambia la configurazione: il punto migliore (stampato alla fine e visibile nello
-sweep) si copia a mano in `models.<famiglia>.params`, e gli esperimenti usano quello.
+La ricerca non cambia la configurazione: il punto migliore (l'MRR medio sui semi più alto,
+stampato alla fine) si copia a mano in `models.<famiglia>.params`, e gli esperimenti usano quello.
 
 **Varianti.** Ogni impostazione si cambia senza toccare il file, con `--override` (valori letti
 come YAML) o con un file YAML (`--override-file`). Una variante va nella sua cartella, e i suoi
@@ -130,13 +131,12 @@ sweep prendono il suo nome:
 
 ```bash
 uv run python scripts/run.py experiments --override features.match.prior=market --out results/variants/market
-uv run python scripts/run.py experiments --override seeds.models=1 --out results/variants/seed1
 ```
 
 Ogni comando scrive anche quello che stampa in `log/<comando>_<data>_<ora>.log`.
 
-**Weights & Biases.** Ogni run di un modello, da `scripts/run.py` e da `02_modelli`, diventa anche
-una run W&B, per tenere traccia delle varianti e mettere insieme le run del portatile e del server.
+**Weights & Biases.** Ogni run di un modello con un seme, da `scripts/run.py` e da `02_modelli`, diventa
+anche una run W&B (con `seed` nella configurazione), per tenere traccia delle varianti e mettere insieme le run del portatile e del server.
 Una volta su ogni macchina:
 
 ```bash
@@ -165,8 +165,10 @@ governano gli esperimenti:
 - `sweeps`: la finestra e il metodo della ricerca (`grid`, `random`, `bayes`), le finestre degli
   esperimenti e se fare le ablazioni;
 - `evaluation`: le repliche del bootstrap;
-- `seeds`: un seme per i candidati (stesso campione per tutti i modelli), uno per i modelli
-  (punteggio casuale, LightGBM), uno per il bootstrap.
+- `seeds`: un seme per i candidati (stesso campione per tutti i modelli), la lista dei semi dei
+  modelli (`[0, 1, 2, 3, 4]`: ogni modello, il casuale compreso, gira una volta per seme, gli stessi
+  per tutti; le metriche si calcolano per evento e seme e si mediano sui semi per evento prima del
+  bootstrap), uno per il bootstrap.
 
 Le sezioni che costruiscono le tabelle comuni sono marcate `[key]`: cambiarle ricostruisce le
 tabelle (pochi secondi).
@@ -176,17 +178,20 @@ tabelle (pochi secondi).
 ```
 results/
 ├── val/
-│   ├── summary.csv          # una riga per (finestra, modello): HR@k, NDCG@10, MRR, AUC con errore standard
-│   └── W1/<run>/, W2/<run>/ # positions.parquet (punteggio e posizione di ogni round scelto) + config.yaml;
+│   ├── summary.csv          # una riga per (finestra, modello, seme): HR@k, NDCG@10, MRR, AUC con errore standard
+│   └── W1/<run>_seed=<seme>/, W2/...  # positions.parquet (punteggio e posizione di ogni round scelto) + config.yaml;
 │                            #   <run> = random, LightGBM, AttentionMoE, LightGBM_without_org, ...
-├── search/                  # stessa forma: un punto della griglia per run, su W1
+├── search/                  # stessa forma: un punto della griglia e un seme per run, su W1
 ├── test/                    # stessa forma
 └── variants/<nome>/         # le varianti, ciascuna con la sua val/ (e search/, test/)
 ```
 
-`config.yaml` di ogni run contiene la configurazione completa che l'ha prodotto. Due run si
-confrontano evento per evento con `pipeline.evaluation.compare` (differenza appaiata con
-bootstrap a cluster per persona).
+`config.yaml` di ogni run contiene la configurazione completa che l'ha prodotto. Le posizioni di
+tutti i semi di una run si raccolgono con `pipeline.experiments.load_positions(out, stage,
+finestra, modello)` (il modello come in `summary.csv`, per esempio `"LightGBM without org"`). Due run
+si confrontano evento per evento con `pipeline.evaluation.compare` (differenza appaiata con
+bootstrap a cluster per persona); `metrics` e `compare` mediano ciascun modello sui suoi semi per
+evento prima del bootstrap.
 
 ## Verifiche
 

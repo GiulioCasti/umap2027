@@ -118,6 +118,23 @@ def test_metrics_and_compare():
         V.compare(pos, pos.head(2), PIPELINE)
 
 
+def test_metrics_and_compare_average_the_seeds():
+    # event a at position 1 with seed 0 and 3 with seed 1, event b at 10 with both
+    s0 = one_chosen(["a", "b"], ["p", "q"], [1.0, 10.0]).with_columns(pl.lit(0).alias("seed"))
+    s1 = one_chosen(["a", "b"], ["p", "q"], [3.0, 10.0]).with_columns(pl.lit(1).alias("seed"))
+    pos = pl.concat([s0, s1])
+    m = {r["metric"]: r["mean"] for r in V.metrics(pos, PIPELINE).iter_rows(named=True)}
+    assert m["MRR"] == pytest.approx(((1 + 1 / 3) / 2 + 1 / 10) / 2) and m["HR@1"] == pytest.approx(1 / 4)
+    assert V.metrics(s0, PIPELINE).equals(V.metrics(s0.drop("seed"), PIPELINE))  # one seed = no seed column
+    d = V.compare(pos, s0.drop("seed"), PIPELINE)  # the first averaged over its two seeds, the second has one
+    assert d.filter(pl.col("metric") == "MRR")["diff"].item() == pytest.approx(((1 + 1 / 3) / 2 - 1) / 2)
+    groups = pl.DataFrame({"event_id": ["a", "b"], "round_id": ["r", "r"], "kind": ["x", "y"]})
+    by = V.metrics_by_group(pos, groups, "kind", PIPELINE).filter(pl.col("metric") == "MRR")
+    assert by["events"].to_list() == [1, 1] and by["mean"].to_list() == pytest.approx([(1 + 1 / 3) / 2, 1 / 10])
+    d = V.compare_by_group(pos, s0.drop("seed"), groups, "kind", PIPELINE).filter(pl.col("metric") == "MRR")
+    assert d["diff"].to_list() == pytest.approx([(1 + 1 / 3) / 2 - 1, 0.0])
+
+
 def test_metrics_with_several_chosen_rounds():
     # one event, two chosen rounds: x first (no negative above), y after x and three negatives (position 5)
     pos = pl.DataFrame(

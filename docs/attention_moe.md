@@ -85,7 +85,7 @@ log P(c) = logsumexp_s ( log w_s(x) + log P_s(c) ),  P_s = softmax sui candidati
   sugli ultimi `early_stopping_quarters` trimestri dell'addestramento, allenando sugli altri. Poi si
   riallena da capo su tutto l'addestramento per quel numero, riscaldamento compreso. La validazione
   non si vede mai.
-- **Candidati e calcolo:** quelli di `candidates.train_sampler`; seme `seeds.models`; GPU se c'è.
+- **Candidati e calcolo:** quelli di `candidates.train_sampler`; una run per seme di `seeds.models`; GPU se c'è.
 
 ## Uscite
 

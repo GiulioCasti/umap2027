@@ -299,9 +299,10 @@ def _random_pipeline() -> dict:
                 "search": {"window": "W1", "method": "grid"},
                 "experiments": {"windows": ["W1"], "ablations": True},
             },
+            "seeds": {"models": [0, 1]},  # two seeds: every list of runs and metric with more than one, fast
         },
     )
 
 
-#: The real configuration with windows, splits and samplers fitted to :func:`make_random_tables`.
+#: The real configuration with windows, splits, samplers and seeds fitted to :func:`make_random_tables`.
 RANDOM_PIPELINE = _random_pipeline()
