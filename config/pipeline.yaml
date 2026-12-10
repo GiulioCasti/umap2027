@@ -178,7 +178,8 @@ models:
   Attention:
     # One transformer over the rounds of person, org and network together (src/pipeline/models/attention.py):
     # the same inputs and pieces as the AttentionMoE (cells, attention on the column and on the row, time
-    # bias, candidate read column by column), but no source kept apart and a free score. row_layers =
+    # bias, candidate read column by column), but no source kept apart and a free score (an MLP of the readout
+    # and the person, plus the candidate's popularity g, models/tokens.Popularity). row_layers =
     # attention inside a round; layers = blocks over the context. The histories: features.history.
     params:
       d_model: 64

@@ -8,19 +8,24 @@ free: B - AttentionMoE is what keeping the sources apart costs.
   after a ``[SUM]`` row that also carries the person row, through ``layers`` blocks of attention on the
   column (with the time bias) and on the row (:class:`.tokens.History`): the rows of one source see the
   others'.
-- **Candidate**: its cells (``row_layers``, shared with the history rows), the market columns and the
-  access counts of the active sources (``prior_network`` with the network, ``prior_org`` with the org) added
-  to its ``[ROW]`` token, through an MLP; each cell attends to the same column of the context
-  (:func:`.tokens.column_readout`), never to the other candidates.
-- **Score**: an MLP of the readout, the candidate, their product (each averaged over the candidate's
-  cells) and the person: it can use the candidate alone and the person, which the AttentionMoE cannot.
+- **Candidate**: its cells (``row_layers``, shared with the history rows). The market shares m, through a
+  linear map, are added to its ``[ROW]`` token (when the market is active), and the popularity g(c) is read
+  from that token (:class:`.tokens.Popularity`): what the round is and the market, never the access, the
+  histories or the person. Then the access counts of the active sources (``prior_network`` with the
+  network, ``prior_org`` with the org) are added to the ``[ROW]`` token, and every cell passes through an
+  MLP, q; each cell of q attends to the same column of the context (:func:`.tokens.column_readout`), never
+  to the other candidates: a.
+- **Score**: an MLP (3d -> d -> 1, GELU) of [mean a | mean a * q | u] (the means over the candidate's cells,
+  u the person) plus g(c). The only term of the candidate alone is g(c), one number per candidate; q
+  enters only with the readout. Unlike the AttentionMoE, the score is free to combine readout and person.
 
 Trained with a softmax over each event's training candidates (``candidates.train_sampler``), one example per
 chosen round, the event's other chosen rounds left out. The epoch
 count is chosen on the last ``early_stopping_quarters`` quarters of the training events (trained on the
 others), then the model is trained again on all of them for that many epochs: the validation set is
-never seen. Ablations drop the rows of a source (the market: its columns; the network: also
-``prior_network``; the org: also ``prior_org``). Runs on the GPU when there is one.
+never seen. Ablations drop the rows of a source (the market: its shares and their linear map, so g reads
+the ``[ROW]`` token alone; the network: also ``prior_network``; the org: also ``prior_org``). Runs on the GPU
+when there is one.
 """
 
 from __future__ import annotations
@@ -43,6 +48,7 @@ from pipeline.models.tokens import (
     Cells,
     History,
     MultiHead,
+    Popularity,
     RoundTokenizer,
     alone,
     chosen_pairs,
@@ -63,10 +69,10 @@ class _Net(nn.Module):
         self.cells = Cells(tok.cat_sizes, tok.edges, d, row_layers, heads, dropout)
         self.src = nn.Embedding(len(TOKEN_SOURCES), d)
         self.context = History(T, d, heads, layers, dropout, len(tok.edges["years_before"]) - 1)
-        self.market = nn.Linear(tok.n_market, d)
+        self.popularity = Popularity(tok.n_market, d, "market" in active)
         self.cand = nn.Sequential(nn.Linear(d, d), nn.GELU(), nn.Linear(d, d))
         self.read = MultiHead(d, heads, dropout)
-        self.out = nn.Sequential(nn.Linear(4 * d, d), nn.GELU(), nn.Linear(d, 1))
+        self.out = nn.Sequential(nn.Linear(3 * d, d), nn.GELU(), nn.Linear(d, 1))
 
     def forward(self, b):
         one = torch.ones(b["U_cat"].shape[0], 1, dtype=torch.bool, device=b["U_cat"].device)
@@ -78,14 +84,14 @@ class _Net(nn.Module):
         x, bias = self.context(h, years, b["H_mask"], self.cells.edges_years_before, extra=user)
         c, on = row_tokens(self.cells, b, "C_", b["C_mask"], self.categorical, self.numeric)
         on[..., 0] = True
-        row = c[:, :, 0] + self.market(b["C_mkt"])
+        row, g = self.popularity(c[:, :, 0], b["C_mkt"])  # g before the access counts
         for s in self.priors:
             row = row + self.cells.numeric_cell(f"prior_{s}", b[f"C_prior_{s}"])
         q = self.cand(torch.cat([row.unsqueeze(2), c[:, :, 1:]], 2))
         a = column_readout(self.read, q, x, bias)
         w = on.unsqueeze(-1).float()
         mean = lambda z: (z * w).sum(2) / w.sum(2)  # noqa: E731  over the candidate's cells
-        s = self.out(torch.cat([mean(a), mean(q), mean(a * q), user.expand(-1, q.shape[1], -1)], -1)).squeeze(-1)
+        s = self.out(torch.cat([mean(a), mean(a * q), user.expand(-1, q.shape[1], -1)], -1)).squeeze(-1) + g
         return s.masked_fill(~b["C_mask"], float("-inf"))
 
 

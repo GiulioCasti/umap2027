@@ -220,8 +220,11 @@ conteggi. Misure: [features.md](features.md), sezione B.3.
   quanti co-investitori abituali della persona e del fondo sono già nell'azienda candidata; colonne del mercato; la riga della
   persona con gli ingressi del gate dell'`AttentionMoE`. Diverso solo nell'architettura: le righe di
   persona, fondo e rete stanno in un contesto unico con l'etichetta della fonte, attenzione alternata
-  sulla colonna e sulla riga, lettura del candidato colonna per colonna e un punteggio libero, che può
-  usare il candidato da solo e la persona. Storie: `features.history`, come ogni modello; l'epoca si
+  sulla colonna e sulla riga, lettura del candidato colonna per colonna e un punteggio libero:
+  un MLP di [media della lettura a | media di a ⊙ q | persona], più la popolarità g(c) del candidato
+  (`tokens.Popularity`: un MLP sul token [ROW] del candidato con il mercato, letto prima dei conteggi
+  d'accesso, quindi senza accesso, storie né persona). Il candidato da solo entra solo in g(c), un numero
+  per candidato. Storie: `features.history`, come ogni modello; l'epoca si
   sceglie sugli ultimi trimestri
   dell'addestramento, mai sulla
   validazione; usa la GPU se c'è). Parametri,

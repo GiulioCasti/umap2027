@@ -144,6 +144,37 @@ def test_access_counts_go_with_their_source(d):
         assert not torch.allclose(changed[f"C_prior_{kept}"][on], s[on])
 
 
+def test_popularity_sees_only_the_round_and_the_market(d):
+    """g(c) is read before the access counts: it moves with the market, never with the access counts, the histories
+    or the person; without the market there is no market map. The combiner reads [mean a | mean a*q | u]."""
+    import torch
+
+    m = small()
+    m.fit(d[("W1", "train")], None)
+    t = m.tok.encode(next(d[("W1", "val")].batches()).for_scoring(), m.active, with_label=False)
+    b = m._batch(t, np.arange(len(t["C_mask"])))
+    changes = {
+        "access": dict(b, C_prior_network=b["C_prior_network"] + 2.0, C_prior_org=b["C_prior_org"] + 2.0),
+        "history": dict(b, H_num=b["H_num"] + 1.0),
+        "person": dict(b, U_num=b["U_num"] + 1.0),
+        "market": dict(b, C_mkt=b["C_mkt"] - 1.0),
+    }
+    got = []
+    hook = m.net.popularity.g.register_forward_hook(lambda mod, inp, out: got.append(out.squeeze(-1)))
+    m.net.eval()
+    with torch.no_grad():
+        for x in (b, *changes.values()):
+            m.net(x)
+    hook.remove()
+    on = b["C_mask"]
+    same = {k: torch.equal(g[on], got[0][on]) for k, g in zip(changes, got[1:], strict=True)}
+    assert same == {"access": True, "history": True, "person": True, "market": False}
+    assert m.net.out[0].in_features == 3 * m.d
+    no_market = small()
+    no_market.fit(d[("W1", "train")], None, ("person", "org", "network"))
+    assert no_market.net.popularity.market is None
+
+
 def test_one_example_per_chosen_round(d):
     """Training: each chosen round is a positive alone, the event's other chosen rounds are not candidates."""
     import torch

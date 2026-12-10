@@ -11,7 +11,8 @@ token and the cells of a row attend to each other through ``row_layers`` layers 
 learned ``[SUM]`` row before the rows and alternates, in each :class:`RowColumnBlock`, the attention on
 the **column** (each cell attends to the same column of the other rows, with a learned bias per head
 on the years before the cut added to the logits) and on the **row**. :func:`column_readout`: each
-candidate cell attends to the same column of a history, never to the other candidates.
+candidate cell attends to the same column of a history, never to the other candidates. :class:`Popularity`:
+the market added to the candidate's ``[ROW]`` token and the popularity g(c) read from it.
 
 :class:`RoundTokenizer` learns the vocabularies and bin edges on the training set only (rounds before
 the last training cut) and turns a :class:`ChoiceData` (one quarter) into arrays, one row per event:
@@ -212,6 +213,27 @@ def column_readout(attn: MultiHead, q: torch.Tensor, x: torch.Tensor, bias: torc
     R = x.shape[1]
     a = attn(q.transpose(1, 2).reshape(B * T, K, d), x.transpose(1, 2).reshape(B * T, R, d), _per_column(bias, T))
     return a.reshape(B, T, K, d).transpose(1, 2)
+
+
+class Popularity(nn.Module):
+    """The market on the candidate's ``[ROW]`` token and the popularity g(c) read from it.
+
+    With the market active, its shares m (``C_mkt``) pass through one linear map and are added to the ``[ROW]``
+    token; g(c) is an MLP (d -> d -> 1, GELU) of that token, one number per candidate. It is read before the
+    access counts are added, so it sees what the round is and the market, never the access, the histories
+    or the person."""
+
+    def __init__(self, n_market: int, d: int, market: bool):
+        super().__init__()
+        self.market = nn.Linear(n_market, d) if market else None
+        self.g = nn.Sequential(nn.Linear(d, d), nn.GELU(), nn.Linear(d, 1))
+
+    def forward(self, row: torch.Tensor, m: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """``row``: (B, K, d) the candidates' ``[ROW]`` tokens; ``m``: (B, K, n_market). The tokens with the market
+        (B, K, d) and g (B, K)."""
+        if self.market is not None:
+            row = row + self.market(m)
+        return row, self.g(row).squeeze(-1)
 
 
 def chosen_pairs(t: dict[str, Any]) -> tuple[np.ndarray, np.ndarray]:
