@@ -142,12 +142,16 @@ d è `d_model` (64); T = 10 è il numero di token di una riga (il [ROW] e le nov
   eventi in cui la sua fonte ha una storia. Evita il collasso, cioè che l'esperto favorito
   dall'inizializzazione si prenda tutte le responsabilità.
 - **Un esempio per scelta:** con più scelte nell'evento, ognuna è un positivo da solo contro i negativi;
-  le altre scelte dell'evento si tolgono dai candidati (né positivi né negativi).
+  le altre scelte dell'evento si tolgono dai candidati (né positivi né negativi). Ogni esempio pesa
+  1/n, così ogni evento pesa 1, come nella valutazione e in LightGBM. La miscela è **per scelta**:
+  ogni investimento può seguire una fonte diversa (log Σ_s w_s P_s(c) per ogni scelta c, non
+  log Σ_s w_s Π_c P_s(c) con una fonte per tutto l'evento), quindi w_s si legge come la quota delle
+  scelte che segue la fonte s.
 - **Insieme:** −log Σ_s w_s P_s(scelto) più il weight decay di AdamW. Niente loss di bilanciamento
   del gate: i pesi sono la risposta. Sui logit del gate il gradiente è w_s − r_es; quello di ogni
   esperto è pesato dalla sua responsabilità r_es; g riceve il gradiente di tutti gli esperti.
 - **Epoche** (come `Attention`): il numero di epoche congiunte (al massimo `max_epochs`) si sceglie
-  sugli ultimi `early_stopping_quarters` trimestri dell'addestramento, allenando sugli altri. Poi si
+  con l'NDCG@10 sugli ultimi `early_stopping_quarters` trimestri dell'addestramento, allenando sugli altri. Poi si
   riallena da capo su tutto l'addestramento per quel numero, riscaldamento compreso. La validazione
   non si vede mai.
 - **Candidati e calcolo:** quelli di `candidates.train_sampler`; una run per seme di `seeds.models`; GPU se c'è.

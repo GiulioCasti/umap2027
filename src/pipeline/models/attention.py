@@ -20,8 +20,8 @@ free: B - AttentionMoE is what keeping the sources apart costs.
   enters only with the readout. Unlike the AttentionMoE, the score is free to combine readout and person.
 
 Trained with a softmax over each event's training candidates (``candidates.train_sampler``), one example per
-chosen round, the event's other chosen rounds left out. The epoch
-count is chosen on the last ``early_stopping_quarters`` quarters of the training events (trained on the
+chosen round, the event's other chosen rounds left out, weighted 1/n so that every event weighs 1. The epoch
+count is chosen by NDCG@10 on the last ``early_stopping_quarters`` quarters of the training events (trained on the
 others), then the model is trained again on all of them for that many epochs: the validation set is
 never seen. Ablations drop the rows of a source (the market: its shares and their linear map, so g reads
 the ``[ROW]`` token alone; the network: also ``prior_network``; the org: also ``prior_org``). Runs on the GPU
@@ -54,6 +54,8 @@ from pipeline.models.tokens import (
     chosen_pairs,
     column_readout,
     eval_step,
+    event_weights,
+    ndcg_at_10,
     row_tokens,
 )
 
@@ -155,16 +157,16 @@ class AttentionRanker:
                 ]
             )
 
-    def _mrr(self, t: dict[str, Any], E: np.ndarray, P: np.ndarray) -> float:
-        """MRR of the examples (``E``, ``P``) of :func:`.tokens.chosen_pairs`, each chosen round alone."""
-        s = self._predict(t, E, P)
-        return float(np.mean(1 / (1 + (s > s[np.arange(len(P)), P][:, None]).sum(1))))
+    def _ndcg(self, t: dict[str, Any], events: np.ndarray) -> float:
+        """NDCG@10 of ``events``, all their chosen rounds among the candidates (:func:`.tokens.ndcg_at_10`)."""
+        return ndcg_at_10(self._predict(t, events), t["C_chosen"][events], t["C_mask"][events])
 
     def _train(self, t: dict[str, Any], idx: np.ndarray, epochs: int, check: np.ndarray | None = None) -> list[float]:
         """A new net trained for ``epochs`` on the examples ``idx`` (of :func:`.tokens.chosen_pairs`: one per
-        chosen round, the event's other chosen rounds left out); the MRR on the examples ``check`` after each
-        epoch."""
+        chosen round, the event's other chosen rounds left out, weighted 1/n so that every event weighs 1:
+        :func:`.tokens.event_weights`); the NDCG@10 of the events ``check`` after each epoch."""
         E, P = chosen_pairs(t)
+        w = event_weights(t, E)
         torch.manual_seed(self.seed)
         rng = np.random.default_rng(self.seed)
         self.net = _Net(self.tok, self.active, self.d, self.layers, self.row_layers, self.heads, self.dropout).to(
@@ -177,14 +179,16 @@ class AttentionRanker:
             total = 0.0
             for b in np.array_split(rng.permutation(idx), max(1, len(idx) // self.batch_size)):
                 y = torch.from_numpy(P[b]).to(self.device)
-                loss = nn.functional.cross_entropy(self.net(self._batch(t, E[b], P[b])), y)
+                wb = torch.from_numpy(w[b]).to(self.device)
+                ce = nn.functional.cross_entropy(self.net(self._batch(t, E[b], P[b])), y, reduction="none")
+                loss = (ce * wb).sum() / wb.sum()
                 opt.zero_grad()
                 loss.backward()
                 opt.step()
                 total += loss.item() * len(b)
             if check is not None and len(check):
-                curve.append(self._mrr(t, E[check], P[check]))
-            msg = f", MRR {curve[-1]:.4f}" if curve else ""
+                curve.append(self._ndcg(t, check))
+            msg = f", NDCG@10 {curve[-1]:.4f}" if curve else ""
             log.info("%s epoch %d: loss %.4f%s", self.name, epoch + 1, total / max(len(idx), 1), msg)
         return curve
 
@@ -206,7 +210,7 @@ class AttentionRanker:
         last = sorted(set(quarter))[-self.early_stopping_quarters :] if self.early_stopping_quarters else []
         inner = keep[np.isin(quarter, last)]
         if len(last) and len(inner) < len(keep):
-            curve = self._train(t, keep[~np.isin(keep, inner)], self.max_epochs, check=inner)
+            curve = self._train(t, keep[~np.isin(keep, inner)], self.max_epochs, check=np.unique(E[inner]))
             self.epochs = int(np.argmax(curve)) + 1
         else:
             self.epochs = self.max_epochs

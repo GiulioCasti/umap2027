@@ -204,8 +204,11 @@ conteggi. Misure: [features.md](features.md), sezione B.3.
 
 - **Interfaccia.** Un modello riceve `ChoiceData` (eventi, tabelle, storie, caratteristiche);
   `score` riceve solo `for_scoring()`, senza le scelte (`choices`) né le etichette, e non riceve la
-  data della scelta. Con più scelte nell'evento, l'addestramento usa un esempio per scelta: quella
-  scelta contro i negativi, le altre scelte dell'evento tolte (né positivi né negativi). Le tabelle restano intere per i modelli a grafo, che devono rispettare
+  data della scelta. Con più scelte nell'evento, l'addestramento dei transformer usa un esempio per scelta: quella
+  scelta contro i negativi, le altre scelte dell'evento tolte (né positivi né negativi), con peso
+  1/n, così ogni evento pesa 1 come nella valutazione (metriche per evento) e in LightGBM (un gruppo
+  per evento, tutte le scelte con etichetta 1). Il numero di epoche dei transformer si sceglie con
+  l'NDCG@10 sugli ultimi trimestri dell'addestramento, la stessa metrica della ricerca. Le tabelle restano intere per i modelli a grafo, che devono rispettare
   `date < cut` da sé.
 - **Modelli.** Il punteggio casuale (riferimento), LightGBM LambdaRank (il tetto
   tabellare: colonne di corrispondenza, caratteristiche della persona, il candidato da solo e i

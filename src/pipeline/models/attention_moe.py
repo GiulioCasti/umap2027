@@ -45,10 +45,10 @@ expert: it is the popularity g(c), the same in every expert and outside the gate
   keeps them all, each reading only its ``[SUM_s]``. ``w(x) = softmax(W x + b)``, starting uniform (W = 0).
 
 **Fit**: one example per chosen round, the event's other chosen rounds left out (neither positives nor
-negatives). ``warmup_epochs`` with each expert alone (its cross-entropy, g included, on the events where
+negatives), weighted 1/n so that every event weighs 1; the mixture is per chosen round. ``warmup_epochs`` with each expert alone (its cross-entropy, g included, on the events where
 its source has a history), so that the expert favoured by the initialisation does not take all the
 responsibilities; then everything together on ``-log sum_s w_s P_s(chosen)``. No load-balancing loss:
-the weights are the answer. The number of joint epochs is chosen on the last ``early_stopping_quarters``
+the weights are the answer. The number of joint epochs is chosen by NDCG@10 on the last ``early_stopping_quarters``
 quarters of the training events (trained on the others), then the model is trained again on all of them
 (warm-up included): the validation set is never seen. Runs on the GPU when there is one.
 
@@ -85,6 +85,8 @@ from pipeline.models.tokens import (
     chosen_pairs,
     column_readout,
     eval_step,
+    event_weights,
+    ndcg_at_10,
     row_tokens,
 )
 
@@ -299,25 +301,29 @@ class AttentionMoE:
             ]
         return np.concatenate(out) if out else np.zeros((0, t["C_mask"].shape[1]), np.float32)
 
-    def _mrr(self, t: dict[str, Any], E: np.ndarray, P: np.ndarray) -> float:
-        """MRR of the examples (``E``, ``P``) of :func:`.tokens.chosen_pairs`, each chosen round alone."""
-        s = self._apply(t, lambda net, b: net(b), E, P)
-        return float(np.mean(1 / (1 + (s > s[np.arange(len(P)), P][:, None]).sum(1))))
+    def _ndcg(self, t: dict[str, Any], events: np.ndarray) -> float:
+        """NDCG@10 of ``events``, all their chosen rounds among the candidates (:func:`.tokens.ndcg_at_10`)."""
+        s = self._apply(t, lambda net, b: net(b), events)
+        return ndcg_at_10(s, t["C_chosen"][events], t["C_mask"][events])
 
     # ------------------------------------------------------------------ training
 
-    def _loss(self, b: dict, y: torch.Tensor, warmup: bool) -> torch.Tensor:
+    def _loss(self, b: dict, y: torch.Tensor, w: torch.Tensor, warmup: bool) -> torch.Tensor:
+        """The loss of the examples ``y``, each weighted ``w`` (:func:`.tokens.event_weights`). The mixture is per
+        chosen round: each investment may follow a different source."""
         logp = self.net.experts(b)[torch.arange(len(y), device=y.device), y]  # (B, experts)
         if warmup:  # each expert alone, on the events where its source has a history
-            m = b["G_mask"]
-            return -(logp * m).sum(0).div(m.sum(0).clamp(min=1)).sum()
-        return -torch.logsumexp(self.net.log_weights(b) + logp, -1).mean()
+            m = b["G_mask"] * w[:, None]
+            return -(logp * m).sum(0).div(m.sum(0).clamp(min=1e-12)).sum()
+        return -(w * torch.logsumexp(self.net.log_weights(b) + logp, -1)).sum() / w.sum()
 
     def _train(self, t: dict[str, Any], idx: np.ndarray, epochs: int, check: np.ndarray | None = None) -> list[float]:
         """A new net: ``warmup_epochs`` of experts alone, then ``epochs`` joint ones on the examples ``idx`` (of
-        :func:`.tokens.chosen_pairs`: one per chosen round, the event's other chosen rounds left out); the MRR
-        on the examples ``check`` after each joint epoch."""
+        :func:`.tokens.chosen_pairs`: one per chosen round, the event's other chosen rounds left out, weighted 1/n
+        so that every event weighs 1: :func:`.tokens.event_weights`); the NDCG@10 of the events ``check`` after
+        each joint epoch."""
         E, P = chosen_pairs(t)
+        w = event_weights(t, E)
         torch.manual_seed(self.seed)
         rng = np.random.default_rng(self.seed)
         self.net = _Net(
@@ -331,14 +337,14 @@ class AttentionMoE:
             total = 0.0
             for b in np.array_split(rng.permutation(idx), max(1, len(idx) // self.batch_size)):
                 y = torch.from_numpy(P[b]).to(self.device)
-                loss = self._loss(self._batch(t, E[b], P[b]), y, warmup)
+                loss = self._loss(self._batch(t, E[b], P[b]), y, torch.from_numpy(w[b]).to(self.device), warmup)
                 opt.zero_grad()
                 loss.backward()
                 opt.step()
                 total += loss.item() * len(b)
             if not warmup and check is not None and len(check):
-                curve.append(self._mrr(t, E[check], P[check]))
-            msg = f", MRR {curve[-1]:.4f}" if curve and not warmup else ""
+                curve.append(self._ndcg(t, check))
+            msg = f", NDCG@10 {curve[-1]:.4f}" if curve and not warmup else ""
             phase = "warm-up" if warmup else "joint"
             log.info("%s epoch %d (%s): loss %.4f%s", self.name, epoch + 1, phase, total / max(len(idx), 1), msg)
         return curve
@@ -364,7 +370,7 @@ class AttentionMoE:
         last = sorted(set(quarter))[-self.early_stopping_quarters :] if self.early_stopping_quarters else []
         inner = keep[np.isin(quarter, last)]
         if len(last) and len(inner) < len(keep):
-            curve = self._train(t, keep[~np.isin(keep, inner)], self.max_epochs, check=inner)
+            curve = self._train(t, keep[~np.isin(keep, inner)], self.max_epochs, check=np.unique(E[inner]))
             self.epochs = int(np.argmax(curve)) + 1
         else:
             self.epochs = self.max_epochs

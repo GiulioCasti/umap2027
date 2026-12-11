@@ -242,6 +242,26 @@ def chosen_pairs(t: dict[str, Any]) -> tuple[np.ndarray, np.ndarray]:
     return np.nonzero(t["C_chosen"])
 
 
+def event_weights(t: dict[str, Any], E: np.ndarray) -> np.ndarray:
+    """1/n for each example (of :func:`chosen_pairs`) of an event with n chosen rounds: in the loss every event
+    weighs 1, as in the evaluation (metrics per event) and in LightGBM (one query group per event)."""
+    return (1.0 / t["C_chosen"].sum(1)[E]).astype(np.float32)
+
+
+def ndcg_at_10(s: np.ndarray, chosen: np.ndarray, mask: np.ndarray) -> float:
+    """Mean over the events of NDCG@10, as :func:`pipeline.evaluation.per_event`: ``s`` (events, K) the scores
+    with all the event's chosen rounds among the candidates, ``chosen`` and ``mask`` (events, K) the chosen
+    rounds and the candidates. A position is 1 + the candidates scoring higher, ties counting half."""
+    s = np.where(mask, s, -np.inf)
+    E, P = np.nonzero(chosen & mask)
+    own = s[E, P][:, None]
+    position = 1 + (s[E] > own).sum(1) + 0.5 * ((s[E] == own).sum(1) - 1)
+    dcg = np.bincount(E, np.where(position <= 10, 1 / np.log2(1 + position), 0.0), minlength=len(s))
+    n = (chosen & mask).sum(1).clip(max=10)
+    idcg = np.cumsum([0.0, *(1 / np.log2(1 + i) for i in range(1, 11))])[n]
+    return float(np.mean(dcg[n > 0] / idcg[n > 0]))
+
+
 def alone(b: dict[str, torch.Tensor], pos: torch.Tensor) -> dict[str, torch.Tensor]:
     """The batch ``b`` (one row per example) where the chosen round at ``pos`` is the only positive: the event's
     other chosen rounds are not candidates (neither positives nor negatives)."""

@@ -208,3 +208,19 @@ def test_one_example_per_chosen_round(d):
     assert b["C_mask"][0, ps[0]] and not b["C_mask"][0, ps[1:]].any()
     assert int(b["C_mask"][0].sum()) == int(t["C_mask"][e].sum()) - (len(ps) - 1)
     assert torch.equal(alone(b, torch.tensor([ps[0]]))["C_mask"], b["C_mask"])
+
+
+def test_event_weights_and_ndcg():
+    """Each event weighs 1 in the loss; NDCG@10 as :func:`pipeline.evaluation.per_event`."""
+    from pipeline.models.tokens import chosen_pairs, event_weights, ndcg_at_10
+
+    chosen = np.array([[True, True, False, False], [False, False, True, False]])
+    t = {"C_chosen": chosen}
+    E, _ = chosen_pairs(t)
+    w = event_weights(t, E)
+    assert np.allclose(np.bincount(E, w), 1.0)  # 1/2 + 1/2, then 1
+    mask = np.array([[True, True, True, True], [True, True, True, False]])
+    s = np.array([[0.9, 0.1, 0.5, 0.0], [0.3, 0.2, 0.1, 9.0]])  # the masked 9.0 is not a candidate
+    # event 0: positions 1 and 3, ideal 1 and 2; event 1: position 3, ideal 1
+    expected = ((1 + 1 / np.log2(4)) / (1 + 1 / np.log2(3)) + 1 / np.log2(4)) / 2
+    assert np.isclose(ndcg_at_10(s, chosen, mask), expected)
