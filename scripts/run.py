@@ -13,7 +13,7 @@
 The lists of runs are in experiments.py, the windows, the search window and method in the sweeps
 section of config/pipeline.yaml; every run once per seed of seeds.models. Every W&B run is one model
 run with one seed; results/ keeps the positions and summary.csv of the runs made on this machine. A
-search does not change the configuration: copy the best point (the highest MRR averaged over the
+search does not change the configuration: copy the best point (the highest NDCG@10 averaged over the
 seeds, printed at the end, from this machine's runs) into models.<family>.params.
 
 A variant is the configuration with --override key.sub=value (values read as YAML) or --override-file

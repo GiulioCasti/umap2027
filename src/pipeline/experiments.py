@@ -208,21 +208,21 @@ def execute(
     if log:
         log(pos, model, scored, extra)
     print(
-        f"{stage} {window} {name(run)} seed {seed}: MRR {rows[0]['MRR mean']:.4f} ({extra['seconds']:.0f} s)",
+        f"{stage} {window} {name(run)} seed {seed}: NDCG@10 {rows[0]['NDCG@10 mean']:.4f} ({extra['seconds']:.0f} s)",
         flush=True,
     )
     return rows
 
 
 def best(out: Path | str, family: str, stage: str = "search") -> dict[str, Any]:
-    """The settings of ``family`` with the highest MRR, averaged over the seeds, in ``<out>/<stage>/summary.csv``
+    """The settings of ``family`` with the highest NDCG@10, averaged over the seeds, in ``<out>/<stage>/summary.csv``
     (to copy into ``models.<family>.params``)."""
     s = pl.read_csv(Path(out) / stage / "summary.csv", infer_schema_length=None)
     top = (
         s.filter(pl.col("model").str.starts_with(family + " "))
         .group_by("settings", maintain_order=True)
-        .agg(pl.col("MRR mean").mean())
-        .sort("MRR mean", descending=True)
+        .agg(pl.col("NDCG@10 mean").mean())
+        .sort("NDCG@10 mean", descending=True)
         .row(0, named=True)
     )
     return json.loads(top["settings"])
@@ -244,12 +244,12 @@ def run_id(run: dict[str, Any]) -> str:
 def search_sweep(pipeline: dict[str, Any], family: str, variant: str) -> dict[str, Any]:
     """The W&B sweep of the hyperparameter search of ``family``: one parameter per entry of
     ``models.<family>.grid`` and the seed (``seeds.models``; with method ``grid``, every point once per seed),
-    method ``sweeps.search.method``, MRR on the validation to maximise."""
+    method ``sweeps.search.method``, NDCG@10 on the validation to maximise."""
     opts = pipeline["sweeps"]["search"]
     return {
         "name": f"{variant} search {family} {opts['window']}",
         "method": opts["method"],
-        "metric": {"name": "MRR mean", "goal": "maximize"},
+        "metric": {"name": "NDCG@10 mean", "goal": "maximize"},
         "parameters": {
             "kind": {"value": "search"},
             "model": {"value": family},
@@ -266,7 +266,7 @@ def experiment_sweep(pipeline: dict[str, Any], stage: str, variant: str) -> dict
     return {
         "name": f"{variant} experiments {stage}",
         "method": "grid",
-        "metric": {"name": "MRR mean", "goal": "maximize"},
+        "metric": {"name": "NDCG@10 mean", "goal": "maximize"},
         "parameters": {
             "kind": {"value": "experiments"},
             "config_hash": {"value": config_hash(pipeline)},

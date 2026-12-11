@@ -115,7 +115,7 @@ def test_best_averages_the_seeds(tmp_path):
         {
             "model": [f"LightGBM a={x}" for x in a],
             "seed": seed,
-            "MRR mean": mrr,
+            "NDCG@10 mean": mrr,
             "settings": [json.dumps({"a": x}) for x in a],
         }
     ).write_csv(tmp_path / "search" / "summary.csv")

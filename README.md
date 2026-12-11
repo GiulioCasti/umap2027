@@ -123,7 +123,7 @@ uv run python scripts/run.py search --model AttentionMoE          # ricerca: all
 uv run python scripts/run.py experiments --stage test          # solo quando la configurazione è decisa
 ```
 
-La ricerca non cambia la configurazione: il punto migliore (l'MRR medio sui semi più alto,
+La ricerca non cambia la configurazione: il punto migliore (l'NDCG@10 medio sui semi più alto,
 stampato alla fine) si copia a mano in `models.<famiglia>.params`, e gli esperimenti usano quello.
 
 **Varianti.** Ogni impostazione si cambia senza toccare il file, con `--override` (valori letti
