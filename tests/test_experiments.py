@@ -35,21 +35,24 @@ def test_models_come_from_the_configuration():
     assert X.make_model("random", {}, RANDOM_PIPELINE).name == "random"
     r0, r1 = (X.make_model("random", {}, RANDOM_PIPELINE, seed=k).rng.random() for k in (0, 1))
     assert r0 != r1  # the random score changes with the seed
-    assert X.grid("LightGBM", RANDOM_PIPELINE) == [
-        {"n_estimators": 5, "num_leaves": 7},
-        {"n_estimators": 10, "num_leaves": 7},
-    ]
+    space = {
+        "a": {"values": [1, 2]},
+        "b": {"distribution": "int_uniform", "min": 3, "max": 5},
+        "c": {"distribution": "log_uniform_values", "min": 0.01, "max": 0.1},
+        "d": {"distribution": "uniform", "min": 0.0, "max": 1.0},
+    }
+    points = X.draw(space, 50, seed=0)
+    assert points == X.draw(space, 50, seed=0) and points != X.draw(space, 50, seed=1)
+    assert all(p["a"] in (1, 2) and 0.01 <= p["c"] <= 0.1 and 0 <= p["d"] <= 1 for p in points)
+    assert {p["b"] for p in points} == {3, 4, 5}  # int_uniform includes both ends
     assert X.run_name("AttentionMoE", {"lr": 0.0005}) == "AttentionMoE lr=0.0005"
 
 
 def test_the_lists_of_runs():
     search = X.search_runs(RANDOM_PIPELINE, "LightGBM")
-    assert [(r["stage"], r["window"], X.name(r), r["seed"]) for r in search] == [
-        ("search", "W1", "LightGBM n_estimators=5 num_leaves=7", 0),
-        ("search", "W1", "LightGBM n_estimators=10 num_leaves=7", 0),
-        ("search", "W1", "LightGBM n_estimators=5 num_leaves=7", 1),
-        ("search", "W1", "LightGBM n_estimators=10 num_leaves=7", 1),
-    ]
+    assert len(search) == 3  # sweeps.search.runs
+    assert {(r["stage"], r["window"], r["seed"]) for r in search} == {("search", "W1", 7)}  # seeds.search only
+    assert all(set(r["settings"]) == set(RANDOM_PIPELINE["models"]["LightGBM"]["space"]) for r in search)
     exp = X.experiment_runs(RANDOM_PIPELINE, "val")
     names = [X.name(r) for r in exp]
     assert names[:3] == ["random", "LightGBM", "LightGBM without person"] and "AttentionMoE without market" in names
@@ -78,17 +81,17 @@ def test_every_model_runs_once_per_seed():
     models = {X.name(r) for r in exp}
     assert len(models) == 1 + 3 * 5 and len(exp) == len(models) * len(seeds)  # random + 3 families x 5 ablations
     assert sorted((X.name(r), r["seed"]) for r in exp) == sorted((m, k) for m in models for k in seeds)
-    search = X.search_runs(RANDOM_PIPELINE, "LightGBM")
-    assert len(search) == len(X.grid("LightGBM", RANDOM_PIPELINE)) * len(seeds)
+    assert {r["seed"] for r in X.search_runs(RANDOM_PIPELINE, "LightGBM")} == {7}  # not one of seeds.models
     quick = apply_override(RANDOM_PIPELINE, parse_override(["seeds.models=[0]"]))
     assert len(X.experiment_runs(quick)) == len(models)
 
 
 def test_execute_saves_positions_and_summary(d, tmp_path):
     got = []
-    for r in [X.search_runs(RANDOM_PIPELINE, "LightGBM")[0], *X.experiment_runs(RANDOM_PIPELINE)[:3]]:
+    point = X.search_runs(RANDOM_PIPELINE, "LightGBM")[0]
+    for r in [point, *X.experiment_runs(RANDOM_PIPELINE)[:3]]:
         X.execute(r, d, RANDOM_PIPELINE, tmp_path, log=lambda pos, m, data, extra: got.append((pos.height, extra)))
-    assert (tmp_path / "search" / "W1" / "LightGBM_n_estimators=5_num_leaves=7_seed=0" / "positions.parquet").exists()
+    assert (tmp_path / "search" / "W1" / X.folder(X.name(point), 7) / "positions.parquet").exists()
     assert (tmp_path / "val" / "W1" / "LightGBM_without_person_seed=0" / "config.yaml").exists()
     s = pl.read_csv(tmp_path / "val" / "summary.csv")
     assert s["model"].to_list() == ["random", "LightGBM", "LightGBM without person"] and s["seed"].to_list() == [0] * 3
@@ -97,7 +100,7 @@ def test_execute_saves_positions_and_summary(d, tmp_path):
     assert s["evaluation"].to_list() == ["9 candidates"]  # the search is scored like every run (eval_sampler)
     X.execute(X.experiment_runs(RANDOM_PIPELINE)[0], d, RANDOM_PIPELINE, tmp_path)  # rerun: replaced, not doubled
     assert pl.read_csv(tmp_path / "val" / "summary.csv").height == 3
-    assert X.best(tmp_path, "LightGBM") == {"n_estimators": 5, "num_leaves": 7}
+    assert X.best(tmp_path, "LightGBM") == point["settings"]
     second = next(r for r in X.experiment_runs(RANDOM_PIPELINE) if r["model"] == "random" and r["seed"] == 1)
     X.execute(second, d, RANDOM_PIPELINE, tmp_path)  # another seed: a row of its own
     assert pl.read_csv(tmp_path / "val" / "summary.csv").height == 4
@@ -140,13 +143,18 @@ def test_sweeps_hand_back_the_runs():
     assert search["parameters"]["n_estimators"] == {"values": [5, 10]} and search["parameters"]["window"] == {
         "value": "W1"
     }
-    assert search["parameters"]["seed"] == {"values": [0, 1]}  # grid x seeds
-    point = {k: v["value"] for k, v in search["parameters"].items() if "value" in v} | {
+    assert search["method"] == "bayes" and search["run_cap"] == 3 and "seed" not in search["parameters"]
+    settings = {
         "n_estimators": 10,
         "num_leaves": 7,
-        "seed": 1,
+        "learning_rate": 0.1,
+        "min_data_in_leaf": 1,
+        "objective": "rank_xendcg",
     }
-    assert X.run_from_sweep(point, RANDOM_PIPELINE) == X.search_runs(RANDOM_PIPELINE, "LightGBM")[3]
+    point = {k: v["value"] for k, v in search["parameters"].items() if "value" in v} | settings
+    assert X.run_from_sweep(point, RANDOM_PIPELINE) == {
+        "stage": "search", "window": "W1", "model": "LightGBM", "settings": settings, "without": "none", "seed": 7,
+    }  # fmt: skip
     other = apply_override(RANDOM_PIPELINE, {"seeds": {"models": [9]}})
     with pytest.raises(ValueError, match="another configuration"):
         X.run_from_sweep(point, other)

@@ -4,17 +4,19 @@
     uv run python scripts/run.py experiments                    # W&B sweep: random, LightGBM, AttentionMoE, Attention with their
                                                                 #   params, every window, ablations -> results/val/
     uv run python scripts/run.py experiments --stage test       # the same on the test (closed configuration only)
-    uv run python scripts/run.py search --model LightGBM        # W&B sweep: hyperparameter search on one window
+    uv run python scripts/run.py search --model LightGBM        # W&B sweep: Bayesian hyperparameter search on one window
     uv run python scripts/run.py experiments --sweep-id ID      # another machine joins the same sweep
     uv run python scripts/run.py experiments --no-wandb         # the same runs, locally, one after the other
     uv run python scripts/run.py experiments --override "sweeps.experiments.models=[AttentionMoE]"   # one model only
     uv run python scripts/run.py experiments --override "seeds.models=[0]"   # one seed only (quick)
 
 The lists of runs are in experiments.py, the windows, the search window and method in the sweeps
-section of config/pipeline.yaml; every run once per seed of seeds.models. Every W&B run is one model
-run with one seed; results/ keeps the positions and summary.csv of the runs made on this machine. A
-search does not change the configuration: copy the best point (the highest NDCG@10 averaged over the
-seeds, printed at the end, from this machine's runs) into models.<family>.params.
+section of config/pipeline.yaml; every experiment once per seed of seeds.models, every point of a search
+once with the seed seeds.search (a Bayesian W&B sweep over models.<family>.space, at most
+sweeps.search.runs points; drawn at random with --no-wandb). Every W&B run is one model run with one seed;
+results/ keeps the positions and summary.csv of the runs made on this machine. A search does not change
+the configuration: copy the best point (the highest NDCG@10, printed at the end, from this machine's
+runs) into models.<family>.params.
 
 A variant is the configuration with --override key.sub=value (values read as YAML) or --override-file
 file.yaml; its results go to its own --out and its sweeps are named after --variant (default: the
@@ -61,7 +63,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument(
         "--model",
         choices=("LightGBM", "AttentionMoE", "Attention"),
-        help="search: the family whose grid is searched",
+        help="search: the family whose space is searched",
     )
     ap.add_argument("--stage", choices=("val", "test"), default="val", help="experiments: val (default) or test")
     ap.add_argument("--sweep-id", help="join this W&B sweep instead of creating one (another machine)")

@@ -39,12 +39,13 @@ class LambdaRank:
         learning_rate: float = 0.05,
         num_leaves: int = 31,
         min_data_in_leaf: int = 50,
+        objective: str = "lambdarank",
         seed: int = 0,
         name: str = "LightGBM",
     ):
         self.n_estimators, self.name = n_estimators, name
         self.params = {
-            "objective": "lambdarank",
+            "objective": objective,
             "learning_rate": learning_rate,
             "num_leaves": num_leaves,
             "min_data_in_leaf": min_data_in_leaf,

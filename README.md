@@ -102,7 +102,7 @@ anche su un server.
 |---|---|---|---|
 | CSV → tabelle comuni | `01_dati.ipynb` (fino alla fine, salva le tabelle) | `scripts/run.py tables` | ~10 s, 2 GB |
 | esperimenti sulla validazione: casuale, LightGBM, AttentionMoE, Attention con le impostazioni scelte, W1 e W2, senza le fonti di `sweeps.experiments.ablations`, una alla volta; ogni modello una volta per seme di `seeds.models` | `02_modelli.ipynb`, sezioni 1–3 (senza ablazioni, un seme) | `scripts/run.py experiments` | ~20 min per seme, ~2 h con le ablazioni; qualche GB |
-| ricerca degli iperparametri, solo sulla validazione di W1, su tutti i candidati, ogni punto con ogni seme | — | `scripts/run.py search --model LightGBM` (o `AttentionMoE`, `Attention`) | ~1 h LightGBM per seme; i neurali sul server con la GPU |
+| ricerca degli iperparametri bayesiana, solo sulla validazione di W1, su tutti i candidati, ogni punto con il seme `seeds.search` | — | `scripts/run.py search --model LightGBM` (o `AttentionMoE`, `Attention`) | ~1 h LightGBM per seme; i neurali sul server con la GPU |
 | test, a configurazione chiusa | `02_modelli.ipynb`, sezione 4 (`ESEGUI_TEST`) | `scripts/run.py experiments --stage test` | |
 
 Esperimenti e ricerca sono **sweep di Weights & Biases**: la lista delle run sta in
@@ -123,7 +123,7 @@ uv run python scripts/run.py search --model AttentionMoE          # ricerca: all
 uv run python scripts/run.py experiments --stage test          # solo quando la configurazione è decisa
 ```
 
-La ricerca non cambia la configurazione: il punto migliore (l'NDCG@10 medio sui semi più alto,
+La ricerca non cambia la configurazione: il punto migliore (l'NDCG@10 più alto,
 stampato alla fine) si copia a mano in `models.<famiglia>.params`, e gli esperimenti usano quello.
 
 **Varianti.** Ogni impostazione si cambia senza toccare il file, con `--override` (valori letti
@@ -162,14 +162,15 @@ evento restano solo in `results/`, che rimane il riferimento: i confronti appaia
 governano gli esperimenti:
 
 - `models`: per ogni modello le impostazioni scelte (`params`, usate da esperimenti e notebook) e i
-  valori della ricerca degli iperparametri (`grid`);
-- `sweeps`: la finestra e il metodo della ricerca (`grid`, `random`, `bayes`), le finestre degli
+  lo spazio della ricerca degli iperparametri (`space`, nella forma dei parametri di W&B: valori o
+  distribuzioni);
+- `sweeps`: la finestra, il metodo (`bayes`) e il numero di punti per famiglia della ricerca, le finestre degli
   esperimenti e se fare le ablazioni;
 - `evaluation`: le repliche del bootstrap;
 - `seeds`: un seme per i candidati (stesso campione per tutti i modelli), la lista dei semi dei
   modelli (`[0, 1, 2, 3, 4]`: ogni modello, il casuale compreso, gira una volta per seme, gli stessi
   per tutti; le metriche si calcolano per evento e seme e si mediano sui semi per evento prima del
-  bootstrap), uno per il bootstrap.
+  bootstrap), uno per il bootstrap, uno per la ricerca (`search`, diverso da quelli della valutazione).
 
 Le sezioni che costruiscono le tabelle comuni sono marcate `[key]`: cambiarle ricostruisce le
 tabelle (pochi secondi).
@@ -182,7 +183,7 @@ results/
 │   ├── summary.csv          # una riga per (finestra, modello, seme): HR@k, NDCG@10, MRR, AUC con errore standard
 │   └── W1/<run>_seed=<seme>/, W2/...  # positions.parquet (punteggio e posizione di ogni round scelto) + config.yaml;
 │                            #   <run> = random, LightGBM, AttentionMoE, LightGBM_without_org, ...
-├── search/                  # stessa forma: un punto della griglia e un seme per run, su W1
+├── search/                  # stessa forma: un punto della ricerca per run (seme seeds.search), su W1
 ├── test/                    # stessa forma
 └── variants/<nome>/         # le varianti, ciascuna con la sua val/ (e search/, test/)
 ```

@@ -270,7 +270,13 @@ def _random_pipeline() -> dict:
             "models": {
                 "LightGBM": {
                     "params": {"n_estimators": 10, "num_leaves": 7, "min_data_in_leaf": 1},
-                    "grid": {"n_estimators": [5, 10], "num_leaves": [7]},
+                    "space": {
+                        "n_estimators": {"values": [5, 10]},
+                        "num_leaves": {"values": [7]},
+                        "learning_rate": {"values": [0.1]},
+                        "min_data_in_leaf": {"values": [1]},
+                        "objective": {"values": ["lambdarank", "rank_xendcg"]},
+                    },
                 },
                 "AttentionMoE": {
                     "params": {
@@ -281,7 +287,13 @@ def _random_pipeline() -> dict:
                         "warmup_epochs": 1,
                         "batch_size": 8,
                     },
-                    "grid": {"layers": [1]},
+                    "space": {
+                        "d_model": {"values": [8]},
+                        "layers": {"values": [1]},
+                        "lr": {"values": [0.001]},
+                        "dropout": {"values": [0.1]},
+                        "weight_decay": {"values": [0.0001]},
+                    },
                 },
                 "Attention": {
                     "params": {
@@ -291,14 +303,27 @@ def _random_pipeline() -> dict:
                         "max_epochs": 2,
                         "batch_size": 8,
                     },
-                    "grid": {"layers": [1]},
+                    "space": {
+                        "d_model": {"values": [8]},
+                        "layers": {"values": [1]},
+                        "lr": {"values": [0.001]},
+                        "dropout": {"values": [0.1]},
+                        "weight_decay": {"values": [0.0001]},
+                    },
                 },
             },
             "sweeps": {
-                "search": {"window": "W1", "method": "grid"},
+                "search": {
+                    "window": "W1",
+                    "method": "bayes",
+                    "runs": {"LightGBM": 3, "AttentionMoE": 1, "Attention": 1},
+                },
                 "experiments": {"windows": ["W1"], "ablations": ["person", "org", "network", "market"]},
             },
-            "seeds": {"models": [0, 1]},  # two seeds: every list of runs and metric with more than one, fast
+            "seeds": {
+                "models": [0, 1],
+                "search": 7,
+            },  # two seeds: every list of runs and metric with more than one, fast
         },
     )
 

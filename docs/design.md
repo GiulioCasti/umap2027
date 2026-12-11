@@ -263,8 +263,11 @@ conteggi. Misure: [features.md](features.md), sezione B.3.
   seme solo: `--override "seeds.models=[0]"`; `notebooks/02_modelli` mostra il primo seme.
 - **Validazione e test.** Ogni scelta si fa sulla validazione (`evaluation.validate`); il test
   (`evaluation.run`) solo a configurazione chiusa. Gli iperparametri si cercano solo sulla
-  validazione di W1 (`scripts/run.py search`, sweep W&B: ogni punto della griglia con ogni seme) e
-  il punto con l'NDCG@10 medio sui semi più alto (la metrica principale, D3) va in `models.<famiglia>.params`; gli esperimenti
+  validazione di W1 (`scripts/run.py search`, sweep W&B bayesiano sullo spazio `models.<famiglia>.space`,
+  al più `sweeps.search.runs` punti per famiglia; ogni punto una volta con il seme fisso
+  `seeds.search`, diverso dai semi della valutazione, così il punto scelto non è adattato ai semi su
+  cui poi si misura; senza W&B i punti si estraggono a caso dallo spazio) e
+  il punto con l'NDCG@10 più alto (la metrica principale, D3) va in `models.<famiglia>.params`; gli esperimenti
   (`scripts/run.py experiments`, sweep W&B) usano quelle impostazioni su tutte le finestre, con
   le ablazioni di `sweeps.experiments.ablations` (`active_sources`: senza una di quelle fonti alla
   volta). La RQ3 gira sulle finestre `R2020`, `R2021`, `R2023` con LightGBM e AttentionMoE, completi,

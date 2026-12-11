@@ -5,8 +5,11 @@ A **run** is one model fitted and scored once: ``stage``, ``window``, ``model`` 
 source) and the ``seed``. Every model runs once per seed of ``seeds.models``, the same seeds for every model.
 Two lists, from the ``sweeps`` section of the configuration:
 
-- :func:`search_runs` (stage ``search``): the hyperparameter search of one family, every
-  combination of ``models.<family>.grid``, on the validation of ``sweeps.search.window`` only.
+- :func:`search_runs` (stage ``search``): the hyperparameter search of one family over
+  ``models.<family>.space`` (a W&B parameter space), ``sweeps.search.runs[<family>]`` points, each once
+  with the fixed seed ``seeds.search`` (not one of the evaluation seeds), on the validation of
+  ``sweeps.search.window`` only. On W&B the points come from ``sweeps.search.method`` (bayes); without
+  W&B they are drawn at random from the space (:func:`draw`).
 - :func:`experiment_runs` (stage ``val`` or ``test``): the models of ``sweeps.experiments.models`` (the
   random score, LightGBM, the mixture of transformer experts ``AttentionMoE``, the transformer
   ``Attention``) with ``models.<family>.params`` (the chosen settings: after a search, copy the best point
@@ -26,13 +29,13 @@ any number of machines on the same sweep) or locally, one after the other.
 from __future__ import annotations
 
 import hashlib
-import itertools
 import json
 import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import polars as pl
 
 from pipeline import evaluation as V
@@ -42,7 +45,7 @@ from pipeline.models.base import ChoiceData
 from pipeline.models.baselines import RandomRanker
 from pipeline.models.lgbm import LambdaRank
 
-#: The families with settings to choose (``models.<family>.grid``).
+#: The families with settings to choose (``models.<family>.space``).
 FAMILIES = ("LightGBM", "AttentionMoE", "Attention")
 
 
@@ -54,7 +57,7 @@ def references(pipeline: dict[str, Any], seed: int | None = None) -> dict[str, C
 
 def make_model(family: str, settings: dict[str, Any], pipeline: dict[str, Any], seed: int | None = None) -> Any:
     """``random``, or LightGBM / AttentionMoE / Attention with ``models.<family>.params`` updated by ``settings`` (a
-    grid point), with ``seed`` (None = the first of ``seeds.models``)."""
+    point of the search), with ``seed`` (None = the first of ``seeds.models``)."""
     seed = pipeline["seeds"]["models"][0] if seed is None else seed
     if family == "random":
         return references(pipeline, seed)["random"]()
@@ -68,10 +71,33 @@ def make_model(family: str, settings: dict[str, Any], pipeline: dict[str, Any], 
     raise ValueError(f"unknown model family {family}")
 
 
-def grid(family: str, pipeline: dict[str, Any]) -> list[dict[str, Any]]:
-    """Every combination of ``models.<family>.grid``."""
-    g = pipeline["models"][family]["grid"]
-    return [dict(zip(g, values, strict=True)) for values in itertools.product(*g.values())]
+def space(family: str, pipeline: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """``models.<family>.space``, an entry with ``values`` reduced to them (an override with ``values`` of an
+    entry with a distribution keeps both keys: the values win)."""
+    return {
+        k: {"values": list(v["values"])} if "values" in v else dict(v)
+        for k, v in pipeline["models"][family]["space"].items()
+    }
+
+
+def draw(space: dict[str, dict[str, Any]], n: int, seed: int) -> list[dict[str, Any]]:
+    """``n`` points drawn at random from a W&B parameter space (``values``, or ``distribution`` ``int_uniform``,
+    ``uniform``, ``log_uniform_values`` between ``min`` and ``max``): the search without W&B."""
+    rng = np.random.default_rng(seed)
+
+    def one(spec: dict[str, Any]) -> Any:
+        if "values" in spec:
+            return spec["values"][int(rng.integers(len(spec["values"])))]
+        lo, hi = spec["min"], spec["max"]
+        if spec["distribution"] == "int_uniform":
+            return int(rng.integers(lo, hi + 1))
+        if spec["distribution"] == "uniform":
+            return float(rng.uniform(lo, hi))
+        if spec["distribution"] == "log_uniform_values":
+            return float(np.exp(rng.uniform(np.log(lo), np.log(hi))))
+        raise ValueError(f"draw: unknown distribution {spec['distribution']}")
+
+    return [{k: one(v) for k, v in space.items()} for _ in range(n)]
 
 
 def run_name(family: str, settings: dict[str, Any]) -> str:
@@ -115,11 +141,12 @@ def load_positions(out: Path | str, stage: str, window: str, model: str) -> pl.D
 
 
 def search_runs(pipeline: dict[str, Any], family: str) -> list[dict[str, Any]]:
-    """Every point of ``models.<family>.grid`` on the validation of ``sweeps.search.window``, once per seed."""
-    window = pipeline["sweeps"]["search"]["window"]
-    return [
-        _run("search", window, family, s, seed=k) for k in pipeline["seeds"]["models"] for s in grid(family, pipeline)
-    ]
+    """``sweeps.search.runs[family]`` points drawn from ``models.<family>.space`` (:func:`draw`, seed
+    ``seeds.search``) on the validation of ``sweeps.search.window``, each with the seed ``seeds.search``: the
+    search without W&B."""
+    opts, seed = pipeline["sweeps"]["search"], pipeline["seeds"]["search"]
+    points = draw(space(family, pipeline), opts["runs"][family], seed)
+    return [_run("search", opts["window"], family, s, seed=seed) for s in points]
 
 
 def experiment_runs(pipeline: dict[str, Any], stage: str = "val") -> list[dict[str, Any]]:
@@ -242,21 +269,22 @@ def run_id(run: dict[str, Any]) -> str:
 
 
 def search_sweep(pipeline: dict[str, Any], family: str, variant: str) -> dict[str, Any]:
-    """The W&B sweep of the hyperparameter search of ``family``: one parameter per entry of
-    ``models.<family>.grid`` and the seed (``seeds.models``; with method ``grid``, every point once per seed),
-    method ``sweeps.search.method``, NDCG@10 on the validation to maximise."""
+    """The W&B sweep of the hyperparameter search of ``family``: the space ``models.<family>.space``, method
+    ``sweeps.search.method``, at most ``sweeps.search.runs[family]`` runs over every agent, NDCG@10 on the
+    validation to maximise; every run with the seed ``seeds.search`` (not a parameter: a Bayesian search would
+    tune it)."""
     opts = pipeline["sweeps"]["search"]
     return {
         "name": f"{variant} search {family} {opts['window']}",
         "method": opts["method"],
         "metric": {"name": "NDCG@10 mean", "goal": "maximize"},
+        "run_cap": opts["runs"][family],
         "parameters": {
             "kind": {"value": "search"},
             "model": {"value": family},
             "window": {"value": opts["window"]},
             "config_hash": {"value": config_hash(pipeline)},
-            "seed": {"values": list(pipeline["seeds"]["models"])},
-            **{k: {"values": list(v)} for k, v in pipeline["models"][family]["grid"].items()},
+            **space(family, pipeline),
         },
     }
 
@@ -283,7 +311,7 @@ def run_from_sweep(config: dict[str, Any], pipeline: dict[str, Any]) -> dict[str
     if config["config_hash"] != config_hash(pipeline):
         raise ValueError("this sweep was created with another configuration: same code and config.yaml needed")
     if config["kind"] == "search":
-        settings = {k: config[k] for k in pipeline["models"][config["model"]]["grid"]}
-        return _run("search", config["window"], config["model"], settings, seed=config["seed"])
+        settings = {k: config[k] for k in pipeline["models"][config["model"]]["space"]}
+        return _run("search", config["window"], config["model"], settings, seed=pipeline["seeds"]["search"])
     stage, window, model, without, seed = config["run"].split("|")
     return _run(stage, window, model, without=without, seed=int(seed))

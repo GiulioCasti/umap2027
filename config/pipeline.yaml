@@ -142,10 +142,19 @@ sources: [person, org, network, market]   # active sources (ablations drop one a
 models:
   # The models of the experiments (src/pipeline/experiments.py, scripts/run.py, notebook 02_modelli).
   # params = the settings every experiment uses: the chosen ones (after a search, copy the best point
-  # here); grid = the values the hyperparameter search tries (scripts/run.py search).
+  # here); space = where the hyperparameter search looks (scripts/run.py search), a W&B parameter space:
+  # values, or a distribution (int_uniform, uniform, log_uniform_values) between min and max.
   LightGBM:
-    params: {n_estimators: 500, num_leaves: 15, learning_rate: 0.05, min_data_in_leaf: 50}
-    grid: {n_estimators: [50, 100, 200, 500, 1000], num_leaves: [15, 31, 63]}
+    params: {n_estimators: 500, num_leaves: 15, learning_rate: 0.05, min_data_in_leaf: 50, objective: lambdarank}
+    # objective: lambdarank (pairs chosen-negative weighted by NDCG) or rank_xendcg (a cross-entropy over the
+    # list, the closest to the transformers' softmax): searched, so that the gap with the transformers does not
+    # come from the loss.
+    space:
+      n_estimators: {distribution: int_uniform, min: 100, max: 2000}
+      num_leaves: {distribution: int_uniform, min: 7, max: 127}
+      learning_rate: {distribution: log_uniform_values, min: 0.01, max: 0.2}
+      min_data_in_leaf: {distribution: int_uniform, min: 20, max: 500}
+      objective: {values: [lambdarank, rank_xendcg]}
   AttentionMoE:
     # A mixture of experts: one transformer expert per source with a history (person, org, network) over its
     # own rounds and the person row, the market in the candidate's popularity g shared by every expert, and a
@@ -170,9 +179,15 @@ models:
       warmup_epochs: 2
       early_stopping_quarters: 4
       ple_bins: 8
-    # The same grid for the two transformers (same inputs and pieces): width, blocks, learning rate;
-    # dropout fixed at 0.1, the epoch count chosen by early stopping.
-    grid: {d_model: [64, 128], layers: [1, 2], lr: [0.0005, 0.001]}
+    # The same space for the two transformers (same inputs and pieces): width, blocks, learning rate,
+    # dropout, weight decay; the epoch count chosen by early stopping.
+    space: {
+      d_model: {values: [64, 128]},
+      layers: {values: [1, 2, 3]},
+      lr: {distribution: log_uniform_values, min: 0.0001, max: 0.003},
+      dropout: {distribution: uniform, min: 0.0, max: 0.3},
+      weight_decay: {distribution: log_uniform_values, min: 0.00001, max: 0.01},
+    }
   Attention:
     # One transformer over the rounds of person, org and network together (src/pipeline/models/attention.py):
     # the same inputs and pieces as the AttentionMoE (cells, attention on the column and on the row, time
@@ -191,13 +206,23 @@ models:
       max_epochs: 8
       early_stopping_quarters: 4
       ple_bins: 8
-    grid: {d_model: [64, 128], layers: [1, 2], lr: [0.0005, 0.001]}   # the same as AttentionMoE
+    space: {
+      d_model: {values: [64, 128]},
+      layers: {values: [1, 2, 3]},
+      lr: {distribution: log_uniform_values, min: 0.0001, max: 0.003},
+      dropout: {distribution: uniform, min: 0.0, max: 0.3},
+      weight_decay: {distribution: log_uniform_values, min: 0.00001, max: 0.01},
+    }   # the same as AttentionMoE
 
 sweeps:
-  # Hyperparameter search (scripts/run.py search --model LightGBM|AttentionMoE|Attention): models.<family>.grid
-  # on the validation of one window only, on all its candidates like every run; W&B picks the points
-  # (method: grid, random or bayes).
-  search: {window: W1, method: grid}
+  # Hyperparameter search (scripts/run.py search --model LightGBM|AttentionMoE|Attention): models.<family>.space
+  # on the validation of one window only, on all its candidates like every run, NDCG@10 to maximise. W&B picks
+  # the points (method bayes: each point from the results so far), at most runs[<family>] over every agent; each
+  # point once, with the seed seeds.search. Without W&B (--no-wandb) the points are drawn at random.
+  search:
+    window: W1
+    method: bayes
+    runs: {LightGBM: 30, AttentionMoE: 20, Attention: 20}
   # Experiments (scripts/run.py experiments [--stage test]): these models (random and the families of
   # experiments.FAMILIES) with their params, on these windows; with ablations, the models also without
   # one source at a time. One model only: --override "sweeps.experiments.models=[AttentionMoE]".
@@ -225,3 +250,6 @@ seeds:
   # person. A quick run: --override "seeds.models=[0]".
   models: [0, 1, 2, 3, 4]
   bootstrap: 0     # bootstrap of the metrics and of the paired comparisons
+  # The hyperparameter search: every point once with this seed, not one of seeds.models, so that the chosen
+  # point is not tuned to the seeds it is then evaluated with (and the random draw of the points without W&B).
+  search: 100
