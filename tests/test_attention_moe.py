@@ -202,3 +202,17 @@ def test_candidates_do_not_look_at_each_other(d, fitted):
     gap = lambda s: s[:, 1:] - s[:, 1:2]  # noqa: E731
     assert torch.allclose(gap(a)[on], gap(z)[on], atol=1e-4)
     assert not torch.allclose(a[:, 0], z[:, 0], atol=1e-4)
+
+
+def test_gate_one_hot_has_no_null_category(d):
+    """A null role (an angel, no org) is all zeros in the gate inputs: angels are already ``investor_type``."""
+    from pipeline.models.attention_moe import GateInputs
+
+    g = GateInputs()
+    train = d[("W1", "train")]
+    ids, X, _ = g(train, ("person", "org", "network"), fit=True)
+    assert all(None not in v for v in g.categories.values())
+    roles = event_features(train).sort("event_id")["role_group"]
+    assert roles.null_count() > 0
+    start = X.shape[1] - len(g.categories["role_group"])
+    assert X[roles.is_null().to_numpy(), start:].sum() == 0

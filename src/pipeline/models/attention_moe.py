@@ -102,7 +102,7 @@ class GateInputs:
     """The inputs x of the gate and which sources an event can weigh. x: log1p of the history sizes of person, org
     and network; ``years_since_last``, log1p(``org_size``) and log1p(``org_median_round_amount``), each with a missing
     indicator (missing -> 0); all standardised on the training events; ``investor_type`` and ``role_group`` one-hot
-    (training categories, null a category of its own; unseen -> all zero). Means, standard deviations and categories
+    (training categories; null and unseen -> all zero: a null role is an angel's, already in ``investor_type``). Means, standard deviations and categories
     from the training events (``fit=True``)."""
 
     def __init__(self):
@@ -128,13 +128,15 @@ class GateInputs:
             .to_numpy()
             .astype(float)
         )
-        cats = {c: f[c].fill_null("null") for c in EVENT_CATEGORICAL}
+        cats = {c: f[c] for c in EVENT_CATEGORICAL}
         if fit:
             self.mean, self.std = num.mean(0), num.std(0)
             self.std[self.std == 0] = 1.0
-            self.categories = {c: sorted(v.unique().to_list()) for c, v in cats.items()}
+            self.categories = {c: sorted(v.drop_nulls().unique().to_list()) for c, v in cats.items()}
         onehot = [
-            np.stack([(cats[c] == v).to_numpy() for v in vs], axis=1).astype(float) if vs else np.zeros((f.height, 0))
+            np.stack([(cats[c] == v).fill_null(False).to_numpy() for v in vs], axis=1).astype(float)
+            if vs
+            else np.zeros((f.height, 0))
             for c, vs in self.categories.items()
         ]
         X = np.hstack([(num - self.mean) / self.std, *onehot])
