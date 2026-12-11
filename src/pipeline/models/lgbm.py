@@ -7,7 +7,7 @@ the usual co-investors of the person, and of the person's org at the cut, alread
 company; each not there without its source) and the
 event's features (:func:`pipeline.features.event.event_features`, without ``n_past_rounds``: the same
 rounds as ``n_person``; the history sizes of the active sources only). One query group per event, label = chosen. It learns from the
-training candidates of ``candidates.train_sampler`` (499 uniform negatives), a quarter at
+training candidates of ``candidates.train_sampler`` (1,000 per event, its chosen rounds and uniform negatives), a quarter at
 a time, and has no early stopping: ``n_estimators`` and the other settings are chosen on
 the validation set like any other setting, so the validated and the tested model are
 built the same way. ``val`` is not used.

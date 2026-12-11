@@ -200,8 +200,8 @@ def execute(
         folder(name(run), seed), pos, pipeline, root=Path(out) / stage / window, stage=stage, model=name(run),
         window=window, settings=run["settings"], active_sources=list(active), seed=seed,
     )  # fmt: skip
-    n = pipeline["candidates"]["eval_sampler"]["n_negatives"]
-    extra["evaluation"] = "all candidates" if n is None else f"{n} negatives"
+    n = pipeline["candidates"]["eval_sampler"]["n_candidates"]
+    extra["evaluation"] = "all candidates" if n is None else f"{n} candidates"
     rows = [_row(run, pos, pipeline, evaluation=extra["evaluation"])]
     scored = data[(window, "test" if stage == "test" else "val")]
     _write_summary(rows, Path(out) / stage / "summary.csv")

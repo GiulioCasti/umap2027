@@ -15,8 +15,8 @@ PIPELINE = apply_override(
     EVENTS_PIPELINE,
     {
         "candidates": {
-            "train_sampler": {"n_negatives": None},
-            "eval_sampler": {"n_negatives": None},
+            "train_sampler": {"n_candidates": None},
+            "eval_sampler": {"n_candidates": None},
         },
         "seeds": {"candidates": 0, "models": [0], "bootstrap": 0},
     },
@@ -217,11 +217,13 @@ def test_sampler_keeps_every_chosen_round():
     c = pl.DataFrame(
         {"event_id": ["e"] * 7, "round_id": [f"r{i}" for i in range(7)], "is_chosen": [True, True] + [False] * 5}
     )
-    p = apply_override(PIPELINE, {"candidates": {"train_sampler": {"n_negatives": 3}}})
+    p = apply_override(PIPELINE, {"candidates": {"train_sampler": {"n_candidates": 5}}})
     s = C.sample_train(c, p)
-    assert s["is_chosen"].sum() == 2 and s.height == 5
+    assert s["is_chosen"].sum() == 2 and s.height == 5  # 2 chosen + 3 negatives: the list size, not the negatives
     assert s.equals(C.sample_train(c, p))  # same seed, same sample
-    assert C.sample_train(c, PIPELINE).equals(c)  # n_negatives null: nothing sampled
+    assert C.sample_train(c, PIPELINE).equals(c)  # n_candidates null: nothing sampled
+    only = C.sample_train(c, apply_override(PIPELINE, {"candidates": {"train_sampler": {"n_candidates": 1}}}))
+    assert only["is_chosen"].all() and only.height == 2  # more choices than the list: every choice, no negative
 
 
 def many(n_events=3, n_cands=8):
@@ -231,32 +233,32 @@ def many(n_events=3, n_cands=8):
 
 
 def test_sampler_size_and_chosen():
-    s = C.sample_negatives(many(), 2, seed=0)
+    s = C.sample_candidates(many(), 3, seed=0)
     assert s.group_by("event_id").agg(pl.len(), pl.col("is_chosen").sum()).select(
         pl.col("len").eq(3).all(), pl.col("is_chosen").eq(1).all()
     ).row(0) == (True, True)
 
 
 def test_sampler_keeps_small_events():
-    assert C.sample_negatives(many(), 10, seed=0).equals(many())
+    assert C.sample_candidates(many(), 10, seed=0).equals(many())
 
 
 def test_sampler_null_keeps_all():
-    assert C.sample_negatives(many(), None, seed=0).equals(many())
+    assert C.sample_candidates(many(), None, seed=0).equals(many())
 
 
 def test_sampler_stable_across_batches():
-    alone = C.sample_negatives(many().filter(pl.col("event_id") == "e1"), 3, seed=0)
-    together = C.sample_negatives(many(), 3, seed=0).filter(pl.col("event_id") == "e1")
+    alone = C.sample_candidates(many().filter(pl.col("event_id") == "e1"), 4, seed=0)
+    together = C.sample_candidates(many(), 4, seed=0).filter(pl.col("event_id") == "e1")
     assert alone.equals(together)
     assert not together.equals(
-        C.sample_negatives(many(), 3, seed=1).filter(pl.col("event_id") == "e1")
+        C.sample_candidates(many(), 4, seed=1).filter(pl.col("event_id") == "e1")
     )  # the seed matters
 
 
 def test_train_equals_eval_with_same_settings():
     p = apply_override(
-        PIPELINE, {"candidates": {"train_sampler": {"n_negatives": 3}, "eval_sampler": {"n_negatives": 3}}}
+        PIPELINE, {"candidates": {"train_sampler": {"n_candidates": 4}, "eval_sampler": {"n_candidates": 4}}}
     )
     assert C.sample_train(many(), p).equals(C.sample_eval(many(), p))
 
@@ -268,7 +270,7 @@ def test_batches_apply_eval_sampler():
     p = apply_override(
         PIPELINE,
         {
-            "candidates": {"eval_sampler": {"n_negatives": 1}},
+            "candidates": {"eval_sampler": {"n_candidates": 2}},
             "histories": {
                 "org_at_t": "last_round",
                 "org_includes_person": False,
@@ -283,8 +285,9 @@ def test_batches_apply_eval_sampler():
     sizes = d.candidates.group_by("event_id").len()["len"]
     k = d.events.select("event_id", pl.col("choices").list.len().alias("k"))
     got = d.candidates.group_by("event_id").agg(pl.len(), pl.col("is_chosen").sum()).join(k, on="event_id")
-    # every choice, at most one negative (2022Q1 holds only P2's R2: none)
-    assert (got["len"] <= got["k"] + 1).all() and (got["is_chosen"] == got["k"]).all() and sizes.max() == 3
+    # every choice, lists of at most 2 (more only with more choices; 2022Q1 holds only P2's R2)
+    assert (got["len"] <= got["k"].clip(lower_bound=2)).all() and (got["is_chosen"] == got["k"]).all()
+    assert sizes.max() == got["k"].clip(lower_bound=2).max()
 
 
 def test_train_sample_is_drawn_from_all_candidates():
@@ -294,7 +297,7 @@ def test_train_sample_is_drawn_from_all_candidates():
     p = apply_override(
         PIPELINE,
         {
-            "candidates": {"eval_sampler": {"n_negatives": 1}, "train_sampler": {"n_negatives": None}},
+            "candidates": {"eval_sampler": {"n_candidates": 2}, "train_sampler": {"n_candidates": None}},
             "histories": {
                 "org_at_t": "last_round",
                 "org_includes_person": False,
@@ -320,7 +323,7 @@ def test_scoring_view_batches_without_labels():
     p = apply_override(
         PIPELINE,
         {
-            "candidates": {"eval_sampler": {"n_negatives": 1}},
+            "candidates": {"eval_sampler": {"n_candidates": 2}},
             "histories": {
                 "org_at_t": "last_round",
                 "org_includes_person": False,

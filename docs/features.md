@@ -132,7 +132,7 @@ pesi delle categorie rare, perché categorie con quote simili diventano lo stess
 ## B. Attributi del candidato
 
 I candidati di un evento sono i round VC del trimestre: le scelte della persona più tutti gli altri
-(in valutazione, ricerca degli iperparametri compresa) o 499 negativi uniformi (in addestramento). Ogni round ha sette attributi, tutti categorici (`round_attributes`):
+(in valutazione, ricerca degli iperparametri compresa) o una lista di 1.000 per evento, le scelte e negativi uniformi (in addestramento). Ogni round ha sette attributi, tutti categorici (`round_attributes`):
 cinque del round e due della startup (tabella `startups`). L'elenco è in
 `features.match.attributes`.
 

@@ -144,10 +144,12 @@ tabelle: si calcolano un trimestre o un blocco di eventi alla volta.
   un'azienda scelta nello stesso trimestre: sono doppioni, altre chiusure della stessa raccolta o
   il round successivo a poche settimane, mai alternative indipendenti (0,5% delle
   aziende-trimestre). Hanno tutti data ≥ `cut`, quindi nessuno è in una storia.
-- **Valutazione su tutti i candidati del trimestre** (`eval_sampler.n_negatives: null`, D2), gli
+- **Valutazione su tutti i candidati del trimestre** (`eval_sampler.n_candidates: null`, D2), gli
   stessi per ogni modello, ricerca degli iperparametri compresa: 1.800–3.700 per evento.
-  L'addestramento usa 499 negativi uniformi per evento (`train_sampler`), estratti per evento con
-  `seeds.candidates` (stesso campione per ogni modello).
+  L'addestramento usa una lista di 1.000 candidati per evento (`train_sampler.n_candidates`): le n
+  scelte e 1.000 − n negativi uniformi, tutti i candidati se il trimestre ne ha meno, estratti per
+  evento con `seeds.candidates` (stesso campione per ogni modello). Più negativi avvicinano la softmax
+  dell'addestramento a quella su tutti i candidati, cioè al compito della valutazione.
 
 ### 4. Storie (`histories.py`)
 

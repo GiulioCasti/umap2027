@@ -265,7 +265,7 @@ def _random_pipeline() -> dict:
                 "exclude_jan1_rounds": True,
             },
             "features": {"history": {"years": None, "max_len": {"person": 6, "org": 6, "network": 6}}},
-            "candidates": {"eval_sampler": {"n_negatives": 8}, "train_sampler": {"n_negatives": 8}},
+            "candidates": {"eval_sampler": {"n_candidates": 9}, "train_sampler": {"n_candidates": 9}},
             "evaluation": {"bootstrap": 100},
             "models": {
                 "LightGBM": {

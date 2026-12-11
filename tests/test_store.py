@@ -22,4 +22,4 @@ def test_built_once_then_read_back(tmp_path, monkeypatch):
 def test_key_follows_what_the_tables_depend_on():
     k = store.key(PIPELINE)
     assert store.key(apply_override(PIPELINE, {"histories": {"history_years": 2}})) != k
-    assert store.key(apply_override(PIPELINE, {"candidates": {"eval_sampler": {"n_negatives": 9}}})) == k
+    assert store.key(apply_override(PIPELINE, {"candidates": {"eval_sampler": {"n_candidates": 9}}})) == k

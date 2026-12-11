@@ -94,7 +94,7 @@ def test_execute_saves_positions_and_summary(d, tmp_path):
     assert s["model"].to_list() == ["random", "LightGBM", "LightGBM without person"] and s["seed"].to_list() == [0] * 3
     assert all(n == d[("W1", "val")].events["choices"].list.len().sum() and "seconds" in e for n, e in got)
     s = pl.read_csv(tmp_path / "search" / "summary.csv")
-    assert s["evaluation"].to_list() == ["8 negatives"]  # the search is scored like every run (eval_sampler)
+    assert s["evaluation"].to_list() == ["9 candidates"]  # the search is scored like every run (eval_sampler)
     X.execute(X.experiment_runs(RANDOM_PIPELINE)[0], d, RANDOM_PIPELINE, tmp_path)  # rerun: replaced, not doubled
     assert pl.read_csv(tmp_path / "val" / "summary.csv").height == 3
     assert X.best(tmp_path, "LightGBM") == {"n_estimators": 5, "num_leaves": 7}
@@ -126,7 +126,7 @@ def test_execute_test_stage(d, tmp_path):
     extras = []
     rows = X.execute(X.experiment_runs(RANDOM_PIPELINE, "test")[0], d, RANDOM_PIPELINE, tmp_path,
                      log=lambda pos, m, data, extra: extras.append(extra))  # fmt: skip
-    assert [r["evaluation"] for r in rows] == ["8 negatives"]  # candidates.eval_sampler of the tests
+    assert [r["evaluation"] for r in rows] == ["9 candidates"]  # candidates.eval_sampler of the tests
     assert "seconds" in extras[0] and (tmp_path / "test" / "W1" / "random_seed=0").exists()
 
 

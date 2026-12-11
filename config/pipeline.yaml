@@ -69,13 +69,13 @@ events:
 
 # ---------------------------------------------------------------- 3. candidates
 candidates:
-  # Every model is scored on an event's chosen rounds plus n_negatives of its other candidates,
-  # drawn uniformly with one generator per event (seeds.candidates; the same sample for every
-  # model, whatever the batch). null = all the quarter's candidates: the search, the validation and
-  # the test.
-  eval_sampler: {n_negatives: null}
-  # What trained models learn from: 499 uniform negatives per event, the same draw for every model.
-  train_sampler: {n_negatives: 499}
+  # Every model is scored on a list of n_candidates per event: its chosen rounds plus uniform negatives,
+  # drawn with one generator per event (seeds.candidates; the same sample for every model, whatever the
+  # batch). null = all the quarter's candidates: the search, the validation and the test.
+  eval_sampler: {n_candidates: null}
+  # What trained models learn from: one list of 1,000 per event, its n chosen rounds and 1,000 - n uniform
+  # negatives (all the candidates when the quarter has fewer), the same draw for every model.
+  train_sampler: {n_candidates: 1000}
 
 # ---------------------------------------------------------------- 4. histories [key]
 histories:

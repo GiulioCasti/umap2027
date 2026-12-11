@@ -13,9 +13,10 @@ All events of all windows times ~3,000 rounds per quarter would be ~90M rows, to
 many to hold at once, so the set is built **one quarter at a time**
 (:func:`iter_candidates`); :func:`candidate_stats` summarises it the same way.
 
-Every model sees, per event, the chosen rounds and the same uniform sample of the other
-candidates (:func:`sample_eval`: all of them by default; a number = a sample, as in the
-hyperparameter search); training uses :func:`sample_train` (499 negatives).
+Every model is scored, per event, on all the candidates of the quarter (:func:`sample_eval`;
+a number = a uniform sample of that size, the chosen rounds included). Training uses
+:func:`sample_train`: one list per event of ``candidates.train_sampler.n_candidates`` (1,000), its
+n chosen rounds and 1,000 − n uniform negatives, all the candidates when the quarter has fewer.
 """
 
 from __future__ import annotations
@@ -139,16 +140,16 @@ def candidate_stats(events: pl.DataFrame, tables: dict[str, pl.DataFrame], pipel
     return stats
 
 
-def sample_negatives(candidates: pl.DataFrame, n_negatives: int | None, seed: int) -> pl.DataFrame:
-    """Keep each event's chosen rounds and ``n_negatives`` of its other candidates, drawn uniformly; all of them
-    when it has fewer, or with ``n_negatives`` null.
+def sample_candidates(candidates: pl.DataFrame, n_candidates: int | None, seed: int) -> pl.DataFrame:
+    """Keep each event's chosen rounds and enough of its other candidates, drawn uniformly, for ``n_candidates``
+    in all (the chosen rounds included); all of them when it has fewer, or with ``n_candidates`` null.
 
     The draw of an event depends only on its ``event_id``, its candidates and ``seed`` (one
     generator per event, over its candidates sorted by ``round_id``): an event gets the same
     sample whatever other events are in the batch.
     """
     ordered = candidates.sort("event_id", "round_id")
-    if n_negatives is None or ordered.is_empty():
+    if n_candidates is None or ordered.is_empty():
         return ordered
     u = np.empty(ordered.height)
     ids = ordered["event_id"]
@@ -156,19 +157,20 @@ def sample_negatives(candidates: pl.DataFrame, n_negatives: int | None, seed: in
     for start, end in zip(starts, np.r_[starts[1:], ordered.height], strict=True):
         rng = np.random.default_rng([seed, zlib.crc32(ids[int(start)].encode())])
         u[start:end] = rng.random(end - start)
-    negatives = ordered.with_columns(pl.Series("_u", u)).filter(~pl.col("is_chosen"))
-    keep = negatives.filter(pl.col("_u").rank("ordinal").over("event_id") <= n_negatives).drop("_u")
+    room = n_candidates - pl.col("is_chosen").sum().over("event_id").cast(pl.Int64)  # unsigned would wrap
+    negatives = ordered.with_columns(pl.Series("_u", u), room.alias("_room")).filter(~pl.col("is_chosen"))
+    keep = negatives.filter(pl.col("_u").rank("ordinal").over("event_id") <= pl.col("_room")).drop("_u", "_room")
     return pl.concat([ordered.filter(pl.col("is_chosen")), keep]).sort("event_id", "round_id")
 
 
 def sample_train(candidates: pl.DataFrame, pipeline: dict[str, Any]) -> pl.DataFrame:
-    """The training candidates: :func:`sample_negatives` with ``candidates.train_sampler``."""
-    n = pipeline["candidates"]["train_sampler"]["n_negatives"]
-    return sample_negatives(candidates, n, pipeline["seeds"]["candidates"])
+    """The training candidates: :func:`sample_candidates` with ``candidates.train_sampler``."""
+    n = pipeline["candidates"]["train_sampler"]["n_candidates"]
+    return sample_candidates(candidates, n, pipeline["seeds"]["candidates"])
 
 
 def sample_eval(candidates: pl.DataFrame, pipeline: dict[str, Any]) -> pl.DataFrame:
-    """The candidates every model is scored on: :func:`sample_negatives` with ``candidates.eval_sampler``
-    (``n_negatives`` null = all the quarter's candidates)."""
-    n = pipeline["candidates"]["eval_sampler"]["n_negatives"]
-    return sample_negatives(candidates, n, pipeline["seeds"]["candidates"])
+    """The candidates every model is scored on: :func:`sample_candidates` with ``candidates.eval_sampler``
+    (``n_candidates`` null = all the quarter's candidates)."""
+    n = pipeline["candidates"]["eval_sampler"]["n_candidates"]
+    return sample_candidates(candidates, n, pipeline["seeds"]["candidates"])
