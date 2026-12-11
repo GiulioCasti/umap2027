@@ -233,7 +233,9 @@ SYNDICATE_BANDS = [(1, 1, "1"), (2, 3, "2–3"), (4, 6, "4–6"), (7, 10, "7–1
 def groups(events: pl.DataFrame, tables: dict[str, pl.DataFrame], pipeline: dict[str, Any]) -> pl.DataFrame:
     """The groups of each chosen round, one row per chosen round (``event_id``, ``round_id``).
 
-    Of the event (the person at the cut): ``investor_type``, ``history_band`` (past rounds). Of the chosen
+    Of the event (the person at the cut): ``investor_type``, ``history_band`` (past rounds); ``n_choices``
+    (``1``, ``2``, ``3+``: how many rounds the person chose in the quarter, the answer: a check that a metric
+    does not come from the events with more choices, where HR@k and MRR are easier). Of the chosen
     round, for the analysis only (they read the answer, never a model input): ``is_angel`` (the person chose as
     an angel), ``round_stage``, ``is_lead`` (the person's entity led it), ``syndicate`` (band of
     :data:`SYNDICATE_BANDS` of its investors in ``org_rounds``; "0" when none is recorded).
@@ -247,7 +249,11 @@ def groups(events: pl.DataFrame, tables: dict[str, pl.DataFrame], pipeline: dict
             .otherwise(band)
         )
     order = ["0", *[b[2] for b in SYNDICATE_BANDS]]
-    of_event = with_investor_type(events, tables, pipeline).select("event_id", "investor_type", history_band())
+    k = pl.col("choices").list.len()
+    n_choices = pl.when(k == 1).then(pl.lit("1")).when(k == 2).then(pl.lit("2")).otherwise(pl.lit("3+"))
+    of_event = with_investor_type(events, tables, pipeline).select(
+        "event_id", "investor_type", history_band(), n_choices.cast(pl.Enum(["1", "2", "3+"])).alias("n_choices")
+    )
     return (
         chosen(events)
         .select("event_id", "person_id", "round_id", "is_angel")
@@ -263,6 +269,7 @@ def groups(events: pl.DataFrame, tables: dict[str, pl.DataFrame], pipeline: dict
             "round_id",
             "investor_type",
             "history_band",
+            "n_choices",
             "is_angel",
             pl.col("round_stage").cast(pl.Enum(list(STAGES))),
             "is_lead",

@@ -186,11 +186,16 @@ def test_groups_of_the_chosen_rounds():
     d = data()[("W1", "test")]
     g = V.groups(d.events, d.tables, d.pipeline)
     assert g.height == d.events["choices"].list.len().sum()
+    k = g.group_by("event_id").agg(pl.len(), pl.col("n_choices").first())
+    assert (k.filter(pl.col("len") == 1)["n_choices"] == "1").all() and (
+        k.filter(pl.col("len") >= 3)["n_choices"] == "3+"
+    ).all()
     assert set(g.columns) == {
         "event_id",
         "round_id",
         "investor_type",
         "history_band",
+        "n_choices",
         "is_angel",
         "round_stage",
         "is_lead",
