@@ -34,8 +34,11 @@ d è `d_model` (64); T = 10 è il numero di token di una riga (il [ROW] e le nov
   storia, gli anni prima del taglio). Ogni cella diventa un token: valore più identità della colonna, il
   *feature tokenizer* di FT-Transformer (Gorishniy et al., 2021). I numeri passano per il *piecewise
   linear encoding* (Gorishniy et al., 2022), con soglie dai quantili del solo addestramento e un vettore
-  appreso per il valore mancante. Un token [ROW] e le celle della riga si guardano per `row_layers` strati
-  di attenzione, comuni a tutti gli esperti.
+  appreso per il valore mancante. Anche una categoria ha un vettore per il valore mancante, distinto da
+  quello di un valore mai visto in addestramento. Nella riga della persona un angel non ha la cella della
+  fascia di ruolo: non ha un fondo, e il tipo d'investitore dice già che è un angel. Un token [ROW] e le
+  celle della riga si guardano per `row_layers` strati di attenzione (GELU, come il resto del modello),
+  comuni a tutti gli esperti.
 - **Perché.** Lo stesso tokenizer serve storie e candidati, così stanno nello stesso spazio e il
   confronto campo per campo ha senso. **Niente identificativi degli investitori**: con gli ID l'esperto
   persona potrebbe imparare "scegli dove ha già investito la mia rete" e prendersi il peso della rete.

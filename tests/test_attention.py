@@ -5,7 +5,7 @@ import pytest
 from pipeline import evaluation as V
 from pipeline import events as E
 from pipeline.experiments import make_model
-from pipeline.models.tokens import ROUND_NUMERIC, TOKEN_SOURCES, ple
+from pipeline.models.tokens import MISSING, PAD, PERSON_CATEGORICAL, ROUND_NUMERIC, TOKEN_SOURCES, UNSEEN, ple
 from synthetic import RANDOM_PIPELINE, make_random_tables
 
 
@@ -66,6 +66,20 @@ def test_refit_resets_and_unseen_category(d):
     b = next(d[("W1", "val")].batches())
     b.person_features = b.person_features.with_columns(pl.lit("Never seen").alias("investor_type"))
     assert m.score(b.for_scoring())["score"].is_finite().all()
+
+
+def test_missing_unseen_and_angel_role_codes(d):
+    """A null category is MISSING, a value never seen in training UNSEEN; an angel's role (no org) is no cell."""
+    m = small()
+    m.fit(d[("W1", "train")], None)
+    seen = next(iter(m.tok.vocab["country"]))
+    codes = m.tok._cat(pl.DataFrame({"country": [seen, None, "Never seen"]}), ["country"])[:, 0]
+    assert codes.tolist() == [m.tok.vocab["country"][seen], MISSING, UNSEEN]
+    b = next(d[("W1", "val")].batches()).for_scoring()
+    x = m.tok.encode(b, m.active, with_label=False)
+    roles = x["U_cat"][:, PERSON_CATEGORICAL.index("role_group")]
+    types = x["U_cat"][:, PERSON_CATEGORICAL.index("investor_type")]
+    assert (roles == PAD).any() and (types != PAD).all()
 
 
 def test_needs_training_events(d):

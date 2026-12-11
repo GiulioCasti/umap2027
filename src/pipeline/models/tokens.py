@@ -48,7 +48,8 @@ from pipeline.models.base import ChoiceData
 
 #: The sources read row by row (the market is a summary of the candidate).
 TOKEN_SOURCES = ("person", "org", "network")
-PAD, UNSEEN = 0, 1
+#: Category codes: no cell (padding, or a cell that does not exist), a value not seen in training, a missing value.
+PAD, UNSEEN, MISSING = 0, 1, 2
 #: The cells of a round (history and candidate rows); a candidate has no years before the cut.
 ROUND_CATEGORICAL = ("sector", "stage", "country", "path")
 ROUND_NUMERIC = ("amount", "company_age", "team_size", "stage_rank", "years_before")
@@ -78,7 +79,7 @@ class Cells(nn.Module):
         self.missing = nn.ParameterDict({c: nn.Parameter(torch.zeros(d)) for c in edges})
         self.column = nn.Embedding(len(COLUMNS), d)
         self.row = nn.Parameter(torch.zeros(d))
-        layer = nn.TransformerEncoderLayer(d, heads, 2 * d, dropout, batch_first=True, norm_first=True)
+        layer = nn.TransformerEncoderLayer(d, heads, 2 * d, dropout, "gelu", batch_first=True, norm_first=True)
         self.enc = nn.TransformerEncoder(layer, layers, enable_nested_tensor=False)
 
     def numeric_cell(self, c: str, v: torch.Tensor) -> torch.Tensor:
@@ -293,12 +294,12 @@ class RoundTokenizer:
 
     @property
     def cat_sizes(self) -> dict[str, int]:
-        return {c: len(self.vocab[c]) + 2 for c in (*ROUND_CATEGORICAL, *PERSON_CATEGORICAL)}
+        return {c: len(self.vocab[c]) + 3 for c in (*ROUND_CATEGORICAL, *PERSON_CATEGORICAL)}
 
     @staticmethod
     def _codes_of(values: pl.Series) -> dict[str, int]:
-        """2.. for every value seen (0 = no cell, 1 = unseen)."""
-        return {v: i + 2 for i, v in enumerate(sorted(values.drop_nulls().cast(pl.String).unique().to_list()))}
+        """3.. for every value seen (:data:`PAD`, :data:`UNSEEN`, :data:`MISSING` before)."""
+        return {v: i + 3 for i, v in enumerate(sorted(values.drop_nulls().cast(pl.String).unique().to_list()))}
 
     def _edges(self, values: pl.Series) -> np.ndarray:
         x = values.cast(pl.Float64).drop_nulls().drop_nans().to_numpy()
@@ -311,17 +312,15 @@ class RoundTokenizer:
         return x.sign() * x.abs().log1p()
 
     def _cat(self, df: pl.DataFrame, cols) -> np.ndarray:
-        return np.stack(
-            [
-                df[c]
-                .cast(pl.String)
-                .replace_strict(self.vocab[c], default=UNSEEN, return_dtype=pl.Int32)
-                .fill_null(UNSEEN)
-                .to_numpy()
-                for c in cols
-            ],
-            -1,
-        )
+        """The codes of ``cols``: a value seen in training, :data:`UNSEEN`, or :data:`MISSING` (null)."""
+        codes = [
+            pl.when(pl.col(c).is_null())
+            .then(MISSING)
+            .otherwise(pl.col(c).cast(pl.String).replace_strict(self.vocab[c], default=UNSEEN, return_dtype=pl.Int32))
+            .alias(c)
+            for c in cols
+        ]
+        return df.select(codes).to_numpy().astype(np.int32)
 
     # ------------------------------------------------------------------ inputs
 
@@ -410,7 +409,13 @@ class RoundTokenizer:
         f = ev.select("event_id").join(event_features(data), on="event_id", how="left", maintain_order="left")
         f = f.with_columns(pl.lit(0).alias(f"n_{s}") for s in TOKEN_SOURCES if s not in active)
         U = {
-            "U_cat": self._cat(f, PERSON_CATEGORICAL),
+            # an angel has no org, hence no role: no cell (investor_type already says Angel), not a missing value
+            "U_cat": np.where(
+                np.isin(np.arange(len(PERSON_CATEGORICAL)), [PERSON_CATEGORICAL.index("role_group")])
+                & f["role_group"].is_null().to_numpy()[:, None],
+                PAD,
+                self._cat(f, PERSON_CATEGORICAL),
+            ),
             "U_num": np.stack(
                 [
                     self._signed_log(f[col]).cast(pl.Float32).fill_null(float("nan")).to_numpy()
