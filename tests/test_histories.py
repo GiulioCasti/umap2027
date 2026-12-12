@@ -14,7 +14,6 @@ PIPELINE = apply_override(
     EVENTS_PIPELINE,
     {
         "histories": {
-            "org_at_t": "last_round",
             "org_includes_person": False,
             "network": {"min_shared_rounds": 2, "window_years": 3},
             "market_months": 12,
@@ -183,11 +182,12 @@ def test_network_threshold():
 
 
 def test_org_from_affiliation():
-    p = apply_override(PIPELINE, {"histories": {"org_at_t": "affiliation"}})
+    from pipeline.histories import org_at_t
+
     t = tables_with_coinvestor()
-    h = Histories(E.build_events(t, p), t, p)
-    assert h.events.filter(pl.col("event_id") == "W1|P1|2023Q2")["org_at_t"].item() == "O1"  # P1 at O1 since 2015
-    assert h.events.filter(pl.col("person_id") == "P2")["org_at_t"].is_null().all()
+    ev = E.build_events(t, PIPELINE).with_columns(org_at_t(E.build_events(t, PIPELINE), t["affiliations"]).alias("aff"))
+    assert ev.filter(pl.col("event_id") == "W1|P1|2023Q2")["aff"].item() == "O1"  # P1 at O1 since 2015
+    assert ev.filter(pl.col("person_id") == "P2")["aff"].is_null().all()
 
 
 def test_sizes_match_frames():

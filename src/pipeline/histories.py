@@ -37,7 +37,6 @@ import polars as pl
 
 SOURCES = ("person", "org", "network", "market")
 #: How the person's org at the cut is read (``histories.org_at_t``).
-ORG_RULES = ("last_round", "affiliation")
 HISTORY_COLUMNS = ["event_id", "round_id", "date", "is_lead"]
 BATCH = 5000  # events per call when going through all of them: the network of all events at once does not fit in RAM
 
@@ -60,8 +59,6 @@ class Histories:
         read: dict[str, Any] | None = None,
     ):
         opts = pipeline["histories"]
-        if opts["org_at_t"] not in ORG_RULES:
-            raise ValueError(f"histories.org_at_t must be one of {ORG_RULES}")
         self.opts = opts
         read = read or {"years": opts["history_years"], "max_len": None}
         self.years, self.max_len = read["years"], read["max_len"]
@@ -224,11 +221,8 @@ class Histories:
 
 
 def represented_org(events: pl.DataFrame, tables: dict[str, pl.DataFrame], pipeline: dict[str, Any]) -> pl.Series:
-    """The org of each event's person at the cut, as ``histories.org_at_t`` says (never read from the chosen
-    rounds, which are the answer): ``last_round`` = :func:`org_of_last_round`, ``affiliation`` = :func:`org_at_t`.
-    """
-    if pipeline["histories"]["org_at_t"] == "affiliation":
-        return org_at_t(events, tables["affiliations"])
+    """The org of each event's person at the cut: the org of their latest round with one before the cut
+    (:func:`org_of_last_round`; never read from the chosen rounds, which are the answer)."""
     return org_of_last_round(events, tables["person_rounds"])
 
 
@@ -248,7 +242,8 @@ def org_of_last_round(events: pl.DataFrame, person_rounds: pl.DataFrame) -> pl.S
 
 
 def org_at_t(events: pl.DataFrame, affiliations: pl.DataFrame) -> pl.Series:
-    """The org each event's person is affiliated with at the cut, from ``affiliations``.
+    """The org each event's person is affiliated with at the cut, from ``affiliations``: not the pipeline's rule
+    (:func:`represented_org`), only for comparing it with the latest round in ``01_dati``.
 
     The latest affiliation started in a year **before** the cut's year (years only
     are known: an affiliation of the same year may start after the cut), not ended

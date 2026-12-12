@@ -79,10 +79,8 @@ candidates:
 
 # ---------------------------------------------------------------- 4. histories [key]
 histories:
-  # The person's org at the cut (never read from the chosen rounds, which are the answer):
-  # "last_round" = the org of the person's latest round with an org before the cut (ties: smallest
-  # id); "affiliation" = the latest affiliation (position or fund) started in a year before the cut.
-  org_at_t: last_round
+  # The person's org at the cut is the org of their latest round with an org before the cut (ties: smallest
+  # id; histories.represented_org), never read from the chosen rounds, which are the answer.
   org_includes_person: false     # true = the org's history also holds the person's own rounds
   # Usual co-investors: at least min_shared_rounds of the person's rounds in common in the
   # window_years years before the cut: the other investors of those rounds (never the one the
@@ -122,19 +120,15 @@ features:
   # Countries and size quintiles use only the rounds before 1 January of the cut's year.
   match:
     sources: [person, org, network]   # the sources with a history; the market has its own columns
-    alpha: 2.0                        # smoothing: (w_v + alpha * prior_v) / (n + alpha)
-    # One set of columns per decay rate (per year; 0 = no decay). Only 0: with 0.5 too the columns
-    # correlated 0.81-0.98 with these and LightGBM did not change (W1 validation).
-    decays: [0.0]
+    # smoothing towards the uniform: (w_v + alpha / K) / (n + alpha), K values of the attribute (towards the
+    # market, its popularity would enter every source's columns: the market has its own)
+    alpha: 2.0
     # Attributes matched against the histories: the five of the round (sector, stage, country,
-    # size, age) and optionally the four of the startup as of the year before the round (path,
-    # team_size, team_experience, team_women; table startups).
+    # size, age) and optionally the two of the startup as of the year before the round (path,
+    # team_size; table startups).
     attributes: [sector, stage, country, size, age, path, team_size]
     # Bandwidth of the kernel that spreads each numeric attribute over its bins (its units).
-    kernel: {team_size: 1.0, team_experience: 0.25}
-    # What the profiles are smoothed towards: uniform (1 / number of values: the market stays
-    # only in its own source) or market (the market share of each value).
-    prior: uniform
+    kernel: {team_size: 1.0}
 
 # ---------------------------------------------------------------- 7. models and evaluation
 sources: [person, org, network, market]   # active sources (ablations drop one at a time)

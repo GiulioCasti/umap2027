@@ -156,7 +156,7 @@ tabelle: si calcolano un trimestre o un blocco di eventi alla volta.
 | Fonte | Storia (data < `cut`) |
 |---|---|
 | persona | i suoi round nei `history_years` (3) anni prima |
-| fondo | i round del fondo della persona al taglio (`histories.org_at_t: last_round`: il fondo del suo ultimo round con un fondo prima del taglio, a pari data l'id più piccolo; mai letto dalle scelte), senza quelli della persona |
+| fondo | i round del fondo della persona al taglio (`histories.represented_org`: il fondo del suo ultimo round con un fondo prima del taglio, a pari data l'id più piccolo; mai letto dalle scelte), senza quelli della persona |
 | rete | i round dei co-investitori abituali (almeno 2 round in comune nei 3 anni prima), senza quelli della persona; mai l'investitore per cui la persona agisce in quei round né il suo fondo al taglio |
 | mercato | tutti i round dei 12 mesi prima |
 

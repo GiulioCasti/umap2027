@@ -182,8 +182,8 @@ taglio nell'anno Y, quindi la startup è sempre nota prima del taglio.
   come log(1 + numero), standardizzato sulle persone presenti nei team di quell'anno o prima.
 - `team_women` vale vero se nel team c'è almeno una donna.
 
-Le due colonne si possono aggiungere a `features.match.attributes`. Non ci sono perché sulla
-validazione di W1 avevano un peso ≈ 0 e senza di esse LightGBM non cambia.
+Non sono attributi dei candidati: sulla validazione di W1 avevano un peso ≈ 0 e senza di esse
+LightGBM non cambiava.
 
 ### B.2 Distribuzioni
 
@@ -267,10 +267,8 @@ P_s(v) = (w_s(v) + α / K) / (n_s + α)        α = 2  (features.match.alpha)
 - `w_s(v)` è il numero di round della storia con valore `v`.
 - `n_s` è il numero di round della storia.
 - `K` è il numero di valori dell'attributo (colonna "Valori" della sezione B).
-- Lo smussamento va verso l'uniforme (`features.match.prior: uniform`) e non verso il
-  mercato, così il mercato resta solo nella sua fonte. Con `prior: market` al posto di `1/K`
-  c'è la quota di `v` nel mercato, `m(v)`. Sulla validazione di W1 l'uniforme dà un MRR più
-  alto a LightGBM.
+- Lo smussamento va verso l'uniforme e non verso il mercato, così il mercato resta solo nella
+  sua fonte. Sulla validazione di W1 l'uniforme dava anche un MRR più alto a LightGBM.
 
 La **colonna di corrispondenza** di un candidato `c` è `log P_s(a(c))`, cioè quanto il valore
 del candidato è frequente nella storia della fonte. Nome: `match_<fonte>_<attributo>`.
@@ -292,14 +290,9 @@ candidati dell'evento: la fonte non distingue nessun candidato.
 - Ogni round conserva il suo peso totale; ai bordi (1 e 10) il kernel si rinormalizza.
 - "na" è un valore a sé e non si distribuisce.
 
-**Decadimento** (`features.match.decays`, oggi `[0.0]`: nessun decadimento).
-
-- Con un decadimento λ > 0 ogni round della storia pesa `exp(−λ · anni prima del taglio)`.
-- I pesi sono riscalati a media 1 nell'evento, quindi `n_s` resta il numero di round.
-- La colonna si chiama `match_<fonte>_<attributo>_d<λ>`.
-- Tolto il decadimento 0,5: con tutto il passato (al più 128 round per fonte) le sue colonne correlavano
-  0,81–0,98 (Spearman) con quelle senza, e LightGBM su W1 validazione non cambiava (MRR −0,000
-  [−0,004; 0,003], AUC +0,002).
+**Nessun decadimento nel tempo.** Ogni round della storia pesa 1: con un decadimento di 0,5 l'anno
+(ogni round pesato `exp(−0,5 · anni prima del taglio)`) le colonne correlavano 0,81–0,98 (Spearman) con
+quelle senza, e LightGBM su W1 validazione non cambiava (MRR −0,000 [−0,004; 0,003], AUC +0,002).
 
 **Mercato.** `match_market_<attributo> = log m(v)`: la popolarità del valore negli ultimi
 12 mesi. A ogni valore si aggiunge un minimo (1e-4), così nessuna quota è zero.

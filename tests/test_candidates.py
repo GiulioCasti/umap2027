@@ -272,7 +272,6 @@ def test_batches_apply_eval_sampler():
         {
             "candidates": {"eval_sampler": {"n_candidates": 2}},
             "histories": {
-                "org_at_t": "last_round",
                 "org_includes_person": False,
                 "network": {"min_shared_rounds": 2, "window_years": 3},
                 "market_months": 12,
@@ -299,7 +298,6 @@ def test_train_sample_is_drawn_from_all_candidates():
         {
             "candidates": {"eval_sampler": {"n_candidates": 2}, "train_sampler": {"n_candidates": None}},
             "histories": {
-                "org_at_t": "last_round",
                 "org_includes_person": False,
                 "network": {"min_shared_rounds": 2, "window_years": 3},
                 "market_months": 12,
@@ -325,7 +323,6 @@ def test_scoring_view_batches_without_labels():
         {
             "candidates": {"eval_sampler": {"n_candidates": 2}},
             "histories": {
-                "org_at_t": "last_round",
                 "org_includes_person": False,
                 "network": {"min_shared_rounds": 2, "window_years": 3},
                 "market_months": 12,

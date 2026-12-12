@@ -8,7 +8,7 @@ from pipeline.config import apply_override
 
 S = schema.SCHEMA
 CUT = date(2022, 1, 1)
-PIPELINE = {"histories": {"org_at_t": "last_round", "history_years": 3}, "events": {"twin_share": 0.5}}
+PIPELINE = {"histories": {"history_years": 3}, "events": {"twin_share": 0.5}}
 
 # P1: rounds with O3 (2019) and O1 (2020, 2021), one as angel, one with O2 after the cut: org at the cut O1.
 # P3: one round with O2 in 2016: org at the cut O2. P4: only angel rounds: no org at the cut.
@@ -105,5 +105,5 @@ def test_movers_ignore_the_future_and_the_chosen_rounds():
 
 
 def test_movers_without_org_at_the_cut():
-    p = apply_override(PIPELINE, {"histories": {"org_at_t": "affiliation"}})  # no affiliations: no org at the cut
-    assert {k for k, _, _ in kinds(E.movers(events(), tables(), p)).values()} == {"other"}
+    no_org = [(p, r, d, None) for p, r, d, _ in PERSON_ROUNDS]  # no round with an org: no org at the cut
+    assert {k for k, _, _ in kinds(E.movers(events(), tables(no_org), PIPELINE)).values()} == {"other"}

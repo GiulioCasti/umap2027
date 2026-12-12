@@ -11,26 +11,21 @@ Every round gets five categorical attributes of its own:
 - ``age``: company age at the round, bands 0, 1, 2, 3-4, 5-7, 8+ ("0"-"5"), "-1"
   if unknown.
 
-Four more, of the startup as of the year before the round (table ``startups``), when
+Two more, of the startup as of the year before the round (table ``startups``), when
 ``features.match.attributes`` lists them:
 
 - ``path``: first, other, non_vc (earlier deals), "na" if unknown;
-- ``team_size``: people in the team, "1"-"10" (10 = ten or more), "na" if unknown;
-- ``team_experience``: mean experience index of the team on a grid of step
-  ``NUMERIC["team_experience"]`` (the index clipped to ``EXPERIENCE_RANGE``; the label is
-  the bin number), "na" if unknown;
-- ``team_women``: "yes", "no", "na".
+- ``team_size``: people in the team, "1"-"10" (10 = ten or more), "na" if unknown.
 
 The **reference date** of an event is 1 January of its cut's year: countries and
 quintiles never see a round on or after it, so never one at or after the cut.
 
 For each event, source and attribute, the profile is the share of each value in
-the source's history, smoothed towards a prior: ``(w_v + alpha * p_v) / (n +
-alpha)``, with ``w_v`` the (decayed) weight of the history rounds with value v,
-``n`` their number and ``p_v`` the prior share of v: the market share of v in the
-``market_months`` before the cut (``features.match.prior: market``) or ``1 / K``
-over the K values of the attribute (``uniform``: the market stays only in its own
-source). A candidate's column is the log of its value's profile.
+the source's history, smoothed towards the uniform: ``(w_v + alpha / K) / (n + alpha)``,
+with ``w_v`` the history rounds with value v, ``n`` their number and K the values of the
+attribute (smoothing towards the market would put its popularity in every source's columns:
+the market has its own, the log of each value's share in the ``market_months`` before the
+cut). A candidate's column is the log of its value's profile.
 
 The numeric attributes (:data:`NUMERIC`) are a binned kernel density: before the
 smoothing, each history round's weight is spread over the bins with a Gaussian kernel
@@ -51,9 +46,8 @@ from pipeline.histories import Histories
 
 ATTRIBUTES = ("sector", "stage", "country", "size", "age")
 #: Grid step of each numeric attribute, in its units (the bin label times the step is the value).
-NUMERIC = {"team_size": 1.0, "team_experience": 0.25}
+NUMERIC = {"team_size": 1.0}
 TEAM_SIZE_MAX = 10
-EXPERIENCE_RANGE = (-1.0, 2.5)
 N_COUNTRIES = 25
 AGE_BANDS = [0, 1, 2, 4, 7]  # upper bounds of bands "0".."4"; above -> "5"
 PRIOR_EPS = 1e-4  # every value gets eps * N pseudo-rounds in the market prior: no share is zero
@@ -98,13 +92,9 @@ def attributes(pipeline: dict[str, Any]) -> tuple[str, ...]:
 
 
 def _startup_attributes(startups: pl.DataFrame, names: list[str]) -> pl.DataFrame:
-    lo, hi = EXPERIENCE_RANGE
-    step = NUMERIC["team_experience"]
     exprs = {
         "path": pl.col("path"),
         "team_size": pl.col("team_size").clip(1, TEAM_SIZE_MAX).cast(pl.String),
-        "team_experience": (pl.col("team_experience").clip(lo, hi) / step).round().cast(pl.Int64).cast(pl.String),
-        "team_women": pl.when(pl.col("team_women")).then(pl.lit("yes")).when(~pl.col("team_women")).then(pl.lit("no")),
     }
     return startups.select("round_id", *[exprs[a].alias(a) for a in names])
 
@@ -208,22 +198,15 @@ def profile(
     history: pl.DataFrame,
     attrs: pl.DataFrame,
     ev: pl.DataFrame,
-    prior: pl.DataFrame,
+    grid: pl.DataFrame,
     alpha: float,
-    decay: float,
     kernel: dict[str, float] | None = None,
-    uniform: bool = False,
 ) -> pl.DataFrame:
-    """(event_id, attribute, value, logp) on the full grid of values of ``prior``, for every attribute of ``attrs``.
-
-    ``kernel``: bandwidth of each numeric attribute (:data:`NUMERIC`) present; ``uniform``: smooth
-    towards ``1 / K`` instead of the market share ``p`` of ``prior``."""
-    h = (
-        history.join(ev.select("event_id", "cut"), on="event_id")
-        .join(attrs.drop("date"), on="round_id")
-        .with_columns((-decay * (pl.col("cut") - pl.col("date")).dt.total_days() / 365.25).exp().alias("w"))
-    )
-    h = h.with_columns((pl.col("w") / pl.col("w").mean().over("event_id")).alias("w"))  # weights of mean 1 per event
+    """(event_id, attribute, value, logp) on the full grid of values of ``grid`` (the market's), for every
+    attribute of ``attrs``, smoothed towards ``1 / K``. ``kernel``: bandwidth of each numeric attribute
+    (:data:`NUMERIC`) present."""
+    h = history.join(ev.select("event_id"), on="event_id").join(attrs.drop("date"), on="round_id")
+    h = h.with_columns(pl.lit(1.0).alias("w"))
     n = h.group_by("event_id").len(name="n_hist")
     names = [c for c in attrs.columns if c not in ("round_id", "date")]
     weights = pl.concat(
@@ -236,10 +219,9 @@ def profile(
     ).select("event_id", "attribute", "value", "w")
     for a in [a for a in names if a in NUMERIC]:
         weights = _spread(weights, attrs[a].unique().sort(), a, (kernel or {})[a])
-    if uniform:
-        prior = prior.with_columns((1.0 / pl.len().over("event_id", "attribute")).alias("p"))
+    p = grid.select("event_id", "attribute", "value", (1.0 / pl.len().over("event_id", "attribute")).alias("p"))
     return (
-        prior.join(weights, on=["event_id", "attribute", "value"], how="left")
+        p.join(weights, on=["event_id", "attribute", "value"], how="left")
         .join(n, on="event_id", how="left")
         .with_columns(pl.col("w").fill_null(0.0), pl.col("n_hist").fill_null(0))
         .select(
@@ -251,9 +233,9 @@ def profile(
     )
 
 
-def column_name(source: str, attribute: str, decay: float = 0.0) -> str:
-    """``match_<source>_<attribute>``, with ``_d<decay>`` when the history is decayed."""
-    return f"match_{source}_{attribute}" if decay == 0 else f"match_{source}_{attribute}_d{decay:g}"
+def column_name(source: str, attribute: str) -> str:
+    """``match_<source>_<attribute>``."""
+    return f"match_{source}_{attribute}"
 
 
 def match_features(
@@ -265,7 +247,7 @@ def match_features(
     dtype: pl.DataType = pl.Float32,
 ) -> pl.DataFrame:
     """Add to ``candidates`` (``event_id``, ``round_id``, ...) one column (``dtype``) per
-    (source, attribute, decay) of ``features.match`` and one per attribute for the market,
+    (source, attribute) of ``features.match`` and one per attribute for the market,
     named by :func:`column_name`.
 
     Pass the candidates of a batch of events (one quarter at most): the columns are
@@ -292,32 +274,19 @@ def match_features(
         ev_y = ev_y.drop("_y")
         attrs = round_attributes(tables, int(year), names)
         prior = market_prior(attrs, ev_y, months)
-        keys = [("market", 0.0)] + [(s, lam) for s in histories_of for lam in opts["decays"]]
-        grids = [prior.select("event_id", "attribute", "value", pl.col("p").log().alias("market|0.0"))]
+        keys = ["market", *histories_of]
+        grids = [prior.select("event_id", "attribute", "value", pl.col("p").log().alias("market"))]
         for s, hist in histories_of.items():
-            hist_y = hist.join(ev_y.select("event_id"), on="event_id")
-            for lam in opts["decays"]:
-                g = profile(
-                    hist_y,
-                    attrs,
-                    ev_y,
-                    prior,
-                    opts["alpha"],
-                    lam,
-                    opts.get("kernel"),
-                    opts.get("prior", "market") == "uniform",
-                )
-                grids.append(g.rename({"logp": f"{s}|{float(lam)}"}))
+            g = profile(
+                hist.join(ev_y.select("event_id"), on="event_id"), attrs, ev_y, prior, opts["alpha"], opts.get("kernel")
+            )
+            grids.append(g.rename({"logp": s}))
         grid = grids[0]
         for g in grids[1:]:
             grid = grid.join(g, on=["event_id", "attribute", "value"])
         c = candidates.join(ev_y.select("event_id"), on="event_id").join(attrs.drop("date"), on="round_id", how="left")
         for a in names:
-            wide = (
-                grid.filter(pl.col("attribute") == a)
-                .drop("attribute")
-                .rename({f"{s}|{float(lam)}": column_name(s, a, lam) for s, lam in keys})
-            )
+            wide = grid.filter(pl.col("attribute") == a).drop("attribute").rename({s: column_name(s, a) for s in keys})
             c = c.join(wide.rename({"value": a}), on=["event_id", a], how="left")
         out.append(c.drop(*names))
     result = pl.concat(out, how="diagonal")

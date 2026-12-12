@@ -14,7 +14,7 @@ PIPELINE = apply_override(
     HISTORIES_PIPELINE,
     {
         "histories": {"market_months": 24},
-        "features": {"match": {"sources": ["person", "org"], "alpha": 2.0, "decays": [0.0, 0.5]}},
+        "features": {"match": {"sources": ["person", "org"], "alpha": 2.0}},
     },
 )
 
@@ -47,13 +47,9 @@ def test_match_columns():
     f = {r["round_id"]: r for r in match_features(cands, ev, t, PIPELINE).iter_rows(named=True)}
     p_sw = (1 + PRIOR_EPS * 2) / (2 * (1 + PRIOR_EPS * 2))  # 2 sector values in the data
     assert f["R1"]["match_market_sector"] == pytest.approx(math.log(p_sw), rel=1e-6)
-    assert f["R1"]["match_person_sector"] == pytest.approx(math.log((2 + 2 * p_sw) / 4), rel=1e-6)
-    assert f["R4"]["match_person_sector"] == pytest.approx(
-        math.log(2 * (1 - p_sw) / 4), rel=1e-6
-    )  # Retail: never in the history
-    assert f["R1"]["match_person_sector_d0.5"] == pytest.approx(
-        f["R1"]["match_person_sector"], rel=1e-6
-    )  # all weight on one value
+    # sector: 2 values (Software, Retail), smoothed towards 1/2: Software (2 + 2 * 1/2) / (2 + 2)
+    assert f["R1"]["match_person_sector"] == pytest.approx(math.log(3 / 4), rel=1e-6)
+    assert f["R4"]["match_person_sector"] == pytest.approx(math.log(1 / 4), rel=1e-6)  # Retail: never in the history
     # O1's history without P1's rounds: only R2 (Retail)
     assert f["R4"]["match_org_sector"] > f["R1"]["match_org_sector"]
 
@@ -65,11 +61,7 @@ def test_check_reference():
 
 STARTUP_PIPELINE = apply_override(
     PIPELINE,
-    {
-        "features": {
-            "match": {"attributes": ["sector", "path", "team_size", "team_women"], "kernel": {"team_size": 1.0}}
-        }
-    },
+    {"features": {"match": {"attributes": ["sector", "path", "team_size"], "kernel": {"team_size": 1.0}}}},
 )
 
 
@@ -82,15 +74,9 @@ def r4_features(pipeline):
 
 
 def test_startup_attributes():
-    a = {
-        r["round_id"]: r
-        for r in round_attributes(
-            make_tables(), 2023, ("path", "team_size", "team_experience", "team_women")
-        ).iter_rows(named=True)
-    }
-    assert (a["R1"]["path"], a["R1"]["team_size"], a["R1"]["team_women"]) == ("first", "2", "yes")
-    assert (a["R2"]["team_size"], a["R2"]["team_experience"], a["R2"]["team_women"]) == ("na", "na", "na")
-    assert a["R4"]["team_experience"] == "-2"  # -0.5 on a grid of step 0.25: bin -2
+    a = {r["round_id"]: r for r in round_attributes(make_tables(), 2023, ("path", "team_size")).iter_rows(named=True)}
+    assert (a["R1"]["path"], a["R1"]["team_size"]) == ("first", "2")
+    assert a["R2"]["team_size"] == "na"
 
 
 def test_kernel_spreads_a_team_size_to_its_neighbours():
@@ -99,14 +85,3 @@ def test_kernel_spreads_a_team_size_to_its_neighbours():
     no_kernel = r4_features(apply_override(STARTUP_PIPELINE, {"features": {"match": {"kernel": {"team_size": 0.01}}}}))
     assert f["R4"]["match_person_team_size"] > no_kernel["R4"]["match_person_team_size"]
     assert f["R1"]["match_person_team_size"] < no_kernel["R1"]["match_person_team_size"]  # some of R1's mass moved away
-
-
-def test_uniform_prior():
-    f = r4_features(apply_override(STARTUP_PIPELINE, {"features": {"match": {"prior": "uniform"}}}))
-    # sector: 2 values (Software, Retail); history R1, R3 = Software -> Retail gets (0 + 2 * 1/2) / (2 + 2)
-    assert f["R4"]["match_person_sector"] == pytest.approx(math.log(1 / 4), rel=1e-6)
-    assert f["R1"]["match_person_sector"] == pytest.approx(math.log(3 / 4), rel=1e-6)
-    m = r4_features(STARTUP_PIPELINE)
-    assert f["R1"]["match_market_sector"] == pytest.approx(
-        m["R1"]["match_market_sector"]
-    )  # the market itself is unchanged

@@ -133,7 +133,7 @@ come YAML) o con un file YAML (`--override-file`). Una variante va nella sua car
 sweep prendono il suo nome:
 
 ```bash
-uv run python scripts/run.py experiments --override features.match.prior=market --out results/variants/market
+uv run python scripts/run.py experiments --override features.match.alpha=5 --out results/variants/alpha5
 ```
 
 Ogni comando scrive anche quello che stampa in `log/<comando>_<data>_<ora>.log`.
