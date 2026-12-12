@@ -49,9 +49,12 @@ d è `d_model` (64); T = 10 è il numero di token di una riga (il [ROW] e le nov
 
 - **Cosa fa.** Una sola copia delle celle del candidato serve tutti gli esperti. Con il mercato attivo,
   le sue quote m (le colonne `match_market_*`: il logaritmo della quota, tra i round dei 12 mesi prima
-  del taglio, di ognuno dei sette valori del candidato) passano per una proiezione lineare 7 → d sommata
-  al token [ROW] del candidato, solo per g: g(c) = MLP d → d → 1 (GELU) di [ROW] + Lin(m), un numero per
-  candidato. Gli esperti leggono il [ROW] senza m.
+  del taglio, di ognuno dei sette valori del candidato) diventano sette celle numeriche, come ogni numero
+  dei transformer: PLE (intervalli dai quantili delle quote sui candidati dell'addestramento), proiezione
+  8 → d, vettore della colonna. I sette token si sommano al token [ROW] del candidato, solo per g:
+  g(c) = MLP d → d → 1 (GELU) di [ROW] + Σ token(m_a), un numero per candidato. Gli esperti leggono il
+  [ROW] senza m. Con la PLE una quota estrema (una quota nulla vale circa −9,2) cade nel primo intervallo
+  invece di essere moltiplicata così com'è, e ogni attributo ha la sua curva.
 - **Perché.** g(c) è la popolarità: quanto il candidato sarebbe scelto da un investitore qualunque del
   periodo, per ciò che è e per il mercato. Si legge **prima** dei conteggi d'accesso, quindi non vede né
   l'accesso, né le storie, né la persona. Sta fuori dagli esperti e dal gate ed è la stessa per i tre:

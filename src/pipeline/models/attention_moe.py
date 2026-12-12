@@ -17,7 +17,7 @@ expert: it is the popularity g(c), the same in every expert and outside the gate
   invested" and take the network's weight.
 - **Candidate** (one copy for every expert): its cells attend to each other (``row_layers``, shared,
   :class:`.tokens.Cells`). g(c) is read from the ``[ROW]`` token plus, with the market active, its shares m
-  through one linear map (:class:`.tokens.Popularity`): what the round is and the market, never the access,
+  as numeric cells (PLE, as every number; :class:`.tokens.Popularity`): what the round is and the market, never the access,
   the histories or the person. The market enters only g: the experts read the ``[ROW]`` token without m, so
   a person who follows the market does not raise a source's weight.
 - **Person, org, network experts** (as TabPFN v2 / TabICL, every cell stays a token): the source's own
@@ -156,7 +156,7 @@ class _Net(nn.Module):
         T = 1 + len(self.categorical) + len(self.numeric)
         self.history = [s for s in sources if s in TOKEN_SOURCES]
         self.cells = Cells(tok.cat_sizes, tok.edges, d, row_layers, heads, dropout)
-        self.popularity = Popularity(tok.n_market, d, "market" in sources)
+        self.popularity = Popularity(tok.market if "market" in sources else (), d)
         n_years = len(tok.edges["years_before"]) - 1
         hs = self.history
         self.context = nn.ModuleDict({s: History(T, d, heads, layers, dropout, n_years) for s in hs})
@@ -194,7 +194,7 @@ class _Net(nn.Module):
         """log P_s(c): (B, candidates, sources with a history), -inf on padded candidates."""
         c, c_on = row_tokens(self.cells, b, "C_", b["C_mask"], self.categorical, self.numeric)
         c_on[..., 0] = True
-        g = self.popularity(c[:, :, 0], b["C_mkt"])  # the market only in g, the same for every expert
+        g = self.popularity(self.cells, c[:, :, 0], b["C_mkt"])  # the market only in g, the same for every expert
         h, _ = row_tokens(self.cells, b, "H_", b["H_mask"], self.categorical, self.numeric)
         out = []
         for s in self.history:
@@ -364,7 +364,7 @@ class AttentionMoE:
         self.gate_inputs = GateInputs()
         self.gate_inputs(train, self.experts, fit=True)
         t = self.tok.stack([self._encode(b, with_label=True) for b in train.sampled_batches() if b.events.height])
-        self.tok.learn_priors(t)
+        self.tok.learn_candidate_edges(t)
         E, _ = chosen_pairs(t)
         keep = np.arange(len(E))
         quarter = t["quarter"][E]

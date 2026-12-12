@@ -23,7 +23,7 @@ Trained with a softmax over each event's training candidates (``candidates.train
 chosen round, the event's other chosen rounds left out, weighted 1/n so that every event weighs 1. The epoch
 count is chosen by NDCG@10 on the last ``early_stopping_quarters`` quarters of the training events (trained on the
 others), then the model is trained again on all of them for that many epochs: the validation set is
-never seen. Ablations drop the rows of a source (the market: its shares and their linear map, so g reads
+never seen. Ablations drop the rows of a source (the market: its share cells, so g reads
 the ``[ROW]`` token alone; the network: also ``prior_network``; the org: also ``prior_org``). Runs on the GPU
 when there is one.
 """
@@ -71,7 +71,7 @@ class _Net(nn.Module):
         self.cells = Cells(tok.cat_sizes, tok.edges, d, row_layers, heads, dropout)
         self.src = nn.Embedding(len(TOKEN_SOURCES), d)
         self.context = History(T, d, heads, layers, dropout, len(tok.edges["years_before"]) - 1)
-        self.popularity = Popularity(tok.n_market, d, "market" in active)
+        self.popularity = Popularity(tok.market if "market" in active else (), d)
         self.cand = nn.Sequential(nn.Linear(d, d), nn.GELU(), nn.Linear(d, d))
         self.read = MultiHead(d, heads, dropout)
         self.out = nn.Sequential(nn.Linear(3 * d, d), nn.GELU(), nn.Linear(d, 1))
@@ -86,7 +86,7 @@ class _Net(nn.Module):
         x, bias = self.context(h, years, b["H_mask"], self.cells.edges_years_before, extra=user)
         c, on = row_tokens(self.cells, b, "C_", b["C_mask"], self.categorical, self.numeric)
         on[..., 0] = True
-        row, g = c[:, :, 0], self.popularity(c[:, :, 0], b["C_mkt"])  # the market only in g
+        row, g = c[:, :, 0], self.popularity(self.cells, c[:, :, 0], b["C_mkt"])  # the market only in g
         for s in self.priors:
             row = row + self.cells.numeric_cell(f"prior_{s}", b[f"C_prior_{s}"])
         q = self.cand(torch.cat([row.unsqueeze(2), c[:, :, 1:]], 2))
@@ -204,7 +204,7 @@ class AttentionRanker:
         t = self.tok.stack(
             [self.tok.encode(b, self.active, with_label=True) for b in train.sampled_batches() if b.events.height]
         )
-        self.tok.learn_priors(t)
+        self.tok.learn_candidate_edges(t)
         E, _ = chosen_pairs(t)
         keep = np.arange(len(E))
         quarter = t["quarter"][E]

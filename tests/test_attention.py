@@ -172,7 +172,7 @@ def test_access_counts_go_with_their_source(d):
 
 def test_popularity_sees_only_the_round_and_the_market(d):
     """g(c) moves with the market, never with the access counts, the histories or the person; the market enters only
-    g (q never moves with it); without the market there is no market map. The combiner reads
+    g (q never moves with it); the market shares are PLE cells (edges from the training candidates); without the market g reads none. The combiner reads
     [mean a | mean a*q | u]."""
     import torch
 
@@ -202,7 +202,8 @@ def test_popularity_sees_only_the_round_and_the_market(d):
     assert m.net.out[0].in_features == 3 * m.d
     no_market = small()
     no_market.fit(d[("W1", "train")], None, ("person", "org", "network"))
-    assert no_market.net.popularity.market is None
+    assert {f"market_{a}" for a in m.tok.market} <= set(m.net.cells.num)
+    assert no_market.net.popularity.market == ()
 
 
 def test_one_example_per_chosen_round(d):

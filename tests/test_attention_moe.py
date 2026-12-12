@@ -94,7 +94,7 @@ def changed_experts(m, b, other) -> list[bool]:
 
 def test_popularity_is_shared_and_sees_only_the_round_and_the_market(d, fitted):
     """g(c) is the same in every expert: it moves with the market, never with the access counts, the histories or the
-    person. The market enters only g: no expert's q moves with it. Without the market there is no market map."""
+    person. The market enters only g: no expert's q moves with it. The market shares are PLE cells; without the market g reads none."""
     t = fitted._arrays(next(d[("W1", "val")].batches()).for_scoring(), with_label=False)
     b = fitted._batch(t, np.arange(len(t["C_mask"])))
     changes = {
@@ -126,7 +126,7 @@ def test_popularity_is_shared_and_sees_only_the_round_and_the_market(d, fitted):
     assert all(torch.equal(q[i][on], q[n + i][on]) for i in range(n))  # but never through q
     no_market = small()
     no_market.fit(d[("W1", "train")], None, ("person", "org", "network"))
-    assert no_market.net.popularity.market is None
+    assert no_market.net.popularity.market == ()
 
 
 def test_each_expert_reads_only_its_cells_of_the_person_row(d, fitted):

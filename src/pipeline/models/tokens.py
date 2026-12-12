@@ -25,7 +25,8 @@ the last training cut) and turns a :class:`ChoiceData` (one quarter) into arrays
   the chosen rounds; ``C_prior_network`` and ``C_prior_org``, log1p of how many of the usual co-investors of
   the person, and of the person's org at the cut, invested in the candidate's company before the cut
   (:data:`pipeline.features.candidate.PRIORS`; unused without the network, without the org); ``C_mkt``, the
-  market match columns (unused without the market);
+  market match columns (one numeric cell each, ``market_<attribute>``, read only by g; unused without the
+  market);
 - ``U_*``: the person row: the history sizes of person, org and network, years since the last round, org size,
   the org's median round amount, investor type, role group; the cells of an inactive source
   (:data:`pipeline.models.base.SOURCE_CELLS`) off.
@@ -56,8 +57,18 @@ ROUND_NUMERIC = ("amount", "company_age", "team_size", "stage_rank", "years_befo
 #: The cells of the person row: the inputs of the AttentionMoE's gate.
 PERSON_CATEGORICAL = tuple(EVENT_CATEGORICAL)
 PERSON_NUMERIC = ("n_person", "n_org", "n_network", "years_since_last", "org_size", "org_median_round_amount")
+#: Every attribute ``features.match.attributes`` can list: one market cell each.
+MARKET_ATTRIBUTES = ("sector", "stage", "country", "size", "age", "path", "team_size")
 #: Column ids.
-COLUMNS = (*ROUND_CATEGORICAL, *ROUND_NUMERIC, *PERSON_CATEGORICAL, *PERSON_NUMERIC, "prior_network", "prior_org")
+COLUMNS = (
+    *ROUND_CATEGORICAL,
+    *ROUND_NUMERIC,
+    *PERSON_CATEGORICAL,
+    *PERSON_NUMERIC,
+    "prior_network",
+    "prior_org",
+    *(f"market_{a}" for a in MARKET_ATTRIBUTES),
+)
 
 
 def ple(x: torch.Tensor, edges: torch.Tensor) -> torch.Tensor:
@@ -218,20 +229,21 @@ def column_readout(attn: MultiHead, q: torch.Tensor, x: torch.Tensor, bias: torc
 
 class Popularity(nn.Module):
     """The popularity g(c): an MLP (d -> d -> 1, GELU) of the candidate's ``[ROW]`` token plus, with the market
-    active, its shares m (``C_mkt``) through one linear map; one number per candidate. The market enters only
-    here: the ``[ROW]`` token the rest of the model reads stays without m, so the market moves every expert's
-    candidates alike and never a source's own comparison. g sees what the round is and the market, never the
-    access counts, the histories or the person."""
+    active, one numeric cell per market share (``C_mkt``: PLE, linear map, column embedding, as every number
+    of the transformers); one number per candidate. The market enters only here: the ``[ROW]`` token the rest
+    of the model reads stays without it, so the market moves every expert's candidates alike and never a
+    source's own comparison. g sees what the round is and the market, never the access counts, the histories
+    or the person."""
 
-    def __init__(self, n_market: int, d: int, market: bool):
+    def __init__(self, market: tuple[str, ...], d: int):
         super().__init__()
-        self.market = nn.Linear(n_market, d) if market else None
+        self.market = market  # the market attributes, () without the market
         self.g = nn.Sequential(nn.Linear(d, d), nn.GELU(), nn.Linear(d, 1))
 
-    def forward(self, row: torch.Tensor, m: torch.Tensor) -> torch.Tensor:
-        """``row``: (B, K, d) the candidates' ``[ROW]`` tokens; ``m``: (B, K, n_market). g: (B, K)."""
-        if self.market is not None:
-            row = row + self.market(m)
+    def forward(self, cells: Cells, row: torch.Tensor, m: torch.Tensor) -> torch.Tensor:
+        """``row``: (B, K, d) the candidates' ``[ROW]`` tokens; ``m``: (B, K, attributes). g: (B, K)."""
+        for i, a in enumerate(self.market):
+            row = row + cells.numeric_cell(f"market_{a}", m[..., i])
         return self.g(row).squeeze(-1)
 
 
@@ -289,7 +301,8 @@ class RoundTokenizer:
             raise ValueError("the histories need a max_len (features.history)")
         self.max_len = train.histories.max_len
         last_cut = train.events["cut"].max()
-        self.n_market = len(attributes(train.pipeline))
+        self.market = attributes(train.pipeline)
+        self.n_market = len(self.market)
         self.rounds = round_cells(train.tables, train.pipeline)
         seen = self.rounds.filter(pl.col("date") < last_cut)
         self.vocab = {c: self._codes_of(seen[c]) for c in ROUND_CATEGORICAL}
@@ -300,9 +313,13 @@ class RoundTokenizer:
         values |= {c: self._signed_log(ev[c]) for c in PERSON_NUMERIC}
         self.edges = {c: self._edges(v) for c, v in values.items()}
 
-    def learn_priors(self, t: dict[str, Any]) -> None:
-        """The edges of ``prior_network`` and ``prior_org`` from the encoded training arrays ``t``: most candidates
-        have none, so the bins are the quantiles of the others, 0 below them."""
+    def learn_candidate_edges(self, t: dict[str, Any]) -> None:
+        """The edges of the candidate's market cells and access counts, from the encoded training arrays ``t``.
+        Market: the quantiles of each share over the training candidates. Access: most candidates have none, so
+        the bins are the quantiles of the others, 0 below them."""
+        shares = t["C_mkt"][t["C_mask"]]
+        for i, a in enumerate(self.market):
+            self.edges[f"market_{a}"] = self._edges(pl.Series(shares[:, i]))
         for s in PRIORS:
             v = t[f"C_prior_{s}"][t["C_mask"]]
             v = v[v > 0]
