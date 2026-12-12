@@ -156,7 +156,9 @@ d è `d_model` (64); T = 10 è il numero di token di una riga (il [ROW] e le nov
   non si vede mai.
 - **Candidati e calcolo:** quelli di `candidates.train_sampler`; una run per seme di `seeds.models`; GPU se c'è.
 - **Ablazioni** (`active_sources`): senza una fonte con una storia sparisce il suo esperto (e il suo
-  conteggio d'accesso); senza mercato niente m sul [ROW], quindi nemmeno in g. Con il solo mercato attivo
+  conteggio d'accesso), le sue celle della persona si spengono in ogni u_s e escono da x (`SOURCE_CELLS`:
+  la regola in [features.md](features.md), uguale per i tre modelli); senza mercato niente m sul [ROW],
+  quindi nemmeno in g. Con il solo mercato attivo
   il modello non ha esperti e `fit` si ferma con un errore.
 
 ## Uscite

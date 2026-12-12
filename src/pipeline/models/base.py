@@ -8,7 +8,8 @@ default), the same for every model. A training set can ask for the candidates of
 ``candidates.train_sampler`` (:meth:`ChoiceData.sampled_batches`).
 
 Ablations are the ``active_sources`` passed to :meth:`Ranker.fit`, the same for
-every model (``sources:`` in ``pipeline.yaml``).
+every model (``sources:`` in ``pipeline.yaml``). Without a source a model sees nothing that comes from it:
+its history, its access count and its person cells (:data:`SOURCE_CELLS`) are not there, not 0.
 """
 
 from __future__ import annotations
@@ -20,6 +21,23 @@ import polars as pl
 
 from pipeline import candidates as C
 from pipeline.histories import SOURCES, Histories
+
+#: The person cells (event features) that come from each source, gone without it: the person's history size and
+#: the years since their last round (from their rounds); the org's history size, size and median round amount;
+#: the network's history size. ``investor_type`` and ``role_group`` say who the person is and stay in every
+#: ablation; the market has no person cell (its shares are on the candidate).
+SOURCE_CELLS = {
+    "person": ("n_person", "years_since_last"),
+    "org": ("n_org", "org_size", "org_median_round_amount"),
+    "network": ("n_network",),
+    "market": (),
+}
+
+
+def inactive_cells(active: tuple[str, ...]) -> set[str]:
+    """The person cells of the sources not in ``active``."""
+    return {c for s, cells in SOURCE_CELLS.items() if s not in active for c in cells}
+
 
 #: The answer, or what gives it away: hidden from :meth:`Ranker.score`. ``choices`` holds the chosen rounds, their
 #: dates (the rounds of the same day are a few dozen of ~3,000 candidates), the entity the person represented

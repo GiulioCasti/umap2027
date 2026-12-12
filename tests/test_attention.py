@@ -5,7 +5,16 @@ import pytest
 from pipeline import evaluation as V
 from pipeline import events as E
 from pipeline.experiments import make_model
-from pipeline.models.tokens import MISSING, PAD, PERSON_CATEGORICAL, ROUND_NUMERIC, TOKEN_SOURCES, UNSEEN, ple
+from pipeline.models.tokens import (
+    MISSING,
+    PAD,
+    PERSON_CATEGORICAL,
+    PERSON_NUMERIC,
+    ROUND_NUMERIC,
+    TOKEN_SOURCES,
+    UNSEEN,
+    ple,
+)
 from synthetic import RANDOM_PIPELINE, make_random_tables
 
 
@@ -36,6 +45,9 @@ def test_ablation_drops_tokens(d):
     assert x["H_mask"].shape[1] == m.tok.max_len["person"]
     assert set(np.unique(x["H_src"][x["H_mask"]])) <= {TOKEN_SOURCES.index("person")}
     assert m.score(b.for_scoring()).height == b.candidates.height
+    off = {c for c, on in zip(PERSON_NUMERIC, x["U_num_on"][0], strict=True) if not on}
+    assert off == {"n_org", "n_network", "org_size", "org_median_round_amount"}  # off, not 0
+    assert x["U_num_on"].all(0).sum() == len(PERSON_NUMERIC) - len(off)
 
 
 def test_without_market_zeroes_its_columns(d):

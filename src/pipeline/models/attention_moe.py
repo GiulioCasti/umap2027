@@ -71,7 +71,7 @@ from torch import nn
 from pipeline.features.candidate import PRIORS
 from pipeline.features.event import EVENT_CATEGORICAL, event_features
 from pipeline.histories import SOURCES
-from pipeline.models.base import ChoiceData
+from pipeline.models.base import ChoiceData, inactive_cells
 from pipeline.models.tokens import (
     PERSON_CATEGORICAL,
     PERSON_NUMERIC,
@@ -103,7 +103,8 @@ PERSON_CELLS = {
 class GateInputs:
     """The inputs x of the gate and which sources an event can weigh. x: log1p of the history sizes of person, org
     and network; ``years_since_last``, log1p(``org_size``) and log1p(``org_median_round_amount``), each with a missing
-    indicator (missing -> 0); all standardised on the training events; ``investor_type`` and ``role_group`` one-hot
+    indicator (missing -> 0), without the cells of the sources not in ``sources`` (:data:`.base.SOURCE_CELLS`,
+    an ablation); all standardised on the training events; ``investor_type`` and ``role_group`` one-hot
     (training categories; null and unseen -> all zero: a null role is an angel's, already in ``investor_type``). Means, standard deviations and categories
     from the training events (``fit=True``)."""
 
@@ -117,19 +118,18 @@ class GateInputs:
         empty history is masked), sorted by event. An event where no source of ``sources`` has a history (an
         ablation) keeps them all."""
         f = event_features(data).sort("event_id")
-        num = (
-            f.select(
-                *[pl.col(f"n_{s}").fill_null(0).log1p().alias(f"n_{s}") for s in TOKEN_SOURCES],
-                pl.col("years_since_last").fill_null(0.0),
-                pl.col("years_since_last").is_null().cast(pl.Float64).alias("years_missing"),
-                pl.col("org_size").fill_null(0).log1p().alias("org_size"),
-                pl.col("org_size").is_null().cast(pl.Float64).alias("org_size_missing"),
-                pl.col("org_median_round_amount").fill_null(0).log1p().alias("org_median_round_amount"),
-                pl.col("org_median_round_amount").is_null().cast(pl.Float64).alias("org_median_round_amount_missing"),
-            )
-            .to_numpy()
-            .astype(float)
-        )
+        gone = inactive_cells(sources)
+        columns = {
+            **{f"n_{s}": [pl.col(f"n_{s}").fill_null(0).log1p()] for s in TOKEN_SOURCES},
+            **{
+                c: [
+                    (pl.col(c).fill_null(0.0) if c == "years_since_last" else pl.col(c).fill_null(0).log1p()).alias(c),
+                    pl.col(c).is_null().cast(pl.Float64).alias(f"{c}_missing"),
+                ]
+                for c in ("years_since_last", "org_size", "org_median_round_amount")
+            },
+        }
+        num = f.select(e for c, es in columns.items() if c not in gone for e in es).to_numpy().astype(float)
         cats = {c: f[c] for c in EVENT_CATEGORICAL}
         if fit:
             self.mean, self.std = num.mean(0), num.std(0)

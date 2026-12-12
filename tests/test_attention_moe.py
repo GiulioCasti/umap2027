@@ -216,3 +216,5 @@ def test_gate_one_hot_has_no_null_category(d):
     assert roles.null_count() > 0
     start = X.shape[1] - len(g.categories["role_group"])
     assert X[roles.is_null().to_numpy(), start:].sum() == 0
+    _, without_org, _ = GateInputs()(train, ("person", "network"), fit=True)
+    assert without_org.shape[1] == X.shape[1] - 5  # n_org, org_size and the median amount, each with its flag

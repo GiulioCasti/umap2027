@@ -39,7 +39,10 @@ def test_lgbm_ablation_drops_columns(d):
     m = small()
     m.fit(d[("W1", "train")], None, ("person", "market"))
     assert m.feature_names and not [c for c in m.feature_names if "_org" in c or "_network" in c]
+    assert not {"n_org", "n_network", "org_size", "org_median_round_amount"} & set(m.feature_names)
     assert set(m.importance_by_source()) <= {"person", "market", "candidate", "event"}
+    m.fit(d[("W1", "train")], None, ("org", "network", "market"))  # without the person: their cells too
+    assert not {"n_person", "years_since_last"} & set(m.feature_names) and "org_size" in m.feature_names
 
 
 def test_lgbm_beats_random(d):

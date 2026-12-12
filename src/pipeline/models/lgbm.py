@@ -6,7 +6,7 @@ same values the transformers read as cells: ``cand_*``), ``prior_network`` and `
 the usual co-investors of the person, and of the person's org at the cut, already invested in the candidate's
 company; each not there without its source) and the
 event's features (:func:`pipeline.features.event.event_features`, without ``n_past_rounds``: the same
-rounds as ``n_person``; the history sizes of the active sources only). One query group per event, label = chosen. It learns from the
+rounds as ``n_person``; without a source, its cells :data:`pipeline.models.base.SOURCE_CELLS`). One query group per event, label = chosen. It learns from the
 training candidates of ``candidates.train_sampler`` (1,000 per event, its chosen rounds and uniform negatives), a quarter at
 a time, and has no early stopping: ``n_estimators`` and the other settings are chosen on
 the validation set like any other setting, so the validated and the tested model are
@@ -24,7 +24,7 @@ from pipeline.features.candidate import PRIORS, round_cells
 from pipeline.features.event import EVENT_CATEGORICAL, EVENT_NUMERIC, event_features
 from pipeline.features.match import match_features
 from pipeline.histories import SOURCES
-from pipeline.models.base import ChoiceData
+from pipeline.models.base import ChoiceData, inactive_cells
 
 #: The candidate's own attributes, as columns ``cand_<name>``.
 CANDIDATE_CATEGORICAL = ("sector", "stage", "country", "path")
@@ -67,8 +67,7 @@ class LambdaRank:
         if "market" not in self.active:
             f = f.drop(pl.selectors.starts_with("match_market_"))
         # n_past_rounds: the same rounds as n_person, which every model reads
-        drop = ["n_past_rounds", *[f"n_{s}" for s in ("person", "org", "network") if s not in self.active]]
-        ev = event_features(data).drop(drop)
+        ev = event_features(data).drop("n_past_rounds", *inactive_cells(self.active))
         ev = ev.with_columns(pl.col([c for c in EVENT_NUMERIC if c in ev.columns]).cast(pl.Float32))
         cells = round_cells(data.tables, data.pipeline).select(
             "round_id",

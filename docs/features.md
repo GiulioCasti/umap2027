@@ -333,10 +333,14 @@ i candidati dell'evento. È il tetto: non dice quale fonte governa la scelta.
 e rete; delle colonne di corrispondenza usano solo le 7 del mercato, sommate al token [ROW] del
 candidato ([attention_moe.md](attention_moe.md)).
 
-**Ablazioni** (`sources:` in configurazione). Togliere una fonte toglie le sue colonne, il suo
-conteggio d'accesso (rete e fondo) e, in LightGBM e nella riga della persona dei transformer, la sua
-dimensione di storia; gli ingressi x del gate dell'AttentionMoE tengono le tre dimensioni, e il gate
-non pesa la fonte tolta.
+**Ablazioni** (`sources:` in configurazione). Senza una fonte un modello non vede nulla che venga da lei: non le sue righe, non il suo conteggio d'accesso,
+non le sue celle della persona (`models.base.SOURCE_CELLS`). Le celle sono: persona → `n_person` e anni dall'ultimo
+round (calcolati dai suoi round); fondo → `n_org`, `org_size`, importo mediano del fondo; rete → `n_network`;
+mercato → nessuna (le sue quote stanno sul candidato). Non valgono 0 (che vorrebbe dire «storia vuota»): non ci
+sono. In LightGBM escono le colonne, nella riga della persona dei transformer le celle si spengono con la maschera,
+dagli ingressi x del gate escono le colonne (con i loro indicatori di mancante). Tipo d'investitore e fascia di
+ruolo dicono chi è la persona e restano in ogni ablazione. Togliendo la persona, fondo e rete restano quelli
+definiti da lei (il fondo del suo ultimo round, i suoi co-investitori abituali): senza di lei non esisterebbero.
 
 ---
 

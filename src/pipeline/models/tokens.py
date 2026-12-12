@@ -24,11 +24,11 @@ the last training cut) and turns a :class:`ChoiceData` (one quarter) into arrays
 - ``C_*``: the candidate rows, the same cells without years before the cut; ``C_chosen`` (with the labels),
   the chosen rounds; ``C_prior_network`` and ``C_prior_org``, log1p of how many of the usual co-investors of
   the person, and of the person's org at the cut, invested in the candidate's company before the cut
-  (:data:`pipeline.features.candidate.PRIORS`; 0 without the network, without the org); ``C_mkt``, the market
-  match columns (0 without the market);
-- ``U_*``: the person row, the inputs of the AttentionMoE's gate (:class:`.attention_moe.GateInputs`): the history
-  sizes of the active sources, years since the last round, org size, the org's median round amount,
-  investor type, role group.
+  (:data:`pipeline.features.candidate.PRIORS`; unused without the network, without the org); ``C_mkt``, the
+  market match columns (unused without the market);
+- ``U_*``: the person row: the history sizes of person, org and network, years since the last round, org size,
+  the org's median round amount, investor type, role group; the cells of an inactive source
+  (:data:`pipeline.models.base.SOURCE_CELLS`) off.
 """
 
 from __future__ import annotations
@@ -44,7 +44,7 @@ from pipeline.config import apply_override
 from pipeline.features.candidate import PRIORS, round_cells
 from pipeline.features.event import EVENT_CATEGORICAL, event_features
 from pipeline.features.match import attributes, match_features
-from pipeline.models.base import ChoiceData
+from pipeline.models.base import ChoiceData, inactive_cells
 
 #: The sources read row by row (the market is a summary of the candidate).
 TOKEN_SOURCES = ("person", "org", "network")
@@ -427,7 +427,6 @@ class RoundTokenizer:
             C["C_chosen"][e, p] = c["is_chosen"].to_numpy()
 
         f = ev.select("event_id").join(event_features(data), on="event_id", how="left", maintain_order="left")
-        f = f.with_columns(pl.lit(0).alias(f"n_{s}") for s in TOKEN_SOURCES if s not in active)
         U = {
             # an angel has no org, hence no role: no cell (investor_type already says Angel), not a missing value
             "U_cat": np.where(
@@ -443,7 +442,8 @@ class RoundTokenizer:
                 ],
                 -1,
             ),
-            "U_num_on": np.ones((n, len(PERSON_NUMERIC)), bool),
+            # the cells of the inactive sources are off (not there), not 0 (an empty history)
+            "U_num_on": np.tile([c not in inactive_cells(active) for c in PERSON_NUMERIC], (n, 1)),
         }
         out = {
             **H,
