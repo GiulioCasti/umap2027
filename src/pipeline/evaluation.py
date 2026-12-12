@@ -15,8 +15,8 @@ then resamples people as with one seed.
   event: investor type and history band at the cut; of the chosen round: angel or not, stage, lead,
   syndicate). A group of chosen rounds keeps only those rounds: the others of the event are neither
   positives nor negatives there; the scores are the same, only read again.
-- :func:`run`: the protocol: ``fit(train, val)``, then ``fit(train + val, None)`` with the chosen
-  settings, then positions on the test events.
+- :func:`validate`: fit on the training events, positions on the validation (every choice is made here);
+  :func:`run`: one fit on train + validation with the chosen settings, positions on the test events.
 - :func:`save_run`: positions per chosen round and the configuration used, in ``results/``.
 """
 

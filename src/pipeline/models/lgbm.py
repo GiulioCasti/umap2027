@@ -35,11 +35,12 @@ CATEGORICAL = [*EVENT_CATEGORICAL, *[f"cand_{c}" for c in CANDIDATE_CATEGORICAL]
 class LambdaRank:
     def __init__(
         self,
-        n_estimators: int = 500,
-        learning_rate: float = 0.05,
-        num_leaves: int = 31,
-        min_data_in_leaf: int = 50,
-        objective: str = "lambdarank",
+        *,
+        n_estimators: int,
+        learning_rate: float,
+        num_leaves: int,
+        min_data_in_leaf: int,
+        objective: str,
         seed: int = 0,
         name: str = "LightGBM",
     ):

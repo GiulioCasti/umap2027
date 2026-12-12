@@ -3,9 +3,10 @@ import pytest
 
 from pipeline import evaluation as V
 from pipeline import events as E
+from pipeline.experiments import make_model
 from pipeline.features.event import EVENT_CATEGORICAL, event_features
 from pipeline.models.baselines import RandomRanker
-from pipeline.models.lgbm import CATEGORICAL, LambdaRank
+from pipeline.models.lgbm import CATEGORICAL
 from synthetic import RANDOM_PIPELINE, make_random_tables
 
 
@@ -16,7 +17,7 @@ def d():
 
 
 def small(**kw):
-    return LambdaRank(n_estimators=20, min_data_in_leaf=1, **kw)
+    return make_model("LightGBM", {"n_estimators": 20, "min_data_in_leaf": 1, **kw}, RANDOM_PIPELINE)
 
 
 def mrr(pos):

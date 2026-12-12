@@ -28,7 +28,7 @@ expert: it is the popularity g(c), the same in every expert and outside the gate
   candidates are the test rows: each candidate cell, through the expert's own MLP, attends to the same
   column of the history (``[SUM_s]`` among the keys, so a one-round history always has a place to look),
   never to the other candidates; the score is bilinear per column and averaged over the candidate's
-  cells, ``s_s(c) = mean_f c_f' W_s a_f(c) / sqrt(d)``: the field-by-field comparison of the match
+  cells, ``s_s(c) = mean_f q_f' W_s a_f(c) / sqrt(d)``, q the candidate cells after the expert's MLP: the field-by-field comparison of the match
   features, learned. ``s_s`` has no term of the candidate alone: that is g(c), shared, so no expert can
   take a source's weight by learning popularity.
 - **The person in each expert** (u_s): the person row (the cells of the gate inputs) through the shared
@@ -223,18 +223,19 @@ class _Net(nn.Module):
 class AttentionMoE:
     def __init__(
         self,
-        d_model: int = 64,
-        layers: int = 2,
-        row_layers: int = 1,
-        heads: int = 4,
-        dropout: float = 0.1,
-        lr: float = 1e-3,
-        weight_decay: float = 1e-4,
-        batch_size: int = 64,
-        max_epochs: int = 8,
-        warmup_epochs: int = 2,
-        early_stopping_quarters: int = 4,
-        ple_bins: int = 8,
+        *,
+        d_model: int,
+        layers: int,
+        row_layers: int,
+        heads: int,
+        dropout: float,
+        lr: float,
+        weight_decay: float,
+        batch_size: int,
+        max_epochs: int,
+        warmup_epochs: int,
+        early_stopping_quarters: int,
+        ple_bins: int,
         seed: int = 0,
         name: str = "AttentionMoE",
         device: str | None = None,
