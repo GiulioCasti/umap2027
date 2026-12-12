@@ -46,7 +46,7 @@ def test_the_lists_of_runs():
     assert all(r["settings"] == {} for r in exp)  # experiments use the params
     no_abl = apply_override(RANDOM_PIPELINE, {"sweeps": {"experiments": {"ablations": []}}})
     assert [(X.name(r), r["seed"]) for r in X.experiment_runs(no_abl, "test")] == [
-        (m, k) for k in (0, 1) for m in ("random", "LightGBM", "AttentionMoE", "Attention")
+        (m, k) for k in (0, 1) for m in ("random", "LightGBM", "AttentionMoE", "Attention", "AttentionMoE split")
     ]
     one = apply_override(no_abl, {"sweeps": {"experiments": {"models": ["AttentionMoE"]}}})
     assert [X.name(r) for r in X.experiment_runs(one)] == ["AttentionMoE", "AttentionMoE"]
@@ -84,7 +84,7 @@ def test_every_model_runs_once_per_seed():
     seeds = RANDOM_PIPELINE["seeds"]["models"]
     exp = X.experiment_runs(RANDOM_PIPELINE)
     models = {X.name(r) for r in exp}
-    assert len(models) == 1 + 1 + 2 * 5 and len(exp) == len(models) * len(seeds)  # random, Attention, 2 x 5 ablations
+    assert len(models) == 1 + 1 + 2 * 5 + 1 and len(exp) == len(models) * len(seeds)  # random, Attention, 2 x 5, split
     assert sorted((X.name(r), r["seed"]) for r in exp) == sorted((m, k) for m in models for k in seeds)
     quick = apply_override(RANDOM_PIPELINE, parse_override(["seeds.models=[0]"]))
     assert len(X.experiment_runs(quick)) == len(models)
@@ -134,7 +134,7 @@ def test_execute_test_stage(d, tmp_path):
 
 def test_sweeps_hand_back_the_runs():
     exp = X.experiment_sweep(RANDOM_PIPELINE, "val", "main")
-    assert exp["method"] == "grid" and len(exp["parameters"]["run"]["values"]) == 12 * 2  # every run, both seeds
+    assert exp["method"] == "grid" and len(exp["parameters"]["run"]["values"]) == 13 * 2  # every run, both seeds
     config = {k: v.get("value") for k, v in exp["parameters"].items() if "value" in v}
     for value, run in zip(exp["parameters"]["run"]["values"], X.experiment_runs(RANDOM_PIPELINE), strict=True):
         assert X.run_from_sweep({**config, "run": value}, RANDOM_PIPELINE) == run

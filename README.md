@@ -101,7 +101,7 @@ anche su un server.
 | Passaggio | Notebook | Comando | Tempo, memoria |
 |---|---|---|---|
 | CSV → tabelle comuni | `01_dati.ipynb` (fino alla fine, salva le tabelle) | `scripts/run.py tables` | ~10 s, 2 GB |
-| esperimenti sulla validazione: casuale, LightGBM, AttentionMoE, Attention con le impostazioni scelte, W1 e W2, senza le fonti di `sweeps.experiments.ablations`, una alla volta (solo i modelli di `ablation_models`: LightGBM e AttentionMoE); ogni modello una volta per seme di `seeds.models` | `02_modelli.ipynb`, sezioni 1–3 (senza ablazioni, un seme) | `scripts/run.py experiments` | ~20 min per seme, ~2 h con le ablazioni; qualche GB |
+| esperimenti sulla validazione: casuale, LightGBM, AttentionMoE, Attention, AttentionMoE split (in appendice) con le impostazioni scelte, W1 e W2, senza le fonti di `sweeps.experiments.ablations`, una alla volta (solo i modelli di `ablation_models`: LightGBM e AttentionMoE); ogni modello una volta per seme di `seeds.models` | `02_modelli.ipynb`, sezioni 1–3 (senza ablazioni, un seme) | `scripts/run.py experiments` | ~20 min per seme, ~2 h con le ablazioni; qualche GB |
 | ricerca degli iperparametri bayesiana, solo sulla validazione di W1, su tutti i candidati, ogni punto con il seme `seeds.search` | — | `scripts/run.py search --model LightGBM` (o `AttentionMoE`, `Attention`) | ~1 h LightGBM per seme; i neurali sul server con la GPU |
 | test, a configurazione chiusa | `02_modelli.ipynb`, sezione 4 (`ESEGUI_TEST`) | `scripts/run.py experiments --stage test` | |
 

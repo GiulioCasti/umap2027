@@ -21,6 +21,11 @@ def angel(data):
     return data.events["event_id"].is_in(a)
 
 
+def test_make_model_split():
+    m = make_model("AttentionMoE split", {}, RANDOM_PIPELINE)
+    assert isinstance(m, SplitByAngel) and m.name == "AttentionMoE split"
+
+
 def gated():
     """A small AttentionMoE: the model with a gate, whose weights and responsibilities the split must keep."""
     return make_model("AttentionMoE", {}, RANDOM_PIPELINE)

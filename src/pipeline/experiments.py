@@ -47,9 +47,12 @@ from pipeline.models.attention_moe import AttentionMoE
 from pipeline.models.base import ChoiceData
 from pipeline.models.baselines import RandomRanker
 from pipeline.models.lgbm import LambdaRank
+from pipeline.models.split import SplitByAngel
 
 #: The families with settings to choose (``models.<family>.space``).
 FAMILIES = ("LightGBM", "AttentionMoE", "Attention")
+#: ``<family> split``: one copy of the family for the angels, one for the others (:class:`.models.split.SplitByAngel`).
+SPLIT = " split"
 
 
 def references(pipeline: dict[str, Any], seed: int | None = None) -> dict[str, Callable[[], Any]]:
@@ -60,8 +63,12 @@ def references(pipeline: dict[str, Any], seed: int | None = None) -> dict[str, C
 
 def make_model(family: str, settings: dict[str, Any], pipeline: dict[str, Any], seed: int | None = None) -> Any:
     """``random``, or LightGBM / AttentionMoE / Attention with ``models.<family>.params`` updated by ``settings`` (a
-    point of the search), with ``seed`` (None = the first of ``seeds.models``)."""
+    point of the search), with ``seed`` (None = the first of ``seeds.models``); ``<family> split`` the same family
+    split by angel (:class:`.models.split.SplitByAngel`, a robustness check for the appendix)."""
     seed = pipeline["seeds"]["models"][0] if seed is None else seed
+    if family.endswith(SPLIT):
+        base = family.removesuffix(SPLIT)
+        return SplitByAngel(lambda: make_model(base, settings, pipeline, seed), name=family)
     if family == "random":
         return references(pipeline, seed)["random"]()
     params = {**pipeline["models"][family]["params"], **settings}
@@ -129,7 +136,7 @@ def experiment_runs(pipeline: dict[str, Any], stage: str = "val") -> list[dict[s
     source of ``ablations``. Every run once per seed of ``seeds.models``, seed by seed: the first seed gives every
     model first."""
     opts = pipeline["sweeps"]["experiments"]
-    unknown = set(opts["models"]) - {"random", *FAMILIES}
+    unknown = set(opts["models"]) - {"random", *FAMILIES, *(f + SPLIT for f in FAMILIES)}
     if unknown:
         raise ValueError(f"sweeps.experiments.models: unknown {sorted(unknown)}")
     unknown = set(opts["ablations"]) - set(pipeline["sources"])

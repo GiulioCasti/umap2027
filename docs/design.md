@@ -214,7 +214,8 @@ conteggi. Misure: [features.md](features.md), sezione B.3.
   tabellare: colonne di corrispondenza, caratteristiche della persona, il candidato da solo e i
   conteggi d'accesso `prior_network` e `prior_org` delle fonti attive, con gli stessi valori dei
   transformer, `features/candidate.py`), `SplitByAngel`
-  (una copia del modello per gli angel e una per gli altri: controllo di robustezza), `AttentionMoE`
+  (una copia del modello per gli angel e una per gli altri: controllo di robustezza in appendice;
+  negli esperimenti `AttentionMoE split`, con i `params` dell'AttentionMoE), `AttentionMoE`
   (un mixture of experts con un esperto transformer sulla storia di ogni fonte, attenzione alternata sulla riga e
   sulla colonna e lettura del candidato colonna per colonna, solo attributi e niente identificativi
   degli investitori, la riga della persona in ogni esperto con le sole celle della sua fonte; il mercato
