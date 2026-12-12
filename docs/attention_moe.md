@@ -8,7 +8,7 @@ candidato, comune a tutti gli esperti. Codice: `src/pipeline/models/attention_mo
 `Attention`, che riceve gli stessi ingressi.
 
 Rispetto ad `Attention` (stessi ingressi, capacità alta, nessuna lettura per fonte) tiene separate le
-fonti per poter leggere il gate: più si avvicina al suo MRR, più la lettura dei pesi è credibile.
+fonti per poter leggere il gate: più si avvicina al suo NDCG@10, più la lettura dei pesi è credibile.
 
 Principio: **ogni esperto fa una cosa sola**. Persona, fondo e rete confrontano *cosa* si sceglie con
 la storia della propria fonte; ciò che sceglierebbe chiunque nel periodo (il candidato da solo e il
@@ -168,7 +168,7 @@ d è `d_model` (64); T = 10 è il numero di token di una riga (il [ROW] e le nov
 - `responsibilities`: le responsabilità a posteriori `r_person`, `r_org`, `r_network`, una riga per
   scelta; usano il round scelto, quindi solo per l'analisi.
 - `expert_scores(data, fonte)`: log P_s(c) del singolo esperto, g compreso.
-- `placebo(data, fonte)`: MRR dell'esperto da solo con le storie vere e con le storie mescolate tra
+- `placebo(data, fonte)`: AUC dell'esperto da solo con le storie vere e con le storie mescolate tra
   gli eventi dello stesso trimestre che ne hanno una. Se il calo è piccolo, l'esperto legge il
   candidato e non la storia, e il suo peso non si interpreta. La riga della persona u_s, i conteggi
   `prior_network` e `prior_org` e g restano quelli dell'evento: il calo misura solo la storia.
@@ -177,9 +177,10 @@ d è `d_model` (64); T = 10 è il numero di token di una riga (il [ROW] e le nov
 ## Controlli da riportare
 
 1. **Placebo per fonte** (`placebo`), per ogni esperto.
-2. **Ablazione contro gate:** il calo di MRR togliendo una fonte (le fonti di `sweeps.experiments.ablations`),
-   confrontato con il suo peso medio. Il calo di MRR misura quanto la fonte serve; i pesi sono la
-   lettura per persona. Il mercato ha solo il calo di MRR.
+2. **Ablazione contro gate:** il calo di AUC togliendo una fonte (le fonti di `sweeps.experiments.ablations`),
+   confrontato con il suo peso medio. Il calo di AUC misura quanto la fonte serve; i pesi sono la
+   lettura per persona. Il mercato ha solo il calo di AUC. Gruppi, placebo e ablazioni in AUC, la metrica
+   della RQ2 (D3).
 
 Che `prior_network` e `prior_org` usino solo round dell'azienda con data < `cut` è un test
 (`tests/test_attention_moe.py`, `tests/test_histories.py`).
@@ -202,7 +203,7 @@ Che `prior_network` e `prior_org` usino solo round dell'azienda con data < `cut`
 - nessun array di investitori; `prior_network` cambia solo l'esperto rete, `prior_org` solo l'esperto fondo;
 - cambiare un candidato non cambia i punteggi degli altri (i candidati non si guardano tra loro);
 - stesso seme, stesse posizioni;
-- placebo: sui dati sintetici, dove ogni persona ha un gruppo preferito, l'MRR dell'esperto persona
+- placebo: sui dati sintetici, dove ogni persona ha un gruppo preferito, l'AUC dell'esperto persona
   scende con le storie mescolate;
 - `prior_network` conta solo i round prima del taglio; `prior_org` (`tests/test_histories.py`) conta i
   co-investitori del fondo prima del taglio, mai il fondo stesso, 0 senza fondo.

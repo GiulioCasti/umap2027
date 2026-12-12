@@ -455,13 +455,14 @@ class AttentionMoE:
         return pl.concat(parts).sort("event_id", "round_id")
 
     def placebo(self, data: ChoiceData, source: str) -> dict[str, float]:
-        """MRR of expert ``source`` alone with the true histories and with the histories shuffled among the
+        """AUC of expert ``source`` alone (the share of the other candidates scored below each chosen round, the
+        RQ2 metric, mean over the chosen rounds) with the true histories and with the histories shuffled among the
         events of the same quarter that have one (seed ``seed``); the person row, the access counts and g stay
         the event's. A small drop: the expert reads the candidate, not the history, and its weight says little.
         Reads the answer: analysis only."""
         rng = np.random.default_rng(self.seed)
         j = self.experts.index(source)
-        hits = {"true": [], "shuffled": []}
+        auc = {"true": [], "shuffled": []}
         for b in data.batches():
             t = self._arrays(b, with_label=True)
             has = np.flatnonzero(t["G_mask"][:, j])
@@ -476,7 +477,10 @@ class AttentionMoE:
                 shuffled[k][has] = t[k][perm]
             for name, arrays in (("true", t), ("shuffled", shuffled)):
                 s = self._apply(arrays, lambda net, x: net.experts(x)[..., j], E[sel], P[sel])
-                y = P[sel]
-                hits[name].append(1 / (1 + (s > s[np.arange(len(y)), y][:, None]).sum(1)))
-        out = {k: float(np.mean(np.concatenate(v))) if v else float("nan") for k, v in hits.items()}
-        return {**out, "chosen_rounds": int(sum(len(v) for v in hits["true"]))}
+                y, on = P[sel], np.isfinite(s)  # -inf: padding, the event's other chosen rounds
+                sy = s[np.arange(len(y)), y][:, None]
+                below = ((s < sy) & on).sum(1) + 0.5 * (((s == sy) & on).sum(1) - 1)
+                n = on.sum(1) - 1
+                auc[name].append(np.where(n > 0, below / np.maximum(n, 1), np.nan))
+        out = {k: float(np.nanmean(np.concatenate(v))) if v else float("nan") for k, v in auc.items()}
+        return {**out, "chosen_rounds": int(sum(len(v) for v in auc["true"]))}
