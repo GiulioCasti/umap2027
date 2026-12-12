@@ -251,7 +251,7 @@ conteggi. Misure: [features.md](features.md), sezione B.3.
   (angel o no, stadio, lead, sindacato); un gruppo di scelte tiene solo quelle, le altre dell'evento
   non sono né positivi né negativi (come per i mover, D5).
 - **Semi.** Ogni modello, il casuale compreso, si addestra e si valuta una volta per seme di
-  `seeds.models` (5 semi, `[0, 1, 2, 3, 4]`), gli stessi per tutti i modelli: una run = (stage,
+  `seeds.models` (3 semi, `[0, 1, 2]`), gli stessi per tutti i modelli: una run = (stage,
   finestra, modello, impostazioni, fonte tolta, seme). Perché: con un seme solo la
   differenza tra due modelli si confonde con la variabilità del loro addestramento (inizializzazione e
   ordine dei batch nei transformer). Le metriche si calcolano per evento e seme, si mediano sui semi

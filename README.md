@@ -170,7 +170,7 @@ governano gli esperimenti:
   esperimenti e se fare le ablazioni;
 - `evaluation`: le repliche del bootstrap;
 - `seeds`: un seme per i candidati (stesso campione per tutti i modelli), la lista dei semi dei
-  modelli (`[0, 1, 2, 3, 4]`: ogni modello, il casuale compreso, gira una volta per seme, gli stessi
+  modelli (`[0, 1, 2]`: ogni modello, il casuale compreso, gira una volta per seme, gli stessi
   per tutti; le metriche si calcolano per evento e seme e si mediano sui semi per evento prima del
   bootstrap), uno per il bootstrap, uno per la ricerca (`search`, diverso da quelli della valutazione).
 
