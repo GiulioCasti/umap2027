@@ -16,9 +16,10 @@ expert: it is the popularity g(c), the same in every expert and outside the gate
   investor ids**: with them the person's expert could learn "choose where my network already
   invested" and take the network's weight.
 - **Candidate** (one copy for every expert): its cells attend to each other (``row_layers``, shared,
-  :class:`.tokens.Cells`). With the market active, its shares m pass through one linear map added to the
-  ``[ROW]`` token, and g(c) is read from that token (:class:`.tokens.Popularity`, before any access count):
-  what the round is and the market, never the access, the histories or the person.
+  :class:`.tokens.Cells`). g(c) is read from the ``[ROW]`` token plus, with the market active, its shares m
+  through one linear map (:class:`.tokens.Popularity`): what the round is and the market, never the access,
+  the histories or the person. The market enters only g: the experts read the ``[ROW]`` token without m, so
+  a person who follows the market does not raise a source's weight.
 - **Person, org, network experts** (as TabPFN v2 / TabICL, every cell stays a token): the source's own
   ``layers`` pre-norm blocks over ``[SUM_s]`` and its rows (``features.history``) alternate the
   attention on the **column** (each cell attends to the same column of the other rows) and on the
@@ -193,8 +194,7 @@ class _Net(nn.Module):
         """log P_s(c): (B, candidates, sources with a history), -inf on padded candidates."""
         c, c_on = row_tokens(self.cells, b, "C_", b["C_mask"], self.categorical, self.numeric)
         c_on[..., 0] = True
-        row, g = self.popularity(c[:, :, 0], b["C_mkt"])  # g before the access counts, the same for every expert
-        c = torch.cat([row.unsqueeze(2), c[:, :, 1:]], 2)
+        g = self.popularity(c[:, :, 0], b["C_mkt"])  # the market only in g, the same for every expert
         h, _ = row_tokens(self.cells, b, "H_", b["H_mask"], self.categorical, self.numeric)
         out = []
         for s in self.history:

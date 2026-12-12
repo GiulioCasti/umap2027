@@ -8,11 +8,11 @@ free: B - AttentionMoE is what keeping the sources apart costs.
   after a ``[SUM]`` row that also carries the person row, through ``layers`` blocks of attention on the
   column (with the time bias) and on the row (:class:`.tokens.History`): the rows of one source see the
   others'.
-- **Candidate**: its cells (``row_layers``, shared with the history rows). The market shares m, through a
-  linear map, are added to its ``[ROW]`` token (when the market is active), and the popularity g(c) is read
-  from that token (:class:`.tokens.Popularity`): what the round is and the market, never the access, the
-  histories or the person. Then the access counts of the active sources (``prior_network`` with the
-  network, ``prior_org`` with the org) are added to the ``[ROW]`` token, and every cell passes through an
+- **Candidate**: its cells (``row_layers``, shared with the history rows). The popularity g(c) is read from
+  its ``[ROW]`` token plus the market shares m (:class:`.tokens.Popularity`): what the round is and the
+  market, never the access, the histories or the person. The market enters only g. The access counts of the
+  active sources (``prior_network`` with the network, ``prior_org`` with the org) are added to the ``[ROW]``
+  token (without m), and every cell passes through an
   MLP, q; each cell of q attends to the same column of the context (:func:`.tokens.column_readout`), never
   to the other candidates: a.
 - **Score**: an MLP (3d -> d -> 1, GELU) of [mean a | mean a * q | u] (the means over the candidate's cells,
@@ -86,7 +86,7 @@ class _Net(nn.Module):
         x, bias = self.context(h, years, b["H_mask"], self.cells.edges_years_before, extra=user)
         c, on = row_tokens(self.cells, b, "C_", b["C_mask"], self.categorical, self.numeric)
         on[..., 0] = True
-        row, g = self.popularity(c[:, :, 0], b["C_mkt"])  # g before the access counts
+        row, g = c[:, :, 0], self.popularity(c[:, :, 0], b["C_mkt"])  # the market only in g
         for s in self.priors:
             row = row + self.cells.numeric_cell(f"prior_{s}", b[f"C_prior_{s}"])
         q = self.cand(torch.cat([row.unsqueeze(2), c[:, :, 1:]], 2))

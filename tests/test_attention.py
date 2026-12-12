@@ -171,8 +171,9 @@ def test_access_counts_go_with_their_source(d):
 
 
 def test_popularity_sees_only_the_round_and_the_market(d):
-    """g(c) is read before the access counts: it moves with the market, never with the access counts, the histories
-    or the person; without the market there is no market map. The combiner reads [mean a | mean a*q | u]."""
+    """g(c) moves with the market, never with the access counts, the histories or the person; the market enters only
+    g (q never moves with it); without the market there is no market map. The combiner reads
+    [mean a | mean a*q | u]."""
     import torch
 
     m = small()
@@ -185,14 +186,17 @@ def test_popularity_sees_only_the_round_and_the_market(d):
         "person": dict(b, U_num=b["U_num"] + 1.0),
         "market": dict(b, C_mkt=b["C_mkt"] - 1.0),
     }
-    got = []
+    got, q = [], []
     hook = m.net.popularity.g.register_forward_hook(lambda mod, inp, out: got.append(out.squeeze(-1)))
+    hook_q = m.net.cand.register_forward_hook(lambda mod, inp, out: q.append(out))
     m.net.eval()
     with torch.no_grad():
         for x in (b, *changes.values()):
             m.net(x)
     hook.remove()
+    hook_q.remove()
     on = b["C_mask"]
+    assert torch.equal(q[0][on], q[4][on])  # the market change: q is the same
     same = {k: torch.equal(g[on], got[0][on]) for k, g in zip(changes, got[1:], strict=True)}
     assert same == {"access": True, "history": True, "person": True, "market": False}
     assert m.net.out[0].in_features == 3 * m.d

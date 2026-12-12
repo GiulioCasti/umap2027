@@ -323,7 +323,7 @@ candidato da solo (`cand_*`) e i 2 conteggi d'accesso sono le 46 colonne di un m
 i candidati dell'evento. È il tetto: non dice quale fonte governa la scelta.
 
 **AttentionMoE e Attention** leggono le storie round per round e non le colonne di persona, fondo
-e rete; delle colonne di corrispondenza usano solo le 7 del mercato, sommate al token [ROW] del
+e rete; delle colonne di corrispondenza usano solo le 7 del mercato, e solo nella popolarità g(c) del
 candidato ([attention_moe.md](attention_moe.md)).
 
 **Ablazioni** (`sources:` in configurazione). Senza una fonte un modello non vede nulla che venga da lei: non le sue righe, non il suo conteggio d'accesso,

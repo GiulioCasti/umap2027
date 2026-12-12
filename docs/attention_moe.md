@@ -50,8 +50,8 @@ d è `d_model` (64); T = 10 è il numero di token di una riga (il [ROW] e le nov
 - **Cosa fa.** Una sola copia delle celle del candidato serve tutti gli esperti. Con il mercato attivo,
   le sue quote m (le colonne `match_market_*`: il logaritmo della quota, tra i round dei 12 mesi prima
   del taglio, di ognuno dei sette valori del candidato) passano per una proiezione lineare 7 → d sommata
-  al token [ROW] del candidato. Da quel token si legge g(c) = MLP d → d → 1 (GELU): un numero per
-  candidato.
+  al token [ROW] del candidato, solo per g: g(c) = MLP d → d → 1 (GELU) di [ROW] + Lin(m), un numero per
+  candidato. Gli esperti leggono il [ROW] senza m.
 - **Perché.** g(c) è la popolarità: quanto il candidato sarebbe scelto da un investitore qualunque del
   periodo, per ciò che è e per il mercato. Si legge **prima** dei conteggi d'accesso, quindi non vede né
   l'accesso, né le storie, né la persona. Sta fuori dagli esperti e dal gate ed è la stessa per i tre:
@@ -59,10 +59,12 @@ d è `d_model` (64); T = 10 è il numero di token di una riga (il [ROW] e le nov
   scelta completo (popolarità più confronto con la storia). Il mercato è ciò che vede ogni investitore
   del trimestre, non una fonte della persona: come esperto si contenderebbe il peso del gate con le fonti
   che hanno una storia; dentro g alza o abbassa gli stessi candidati in ogni esperto, e il gate pesa solo
-  persona, fondo e rete. Quanto conta il mercato lo dice l'ablazione senza mercato.
-- **Ingressi e uscite.** Il token [ROW] del candidato (B × K × d) e `C_mkt` (B × K × 7) → il token [ROW]
-  con il mercato (B × K × d) e g (B × K). Senza mercato (ablazione) niente proiezione: g legge il solo
-  [ROW].
+  persona, fondo e rete. Il mercato entra **solo** in g: se entrasse anche nel q degli esperti, chi segue
+  le mode farebbe imparare all'esperto persona «candidato di moda + storia come la sua», e quel
+  comportamento del mercato gonfierebbe w_persona. Si perdono gli effetti combinati di moda e storia
+  (LightGBM li tiene). Quanto conta il mercato lo dice l'ablazione senza mercato.
+- **Ingressi e uscite.** Il token [ROW] del candidato (B × K × d) e `C_mkt` (B × K × 7) → g (B × K); il
+  [ROW] prosegue senza m. Senza mercato (ablazione) niente proiezione: g legge il solo [ROW].
 
 ### 3. Conteggi d'accesso (`features/candidate.PRIORS`)
 
@@ -157,8 +159,7 @@ d è `d_model` (64); T = 10 è il numero di token di una riga (il [ROW] e le nov
 - **Candidati e calcolo:** quelli di `candidates.train_sampler`; una run per seme di `seeds.models`; GPU se c'è.
 - **Ablazioni** (`active_sources`): senza una fonte con una storia sparisce il suo esperto (e il suo
   conteggio d'accesso), le sue celle della persona si spengono in ogni u_s e escono da x (`SOURCE_CELLS`:
-  la regola in [features.md](features.md), uguale per i tre modelli); senza mercato niente m sul [ROW],
-  quindi nemmeno in g. Con il solo mercato attivo
+  la regola in [features.md](features.md), uguale per i tre modelli); senza mercato niente m in g. Con il solo mercato attivo
   il modello non ha esperti e `fit` si ferma con un errore.
 
 ## Uscite
@@ -196,7 +197,7 @@ Che `prior_network` e `prior_org` usino solo round dell'azienda con data < `cut`
 - niente esperto mercato: il gate ha una riga per fonte con una storia, niente `w_market`, e con il
   solo mercato `fit` si ferma;
 - g è uno solo per i tre esperti e cambia con il mercato, mai con i conteggi d'accesso, le storie o la
-  persona; senza mercato non c'è la proiezione;
+  persona; il q degli esperti non cambia con il mercato; senza mercato non c'è la proiezione;
 - ogni cella numerica della riga della persona cambia solo gli esperti che la leggono (`n_person` la
   persona, `n_org`, `org_size`, `org_median_round_amount` il fondo, `n_network` la rete,
   `years_since_last` tutti), le categoriche tutti;

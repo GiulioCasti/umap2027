@@ -93,8 +93,8 @@ def changed_experts(m, b, other) -> list[bool]:
 
 
 def test_popularity_is_shared_and_sees_only_the_round_and_the_market(d, fitted):
-    """g(c) is the same in every expert and is read before the access counts: it moves with the market, never with
-    the access counts, the histories or the person. Without the market there is no market map."""
+    """g(c) is the same in every expert: it moves with the market, never with the access counts, the histories or the
+    person. The market enters only g: no expert's q moves with it. Without the market there is no market map."""
     t = fitted._arrays(next(d[("W1", "val")].batches()).for_scoring(), with_label=False)
     b = fitted._batch(t, np.arange(len(t["C_mask"])))
     changes = {
@@ -114,7 +114,16 @@ def test_popularity_is_shared_and_sees_only_the_round_and_the_market(d, fitted):
     assert len(got) == 1 + len(changes)  # one g per pass, shared by the three experts
     same = {k: torch.equal(g[on], got[0][on]) for k, g in zip(changes, got[1:], strict=True)}
     assert same == {"access": True, "history": True, "person": True, "market": False}
-    assert changed_experts(fitted, b, changes["market"]) == [True] * 3  # the market reaches every expert
+    assert changed_experts(fitted, b, changes["market"]) == [True] * 3  # the market reaches every expert, through g
+    q = []
+    hooks = [c.register_forward_hook(lambda mod, inp, out: q.append(out)) for c in fitted.net.cand.values()]
+    with torch.no_grad():
+        fitted.net.experts(b)
+        fitted.net.experts(changes["market"])
+    for h in hooks:
+        h.remove()
+    n = len(hooks)
+    assert all(torch.equal(q[i][on], q[n + i][on]) for i in range(n))  # but never through q
     no_market = small()
     no_market.fit(d[("W1", "train")], None, ("person", "org", "network"))
     assert no_market.net.popularity.market is None

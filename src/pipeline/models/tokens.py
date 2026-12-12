@@ -217,24 +217,22 @@ def column_readout(attn: MultiHead, q: torch.Tensor, x: torch.Tensor, bias: torc
 
 
 class Popularity(nn.Module):
-    """The market on the candidate's ``[ROW]`` token and the popularity g(c) read from it.
-
-    With the market active, its shares m (``C_mkt``) pass through one linear map and are added to the ``[ROW]``
-    token; g(c) is an MLP (d -> d -> 1, GELU) of that token, one number per candidate. It is read before the
-    access counts are added, so it sees what the round is and the market, never the access, the histories
-    or the person."""
+    """The popularity g(c): an MLP (d -> d -> 1, GELU) of the candidate's ``[ROW]`` token plus, with the market
+    active, its shares m (``C_mkt``) through one linear map; one number per candidate. The market enters only
+    here: the ``[ROW]`` token the rest of the model reads stays without m, so the market moves every expert's
+    candidates alike and never a source's own comparison. g sees what the round is and the market, never the
+    access counts, the histories or the person."""
 
     def __init__(self, n_market: int, d: int, market: bool):
         super().__init__()
         self.market = nn.Linear(n_market, d) if market else None
         self.g = nn.Sequential(nn.Linear(d, d), nn.GELU(), nn.Linear(d, 1))
 
-    def forward(self, row: torch.Tensor, m: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        """``row``: (B, K, d) the candidates' ``[ROW]`` tokens; ``m``: (B, K, n_market). The tokens with the market
-        (B, K, d) and g (B, K)."""
+    def forward(self, row: torch.Tensor, m: torch.Tensor) -> torch.Tensor:
+        """``row``: (B, K, d) the candidates' ``[ROW]`` tokens; ``m``: (B, K, n_market). g: (B, K)."""
         if self.market is not None:
             row = row + self.market(m)
-        return row, self.g(row).squeeze(-1)
+        return self.g(row).squeeze(-1)
 
 
 def chosen_pairs(t: dict[str, Any]) -> tuple[np.ndarray, np.ndarray]:
