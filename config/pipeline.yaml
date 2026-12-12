@@ -225,12 +225,15 @@ sweeps:
     method: bayes
     runs: {LightGBM: 30, AttentionMoE: 20, Attention: 20}
   # Experiments (scripts/run.py experiments [--stage test]): these models (random and the families of
-  # experiments.FAMILIES) with their params, on these windows; with ablations, the models also without
-  # one source at a time. One model only: --override "sweeps.experiments.models=[AttentionMoE]".
+  # experiments.FAMILIES) with their params, on these windows; with ablations, the models of ablation_models also
+  # without one source at a time. One model only: --override "sweeps.experiments.models=[AttentionMoE]".
+  # Ablations (RQ2) on the AttentionMoE, the model of the RQ2, and on LightGBM, which has no gate: the same ranking
+  # of the sources there says it does not come from the mixture; not on Attention (the RQ1 ceiling).
   experiments:
     windows: [W1, W2]
     models: [random, LightGBM, AttentionMoE, Attention]
     ablations: []                # sources left out one at a time, e.g. [person, org, network, market]
+    ablation_models: [LightGBM, AttentionMoE]
   # RQ3 (rolling window): --override "sweeps.experiments.windows=[R2020,R2021,R2023]"
   #   "sweeps.experiments.models=[LightGBM,AttentionMoE]" "sweeps.experiments.ablations=[person,org]" --stage test
 

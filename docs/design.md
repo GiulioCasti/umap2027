@@ -271,7 +271,9 @@ conteggi. Misure: [features.md](features.md), sezione B.3.
   il punto con l'NDCG@10 più alto (la metrica principale, D3) va in `models.<famiglia>.params`; gli esperimenti
   (`scripts/run.py experiments`, sweep W&B) usano quelle impostazioni su tutte le finestre, con
   le ablazioni di `sweeps.experiments.ablations` (`active_sources`: senza una di quelle fonti alla
-  volta). La RQ3 gira sulle finestre `R2020`, `R2021`, `R2023` con LightGBM e AttentionMoE, completi,
+  volta) sui modelli di `sweeps.experiments.ablation_models`, AttentionMoE e LightGBM: la RQ2 si legge
+  sull'AttentionMoE, e LightGBM, che non ha gate né esperti, dice se la classifica delle fonti dipende dalla
+  miscela; Attention no (serve alla RQ1, il tetto). La RQ3 gira sulle finestre `R2020`, `R2021`, `R2023` con LightGBM e AttentionMoE, completi,
   senza persona e senza fondo (il comando in `config/pipeline.yaml`, `sweeps`).
 
 ### 8. Controlli di leakage (`checks.py`)

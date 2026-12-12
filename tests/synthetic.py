@@ -318,7 +318,11 @@ def _random_pipeline() -> dict:
                     "method": "bayes",
                     "runs": {"LightGBM": 3, "AttentionMoE": 1, "Attention": 1},
                 },
-                "experiments": {"windows": ["W1"], "ablations": ["person", "org", "network", "market"]},
+                "experiments": {
+                    "windows": ["W1"],
+                    "ablations": ["person", "org", "network", "market"],
+                    "ablation_models": ["LightGBM", "AttentionMoE"],
+                },
             },
             "seeds": {
                 "models": [0, 1],

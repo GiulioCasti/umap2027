@@ -15,7 +15,8 @@ From the ``sweeps`` section of the configuration:
   random score, LightGBM, the mixture of transformer experts ``AttentionMoE``, the transformer
   ``Attention``) with ``models.<family>.params`` (the chosen settings: after a search, copy the best point
   there), on every window of ``sweeps.experiments.windows``, with all sources and, with
-  ``sweeps.experiments.ablations``, without one of those sources at a time. ``test`` only at closed
+  ``sweeps.experiments.ablations``, the families of ``sweeps.experiments.ablation_models`` also without one of
+  those sources at a time. ``test`` only at closed
   configuration: :func:`pipeline.evaluation.run` (refit on train + validation).
 
 Every run is scored on all the candidates of the quarter (``candidates.eval_sampler``).
@@ -124,8 +125,8 @@ def load_positions(out: Path | str, stage: str, window: str, model: str) -> pl.D
 
 def experiment_runs(pipeline: dict[str, Any], stage: str = "val") -> list[dict[str, Any]]:
     """The models of ``sweeps.experiments.models`` (``random`` and families of :data:`FAMILIES`) with their
-    ``params`` on every window of ``sweeps.experiments``, the families also without each source of
-    ``ablations``. Every run once per seed of ``seeds.models``, seed by seed: the first seed gives every
+    ``params`` on every window of ``sweeps.experiments``, the families of ``ablation_models`` also without each
+    source of ``ablations``. Every run once per seed of ``seeds.models``, seed by seed: the first seed gives every
     model first."""
     opts = pipeline["sweeps"]["experiments"]
     unknown = set(opts["models"]) - {"random", *FAMILIES}
@@ -134,13 +135,16 @@ def experiment_runs(pipeline: dict[str, Any], stage: str = "val") -> list[dict[s
     unknown = set(opts["ablations"]) - set(pipeline["sources"])
     if unknown:
         raise ValueError(f"sweeps.experiments.ablations: unknown sources {sorted(unknown)}")
+    unknown = set(opts["ablation_models"]) - set(FAMILIES)
+    if unknown:
+        raise ValueError(f"sweeps.experiments.ablation_models: unknown {sorted(unknown)}")
     left_out = ["none", *opts["ablations"]]
     return [
         _run(stage, w, m, without=x, seed=k)
         for k in pipeline["seeds"]["models"]
         for w in opts["windows"]
         for m in opts["models"]
-        for x in (["none"] if m == "random" else left_out)
+        for x in (left_out if m in opts["ablation_models"] else ["none"])
     ]
 
 
