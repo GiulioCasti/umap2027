@@ -109,8 +109,9 @@ Esperimenti e ricerca sono **sweep di Weights & Biases**: la lista delle run sta
 `pipeline/experiments.py`, finestre e metodo nella sezione `sweeps` della configurazione. Lo
 sweep si crea al primo lancio, che stampa il suo id; altre macchine (il server, il portatile)
 prendono run dallo stesso sweep con `--sweep-id`, a patto di avere lo stesso codice e la stessa
-configurazione (si controlla). Con `--no-wandb` la stessa lista gira in locale, una run dopo
-l'altra.
+configurazione (si controlla). Con `--no-wandb` non si registra nulla online: gli esperimenti girano
+in locale, una run dopo l'altra, e la ricerca usa lo stesso algoritmo bayesiano di W&B sulla macchina
+(pacchetto `sweeps`, senza server; non si riprende da dove si è fermata).
 
 ```bash
 uv run python scripts/run.py tables
@@ -120,6 +121,7 @@ uv run python scripts/run.py experiments --no-wandb --count 3  # in locale, le p
 uv run python scripts/run.py experiments --override "sweeps.experiments.models=[AttentionMoE]"  # un solo modello
 uv run python scripts/run.py experiments --override "seeds.models=[0]"   # un seme solo (prova veloce)
 uv run python scripts/run.py search --model AttentionMoE          # ricerca: alla fine stampa il punto migliore
+uv run python scripts/run.py search --model LightGBM --no-wandb   # la stessa ricerca, senza account W&B
 uv run python scripts/run.py experiments --stage test          # solo quando la configurazione è decisa
 ```
 

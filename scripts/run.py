@@ -7,13 +7,15 @@
     uv run python scripts/run.py search --model LightGBM        # W&B sweep: Bayesian hyperparameter search on one window
     uv run python scripts/run.py experiments --sweep-id ID      # another machine joins the same sweep
     uv run python scripts/run.py experiments --no-wandb         # the same runs, locally, one after the other
+    uv run python scripts/run.py search --model LightGBM --no-wandb   # the same Bayesian search, nothing logged online
     uv run python scripts/run.py experiments --override "sweeps.experiments.models=[AttentionMoE]"   # one model only
     uv run python scripts/run.py experiments --override "seeds.models=[0]"   # one seed only (quick)
 
 The lists of runs are in experiments.py, the windows, the search window and method in the sweeps
 section of config/pipeline.yaml; every experiment once per seed of seeds.models, every point of a search
 once with the seed seeds.search (a Bayesian W&B sweep over models.<family>.space, at most
-sweeps.search.runs points; drawn at random with --no-wandb). Every W&B run is one model run with one seed;
+sweeps.search.runs points; with --no-wandb W&B's same algorithm runs on this machine, without the server
+and nothing logged online). Every W&B run is one model run with one seed;
 results/ keeps the positions and summary.csv of the runs made on this machine. A search does not change
 the configuration: copy the best point (the highest NDCG@10, printed at the end, from this machine's
 runs) into models.<family>.params.
@@ -68,7 +70,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--stage", choices=("val", "test"), default="val", help="experiments: val (default) or test")
     ap.add_argument("--sweep-id", help="join this W&B sweep instead of creating one (another machine)")
     ap.add_argument("--count", type=int, help="at most this many runs on this machine")
-    ap.add_argument("--no-wandb", action="store_true", help="run the list locally, without W&B")
+    ap.add_argument(
+        "--no-wandb", action="store_true", help="nothing logged online: the runs (or the search) on this machine only"
+    )
     ap.add_argument("--out", default="results", help="output folder (default: results)")
     ap.add_argument("--variant", help="name of the variant (default: the --out folder name, main for results)")
     ap.add_argument("--override", nargs="+", default=[], metavar="KEY=VALUE", help="configuration variant")
@@ -90,6 +94,8 @@ def variant_name(args: argparse.Namespace) -> str:
 
 def run(args: argparse.Namespace) -> None:
     warnings.filterwarnings("ignore", message="Sortedness of columns cannot be checked")
+    warnings.filterwarnings("ignore", message="Valid config keys have changed in V2")  # sweeps, local search
+    warnings.filterwarnings("ignore", message="The optimal value found for dimension")  # its Gaussian process
     from pipeline import evaluation as V
     from pipeline import experiments as X
     from pipeline import schema, store
@@ -111,11 +117,12 @@ def run(args: argparse.Namespace) -> None:
     tables = {n: t for n, t in tables.items() if n in schema.SCHEMA}
     data = V.build_choice_data(events, tables, pipeline, person_features)
     variant, out = variant_name(args), Path(args.out)
-    runs = X.search_runs(pipeline, args.model) if args.command == "search" else X.experiment_runs(pipeline, args.stage)
-    print(f"[{time.time() - start:7.0f} s] data ready, {len(runs)} runs", flush=True)
+    print(f"[{time.time() - start:7.0f} s] data ready", flush=True)
 
-    if args.no_wandb:
-        for r in runs[: args.count]:
+    if args.no_wandb and args.command == "search":
+        X.local_search(pipeline, args.model, variant, data, out, args.count)
+    elif args.no_wandb:
+        for r in X.experiment_runs(pipeline, args.stage)[: args.count]:
             X.execute(r, data, pipeline, out)
     else:
         import wandb

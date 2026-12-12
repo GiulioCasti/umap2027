@@ -218,7 +218,8 @@ sweeps:
   # Hyperparameter search (scripts/run.py search --model LightGBM|AttentionMoE|Attention): models.<family>.space
   # on the validation of one window only, on all its candidates like every run, NDCG@10 to maximise. W&B picks
   # the points (method bayes: each point from the results so far), at most runs[<family>] over every agent; each
-  # point once, with the seed seeds.search. Without W&B (--no-wandb) the points are drawn at random.
+  # point once, with the seed seeds.search. With --no-wandb the same algorithm runs on this machine (the sweeps
+  # package of wandb[sweeps]), nothing logged online.
   search:
     window: W1
     method: bayes
@@ -251,5 +252,5 @@ seeds:
   models: [0, 1, 2, 3, 4]
   bootstrap: 0     # bootstrap of the metrics and of the paired comparisons
   # The hyperparameter search: every point once with this seed, not one of seeds.models, so that the chosen
-  # point is not tuned to the seeds it is then evaluated with (and the random draw of the points without W&B).
+  # point is not tuned to the seeds it is then evaluated with (and the algorithm's draws with --no-wandb).
   search: 100

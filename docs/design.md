@@ -266,7 +266,8 @@ conteggi. Misure: [features.md](features.md), sezione B.3.
   validazione di W1 (`scripts/run.py search`, sweep W&B bayesiano sullo spazio `models.<famiglia>.space`,
   al più `sweeps.search.runs` punti per famiglia; ogni punto una volta con il seme fisso
   `seeds.search`, diverso dai semi della valutazione, così il punto scelto non è adattato ai semi su
-  cui poi si misura; senza W&B i punti si estraggono a caso dallo spazio) e
+  cui poi si misura; con `--no-wandb` lo stesso algoritmo di W&B gira sulla macchina, senza registrare nulla
+  online) e
   il punto con l'NDCG@10 più alto (la metrica principale, D3) va in `models.<famiglia>.params`; gli esperimenti
   (`scripts/run.py experiments`, sweep W&B) usano quelle impostazioni su tutte le finestre, con
   le ablazioni di `sweeps.experiments.ablations` (`active_sources`: senza una di quelle fonti alla

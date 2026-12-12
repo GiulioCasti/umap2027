@@ -3,13 +3,14 @@
 A **run** is one model fitted and scored once: ``stage``, ``window``, ``model`` (``random``,
 ``LightGBM``, ``AttentionMoE``, ``Attention``), its ``settings``, the source left out (``without``: ``none`` or a
 source) and the ``seed``. Every model runs once per seed of ``seeds.models``, the same seeds for every model.
-Two lists, from the ``sweeps`` section of the configuration:
+From the ``sweeps`` section of the configuration:
 
-- :func:`search_runs` (stage ``search``): the hyperparameter search of one family over
-  ``models.<family>.space`` (a W&B parameter space), ``sweeps.search.runs[<family>]`` points, each once
-  with the fixed seed ``seeds.search`` (not one of the evaluation seeds), on the validation of
-  ``sweeps.search.window`` only. On W&B the points come from ``sweeps.search.method`` (bayes); without
-  W&B they are drawn at random from the space (:func:`draw`).
+- the hyperparameter search of one family (stage ``search``, :func:`search_sweep`) over
+  ``models.<family>.space`` (a W&B parameter space), ``sweeps.search.runs[<family>]`` points proposed by
+  W&B's ``sweeps.search.method`` (bayes), each once with the fixed seed ``seeds.search`` (not one of the
+  evaluation seeds), on the validation of ``sweeps.search.window`` only. The points depend on the results
+  before them, so the search is not a list: on the W&B server, or on this machine with the same algorithm
+  and nothing logged online (:func:`local_search`).
 - :func:`experiment_runs` (stage ``val`` or ``test``): the models of ``sweeps.experiments.models`` (the
   random score, LightGBM, the mixture of transformer experts ``AttentionMoE``, the transformer
   ``Attention``) with ``models.<family>.params`` (the chosen settings: after a search, copy the best point
@@ -23,13 +24,14 @@ Every run is scored on all the candidates of the quarter (``candidates.eval_samp
 ``<out>/<stage>/<window>/<run>_seed=<seed>/`` and its row in ``<out>/<stage>/summary.csv``;
 :func:`load_positions` reads back the positions of every seed of a run. A list runs as a
 Weights & Biases sweep (:func:`search_sweep`, :func:`experiment_sweep`: one W&B run per run,
-any number of machines on the same sweep) or locally, one after the other.
+any number of machines on the same sweep) or locally, one after the other (:func:`local_search`).
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import random
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -80,26 +82,6 @@ def space(family: str, pipeline: dict[str, Any]) -> dict[str, dict[str, Any]]:
     }
 
 
-def draw(space: dict[str, dict[str, Any]], n: int, seed: int) -> list[dict[str, Any]]:
-    """``n`` points drawn at random from a W&B parameter space (``values``, or ``distribution`` ``int_uniform``,
-    ``uniform``, ``log_uniform_values`` between ``min`` and ``max``): the search without W&B."""
-    rng = np.random.default_rng(seed)
-
-    def one(spec: dict[str, Any]) -> Any:
-        if "values" in spec:
-            return spec["values"][int(rng.integers(len(spec["values"])))]
-        lo, hi = spec["min"], spec["max"]
-        if spec["distribution"] == "int_uniform":
-            return int(rng.integers(lo, hi + 1))
-        if spec["distribution"] == "uniform":
-            return float(rng.uniform(lo, hi))
-        if spec["distribution"] == "log_uniform_values":
-            return float(np.exp(rng.uniform(np.log(lo), np.log(hi))))
-        raise ValueError(f"draw: unknown distribution {spec['distribution']}")
-
-    return [{k: one(v) for k, v in space.items()} for _ in range(n)]
-
-
 def run_name(family: str, settings: dict[str, Any]) -> str:
     """``<family> key=value ...``, e.g. ``LightGBM n_estimators=500 num_leaves=15``."""
     return " ".join([family, *(f"{k}={v:g}" if isinstance(v, float) else f"{k}={v}" for k, v in settings.items())])
@@ -138,15 +120,6 @@ def load_positions(out: Path | str, stage: str, window: str, model: str) -> pl.D
     ``<out>/<stage>/<window>/``, concatenated, with their ``seed`` column: for :func:`pipeline.evaluation.metrics`
     and :func:`pipeline.evaluation.compare`."""
     return pl.read_parquet(str(Path(out) / stage / window / folder(model, "*") / "positions.parquet"))
-
-
-def search_runs(pipeline: dict[str, Any], family: str) -> list[dict[str, Any]]:
-    """``sweeps.search.runs[family]`` points drawn from ``models.<family>.space`` (:func:`draw`, seed
-    ``seeds.search``) on the validation of ``sweeps.search.window``, each with the seed ``seeds.search``: the
-    search without W&B."""
-    opts, seed = pipeline["sweeps"]["search"], pipeline["seeds"]["search"]
-    points = draw(space(family, pipeline), opts["runs"][family], seed)
-    return [_run("search", opts["window"], family, s, seed=seed) for s in points]
 
 
 def experiment_runs(pipeline: dict[str, Any], stage: str = "val") -> list[dict[str, Any]]:
@@ -315,3 +288,31 @@ def run_from_sweep(config: dict[str, Any], pipeline: dict[str, Any]) -> dict[str
         return _run("search", config["window"], config["model"], settings, seed=pipeline["seeds"]["search"])
     stage, window, model, without, seed = config["run"].split("|")
     return _run(stage, window, model, without=without, seed=int(seed))
+
+
+def local_search(
+    pipeline: dict[str, Any],
+    family: str,
+    variant: str,
+    data: dict[tuple[str, str], ChoiceData],
+    out: Path | str = "results",
+    count: int | None = None,
+) -> None:
+    """The search of :func:`search_sweep` on this machine, without the W&B server and nothing logged online:
+    W&B's own algorithm (``sweeps.next_run``, from ``wandb[sweeps]``) proposes each point from the NDCG@10 of
+    the points before it; at most ``count`` of the ``run_cap`` points. Not resumable: a new call starts over."""
+    import sweeps
+
+    seed = pipeline["seeds"]["search"]
+    random.seed(seed)  # sweeps draws from the global generators
+    np.random.seed(seed)
+    sweep, done = search_sweep(pipeline, family, variant), []
+    for i in range(min(count or sweep["run_cap"], sweep["run_cap"])):
+        point = sweeps.next_run(sweep, done).config
+        config = {k: v["value"].item() if isinstance(v["value"], np.generic) else v["value"] for k, v in point.items()}
+        ndcg = execute(run_from_sweep(config, pipeline), data, pipeline, out)[0]["NDCG@10 mean"]
+        done.append(
+            sweeps.SweepRun(
+                name=str(i), state=sweeps.RunState.finished, config=point, summary_metrics={"NDCG@10 mean": ndcg}
+            )
+        )

@@ -11,7 +11,7 @@ dependencies = [
     "pandas>=2.2",
     "pyarrow>=26.0.1",
     "lightgbm>=4.7.0",
-    "wandb>=0.31.2",
+    "wandb[sweeps]>=0.31.2",
     "python-dotenv>=1.2.4",
     "torch>=2.15.0",
 ]
