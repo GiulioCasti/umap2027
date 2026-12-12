@@ -72,7 +72,7 @@ from torch import nn
 from pipeline.features.candidate import PRIORS
 from pipeline.features.event import EVENT_CATEGORICAL, event_features
 from pipeline.histories import SOURCES
-from pipeline.models.base import ChoiceData, inactive_cells
+from pipeline.models.base import SOURCE_CELLS, ChoiceData, inactive_cells
 from pipeline.models.tokens import (
     PERSON_CATEGORICAL,
     PERSON_NUMERIC,
@@ -458,8 +458,9 @@ class AttentionMoE:
     def placebo(self, data: ChoiceData, source: str) -> dict[str, float]:
         """AUC of expert ``source`` alone (the share of the other candidates scored below each chosen round, the
         RQ2 metric, mean over the chosen rounds) with the true histories and with the histories shuffled among the
-        events of the same quarter that have one (seed ``seed``); the person row, the access counts and g stay
-        the event's. A small drop: the expert reads the candidate, not the history, and its weight says little.
+        events of the same quarter that have one (seed ``seed``), together with the person-row cells that describe
+        that history (:func:`shuffle_history`); the rest of the person row, the access counts and g stay the
+        event's. A small drop: the expert reads the candidate, not the history, and its weight says little.
         Reads the answer: analysis only."""
         rng = np.random.default_rng(self.seed)
         j = self.experts.index(source)
@@ -471,11 +472,7 @@ class AttentionMoE:
             sel = np.isin(E, has)
             if not sel.any():
                 continue
-            shuffled = dict(t)
-            perm = rng.permutation(has)
-            for k in ("H_cat", "H_num", "H_num_on", "H_src", "H_mask"):
-                shuffled[k] = t[k].copy()
-                shuffled[k][has] = t[k][perm]
+            shuffled = shuffle_history(t, has, rng.permutation(has), source)
             for name, arrays in (("true", t), ("shuffled", shuffled)):
                 s = self._apply(arrays, lambda net, x: net.experts(x)[..., j], E[sel], P[sel])
                 y, on = P[sel], np.isfinite(s)  # -inf: padding, the event's other chosen rounds
@@ -485,3 +482,18 @@ class AttentionMoE:
                 auc[name].append(np.where(n > 0, below / np.maximum(n, 1), np.nan))
         out = {k: float(np.nanmean(np.concatenate(v))) if v else float("nan") for k, v in auc.items()}
         return {**out, "chosen_rounds": int(sum(len(v) for v in auc["true"]))}
+
+
+def shuffle_history(t: dict[str, Any], rows: np.ndarray, perm: np.ndarray, source: str) -> dict[str, Any]:
+    """The arrays ``t`` with events ``rows`` given the history of events ``perm`` and the person-row cells that
+    describe it (source ``source``'s cells of :data:`.base.SOURCE_CELLS` but the years since the person's last
+    round, which is the person's): an expert never reads a history together with another history's size."""
+    out = dict(t)
+    for k in ("H_cat", "H_num", "H_num_on", "H_src", "H_mask"):
+        out[k] = t[k].copy()
+        out[k][rows] = t[k][perm]
+    cols = [PERSON_NUMERIC.index(c) for c in SOURCE_CELLS[source] if c != "years_since_last"]
+    for k in ("U_num", "U_num_on"):
+        out[k] = t[k].copy()
+        out[k][np.ix_(rows, cols)] = t[k][np.ix_(perm, cols)]
+    return out

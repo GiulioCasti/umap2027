@@ -174,8 +174,11 @@ d è `d_model` (64); T = 10 è il numero di token di una riga (il [ROW] e le nov
 - `expert_scores(data, fonte)`: log P_s(c) del singolo esperto, g compreso.
 - `placebo(data, fonte)`: AUC dell'esperto da solo con le storie vere e con le storie mescolate tra
   gli eventi dello stesso trimestre che ne hanno una. Se il calo è piccolo, l'esperto legge il
-  candidato e non la storia, e il suo peso non si interpreta. La riga della persona u_s, i conteggi
-  `prior_network` e `prior_org` e g restano quelli dell'evento: il calo misura solo la storia.
+  candidato e non la storia, e il suo peso non si interpreta. Con la storia si spostano le celle di u_s
+  che la descrivono (`shuffle_history`: `n_s`, e per il fondo anche `org_size` e importo mediano), così
+  l'esperto non legge mai una storia con la dimensione di un'altra. Il resto di u_s (tipo d'investitore,
+  fascia di ruolo, anni dall'ultimo round), i conteggi `prior_network` e `prior_org` e g restano quelli
+  dell'evento: il calo misura solo la storia.
 - Il tracciamento W&B registra i pesi medi del gate per tipo d'investitore (`tracking.gate_tables`).
 
 ## Controlli da riportare

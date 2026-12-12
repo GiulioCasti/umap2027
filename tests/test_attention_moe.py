@@ -176,6 +176,22 @@ def test_placebo_person(d):
     assert p["chosen_rounds"] > 0 and p["true"] > p["shuffled"]
 
 
+def test_placebo_shuffles_the_history_cells():
+    """The org's history moves with its size, org size and median round; the years since the last round stay."""
+    from pipeline.models.attention_moe import shuffle_history
+    from pipeline.models.tokens import PERSON_NUMERIC
+
+    t = {k: np.arange(3)[:, None] * np.ones((3, 4)) for k in ("H_cat", "H_num", "H_num_on", "H_src", "H_mask")}
+    t |= {k: np.arange(3)[:, None] * 10 + np.arange(len(PERSON_NUMERIC)) for k in ("U_num", "U_num_on")}
+    out = shuffle_history(t, np.array([0, 1]), np.array([1, 0]), "org")
+    col = {c: PERSON_NUMERIC.index(c) for c in PERSON_NUMERIC}
+    assert out["H_num"][0, 0] == 1 and out["H_num"][2, 0] == 2
+    for c in ("n_org", "org_size", "org_median_round_amount"):
+        assert out["U_num"][0, col[c]] == t["U_num"][1, col[c]]
+    for c in ("n_person", "n_network", "years_since_last"):
+        assert out["U_num"][0, col[c]] == t["U_num"][0, col[c]]
+
+
 def test_prior_network_only_before_cut(d, t):
     h = d[("W1", "val")].histories
     ev = d[("W1", "val")].events
