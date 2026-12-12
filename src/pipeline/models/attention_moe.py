@@ -29,8 +29,10 @@ expert: it is the popularity g(c), the same in every expert and outside the gate
   candidates are the test rows: each candidate cell, through the expert's own MLP, attends to the same
   column of the history (``[SUM_s]`` among the keys, so a one-round history always has a place to look),
   never to the other candidates; the score is bilinear per column and averaged over the candidate's
-  cells, ``s_s(c) = mean_f q_f' W_s a_f(c) / sqrt(d)``, q the candidate cells after the expert's MLP: the field-by-field comparison of the match
-  features, learned. ``s_s`` has no term of the candidate alone: that is g(c), shared, so no expert can
+  cells, ``s_s(c) = mean_f q_f' a_f(c) / sqrt(d)``, q the candidate cells after the expert's MLP, a the
+  readout, whose output projection is the bilinear map W_s (a second linear map after it would add nothing):
+  the field-by-field comparison of the match features, learned. The candidate has no years before the cut,
+  so its cells are the history's but that one (:func:`.tokens.candidate_tokens`). ``s_s`` has no term of the candidate alone: that is g(c), shared, so no expert can
   take a source's weight by learning popularity.
 - **The person in each expert** (u_s): the person row (the cells of the gate inputs) through the shared
   cells and row attention with only the cells of source s on (:data:`PERSON_CELLS`: its own history size,
@@ -83,6 +85,7 @@ from pipeline.models.tokens import (
     Popularity,
     RoundTokenizer,
     alone,
+    candidate_tokens,
     chosen_pairs,
     column_readout,
     eval_step,
@@ -162,7 +165,6 @@ class _Net(nn.Module):
         self.context = nn.ModuleDict({s: History(T, d, heads, layers, dropout, n_years) for s in hs})
         self.cand = nn.ModuleDict({s: nn.Sequential(nn.Linear(d, d), nn.GELU(), nn.Linear(d, d)) for s in hs})
         self.read = nn.ModuleDict({s: MultiHead(d, heads, dropout) for s in hs})
-        self.bilinear = nn.ModuleDict({s: nn.Linear(d, d, bias=False) for s in hs})
         self.gate = nn.Linear(n_gate, len(hs))
         nn.init.zeros_(self.gate.weight)
         nn.init.zeros_(self.gate.bias)
@@ -197,8 +199,7 @@ class _Net(nn.Module):
 
     def experts(self, b: dict) -> torch.Tensor:
         """log P_s(c): (B, candidates, sources with a history), -inf on padded candidates."""
-        c, c_on = row_tokens(self.cells, b, "C_", b["C_mask"], self.categorical, self.numeric)
-        c_on[..., 0] = True
+        c, c_on = candidate_tokens(self.cells, b, self.categorical, self.numeric)
         g = self.popularity(self.cells, c[:, :, 0], b["C_mkt"])  # the market only in g, the same for every expert
         h, _ = row_tokens(self.cells, b, "H_", b["H_mask"], self.categorical, self.numeric)
         out = []
@@ -210,7 +211,7 @@ class _Net(nn.Module):
                 q = torch.cat([q[:, :, :1] + prior.unsqueeze(2), q[:, :, 1:]], 2)
             q = self.cand[s](q)
             a = column_readout(self.read[s], q, x, bias)
-            per_column = (q * self.bilinear[s](a)).sum(-1) / math.sqrt(self.d)  # (B, K, T)
+            per_column = (q * a).sum(-1) / math.sqrt(self.d)  # (B, K, T); W_s is read[s]'s output projection
             score = (per_column * c_on).sum(-1) / c_on.sum(-1) + g
             out.append(torch.log_softmax(score.masked_fill(~b["C_mask"], float("-inf")), -1))
         return torch.stack(out, -1)

@@ -53,6 +53,7 @@ TOKEN_SOURCES = ("person", "org", "network")
 PAD, UNSEEN, MISSING = 0, 1, 2
 #: The cells of a round (history and candidate rows); a candidate has no years before the cut.
 ROUND_CATEGORICAL = ("sector", "stage", "country", "path")
+#: ``years_before`` last: the candidates have no such cell and drop the last token (:func:`candidate_tokens`).
 ROUND_NUMERIC = ("amount", "company_age", "team_size", "stage_rank", "years_before")
 #: The cells of the person row: the inputs of the AttentionMoE's gate.
 PERSON_CATEGORICAL = tuple(EVENT_CATEGORICAL)
@@ -218,10 +219,21 @@ class History(nn.Module):
         return self.norm(x), bias
 
 
+def candidate_tokens(cells: Cells, b: dict, categorical, numeric) -> tuple[torch.Tensor, torch.Tensor]:
+    """The candidates' tokens after the row attention without the last one, years before the cut, which a
+    candidate does not have (B, K, T - 1, d), and which are there, the ``[ROW]`` token always (B, K, T - 1)."""
+    c, on = row_tokens(cells, b, "C_", b["C_mask"], categorical, numeric)
+    on = on[:, :, :-1].clone()
+    on[..., 0] = True
+    return c[:, :, :-1], on
+
+
 def column_readout(attn: MultiHead, q: torch.Tensor, x: torch.Tensor, bias: torch.Tensor) -> torch.Tensor:
-    """Each candidate cell ``q`` (B, K, T, d) attends to the same column of the history ``x`` (B, R, T, d), with
-    the history's time ``bias`` (B, heads, R), never to the other candidates: (B, K, T, d)."""
+    """Each candidate cell ``q`` (B, K, T, d) attends to the same column of the history ``x`` (B, R, T', d), with
+    the history's time ``bias`` (B, heads, R), never to the other candidates: (B, K, T, d). The history's
+    columns past T (years before the cut, which the candidates lack) are not read."""
     B, K, T, d = q.shape
+    x = x[:, :, :T]
     R = x.shape[1]
     a = attn(q.transpose(1, 2).reshape(B * T, K, d), x.transpose(1, 2).reshape(B * T, R, d), _per_column(bias, T))
     return a.reshape(B, T, K, d).transpose(1, 2)

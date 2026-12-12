@@ -197,6 +197,7 @@ def test_popularity_sees_only_the_round_and_the_market(d):
     hook_q.remove()
     on = b["C_mask"]
     assert torch.equal(q[0][on], q[4][on])  # the market change: q is the same
+    assert q[0].shape[2] == len(m.net.categorical) + len(m.net.numeric)  # [ROW] and the cells, no years before the cut
     same = {k: torch.equal(g[on], got[0][on]) for k, g in zip(changes, got[1:], strict=True)}
     assert same == {"access": True, "history": True, "person": True, "market": False}
     assert m.net.out[0].in_features == 3 * m.d

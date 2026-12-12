@@ -51,6 +51,7 @@ from pipeline.models.tokens import (
     Popularity,
     RoundTokenizer,
     alone,
+    candidate_tokens,
     chosen_pairs,
     column_readout,
     eval_step,
@@ -84,8 +85,7 @@ class _Net(nn.Module):
         h = h + self.src(b["H_src"]).unsqueeze(2)
         years = b["H_num"][..., self.numeric.index("years_before")]
         x, bias = self.context(h, years, b["H_mask"], self.cells.edges_years_before, extra=user)
-        c, on = row_tokens(self.cells, b, "C_", b["C_mask"], self.categorical, self.numeric)
-        on[..., 0] = True
+        c, on = candidate_tokens(self.cells, b, self.categorical, self.numeric)
         row, g = c[:, :, 0], self.popularity(self.cells, c[:, :, 0], b["C_mkt"])  # the market only in g
         for s in self.priors:
             row = row + self.cells.numeric_cell(f"prior_{s}", b[f"C_prior_{s}"])

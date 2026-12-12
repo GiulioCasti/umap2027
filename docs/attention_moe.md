@@ -75,7 +75,7 @@ d è `d_model` (64); T = 10 è il numero di token di una riga (il [ROW] e le nov
   già investito nell'azienda candidata prima del taglio), l'esperto fondo `prior_org` (quanti
   co-investitori abituali del fondo al taglio: [features.md](features.md), B.3). Ognuno, come cella
   numerica (log1p del conteggio, PLE con i confini dei candidati d'addestramento con un conteggio
-  positivo), si somma al token [ROW] della sola copia del candidato del suo esperto, dopo la lettura di g.
+  positivo), si somma al token [ROW] della sola copia del candidato del suo esperto, dopo che g ha letto il [ROW].
 - **Perché.** "Con chi" è una via d'accesso al round e appartiene alla sua fonte: nella copia degli altri
   esperti darebbe loro il segnale della rete o del fondo. La persona non ha un conteggio, e nemmeno il
   fondo stesso: le aziende del loro portafoglio non sono candidati ([design.md](design.md), passaggio 3),
@@ -97,9 +97,10 @@ d è `d_model` (64); T = 10 è il numero di token di una riga (il [ROW] e le nov
   chiavi, così una storia di un round ha sempre un posto dove guardare) e mai gli altri candidati (a).
 - **Perché.** Il confronto colonna per colonna è quello delle feature di corrispondenza, imparato; il
   bias sul tempo fa decidere a ogni esperto quanto contano i round vecchi. I candidati guardano la storia
-  solo nella lettura finale, così non si guardano tra loro.
+  solo nella cross-attention finale, così non si guardano tra loro.
 - **Ingressi e uscite.** I token della storia della fonte (B × L × T × d), gli anni prima del taglio,
-  u_s (blocco 5) e la copia del candidato (B × K × T × d) → la lettura a (B × K × T × d).
+  u_s (blocco 5) e la copia del candidato (B × K × (T − 1) × d, senza gli anni prima del taglio) → la
+  cross-attention a (B × K × (T − 1) × d).
 
 ### 5. La persona in ogni esperto (u_s)
 
@@ -121,12 +122,15 @@ d è `d_model` (64); T = 10 è il numero di token di una riga (il [ROW] e le nov
 
 ### 6. Punteggio dell'esperto
 
-- **Cosa fa.** s_s(c) = media_f c̃_fᵀ W_s a_f(c) / √d, bilineare per colonna e mediato sulle celle del
-  candidato; log P_s(c) = log_softmax sui candidati dell'evento di s_s(c) + g(c).
+- **Cosa fa.** s_s(c) = media_f q_fᵀ a_f(c) / √d, il prodotto scalare per colonna mediato sulle celle del
+  candidato; log P_s(c) = log_softmax sui candidati dell'evento di s_s(c) + g(c). È bilineare: la matrice
+  W_s è la proiezione d'uscita della cross-attention dell'esperto (a = W_o · media pesata dei valori), quindi
+  un'altra matrice dopo di essa si fonderebbe con lei e non aggiungerebbe nulla. Il candidato non ha gli anni
+  prima del taglio: q ha [ROW] e 8 celle, e la cross-attention legge le stesse colonne della storia.
 - **Perché.** s_s non ha termini del solo candidato: quella parte è g, comune. Così s_s misura solo
   quanto il candidato somiglia alla storia della fonte, e la differenza tra gli esperti è tutta nella
   storia (e, per rete e fondo, nell'accesso).
-- **Ingressi e uscite.** q, a (B × K × T × d), g (B × K) → log P_s (B × K × |S|).
+- **Ingressi e uscite.** q, a (B × K × (T − 1) × d), g (B × K) → log P_s (B × K × |S|).
 
 ### 7. Gate e miscela
 
@@ -228,7 +232,7 @@ Che `prior_network` e `prior_org` usino solo round dell'azienda con data < `cut`
 - La riga della persona in ogni esperto con le sole celle della sua fonte; il gate solo sulle
   caratteristiche x (un peso a priori, prima di vedere i candidati).
 - Encoder separati per fonte invece che condivisi.
-- Candidati che guardano la storia solo nella lettura finale, non in ogni blocco.
+- Candidati che guardano la storia solo nella cross-attention finale, non in ogni blocco.
 - Valori categorici rari: un'eventuale soglia sotto cui un valore diventa "altro".
 - Si implementano solo queste scelte: le alternative (MLP al posto del bilineare, celle degli
   investitori, gate con i riassunti) non sono opzioni del codice, per non moltiplicare gli esperimenti.
