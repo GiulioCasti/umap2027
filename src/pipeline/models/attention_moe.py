@@ -190,6 +190,11 @@ class _Net(nn.Module):
         years = b["H_num"][..., self.numeric.index("years_before")].gather(1, idx)
         return self.context[s](x, years, valid, self.cells.edges_years_before, extra=self._person(b, s))
 
+    def popularity_scores(self, b: dict) -> torch.Tensor:
+        """g(c) alone: (B, candidates), -inf on padded candidates."""
+        c, _ = row_tokens(self.cells, b, "C_", b["C_mask"], self.categorical, self.numeric)
+        return self.popularity(self.cells, c[:, :, 0], b["C_mkt"]).masked_fill(~b["C_mask"], float("-inf"))
+
     def experts(self, b: dict) -> torch.Tensor:
         """log P_s(c): (B, candidates, sources with a history), -inf on padded candidates."""
         c, c_on = row_tokens(self.cells, b, "C_", b["C_mask"], self.categorical, self.numeric)
@@ -475,13 +480,31 @@ class AttentionMoE:
             shuffled = shuffle_history(t, has, rng.permutation(has), source)
             for name, arrays in (("true", t), ("shuffled", shuffled)):
                 s = self._apply(arrays, lambda net, x: net.experts(x)[..., j], E[sel], P[sel])
-                y, on = P[sel], np.isfinite(s)  # -inf: padding, the event's other chosen rounds
-                sy = s[np.arange(len(y)), y][:, None]
-                below = ((s < sy) & on).sum(1) + 0.5 * (((s == sy) & on).sum(1) - 1)
-                n = on.sum(1) - 1
-                auc[name].append(np.where(n > 0, below / np.maximum(n, 1), np.nan))
+                auc[name].append(chosen_auc(s, P[sel]))
         out = {k: float(np.nanmean(np.concatenate(v))) if v else float("nan") for k, v in auc.items()}
         return {**out, "chosen_rounds": int(sum(len(v) for v in auc["true"]))}
+
+    def alone(self, data: ChoiceData) -> pl.DataFrame:
+        """For each expert, on the events where its source has a history: the AUC of g(c) alone (popularity only)
+        and of the expert alone (s_s + g), as :meth:`placebo`. The gate weight of an expert that barely beats g
+        says little: report this next to the weights. Reads the answer: analysis only."""
+        auc = {s: {"g": [], "expert": []} for s in self.experts}
+        for b in data.batches():
+            t = self._arrays(b, with_label=True)
+            E, P = chosen_pairs(t)
+            g = self._apply(t, lambda net, x: net.popularity_scores(x), E, P)
+            ex = self._apply(t, lambda net, x: net.experts(x), E, P)
+            for j, s in enumerate(self.experts):
+                sel = t["G_mask"][E, j]
+                auc[s]["g"].append(chosen_auc(g[sel], P[sel]))
+                auc[s]["expert"].append(chosen_auc(ex[sel][..., j], P[sel]))
+        mean = lambda v: float(np.nanmean(np.concatenate(v))) if v else float("nan")  # noqa: E731
+        return pl.DataFrame(
+            [
+                {"source": s, "g": mean(a["g"]), "expert": mean(a["expert"]), "chosen_rounds": sum(map(len, a["g"]))}
+                for s, a in auc.items()
+            ]
+        )
 
 
 def shuffle_history(t: dict[str, Any], rows: np.ndarray, perm: np.ndarray, source: str) -> dict[str, Any]:
@@ -497,3 +520,13 @@ def shuffle_history(t: dict[str, Any], rows: np.ndarray, perm: np.ndarray, sourc
         out[k] = t[k].copy()
         out[k][np.ix_(rows, cols)] = t[k][np.ix_(perm, cols)]
     return out
+
+
+def chosen_auc(s: np.ndarray, y: np.ndarray) -> np.ndarray:
+    """AUC of each example: the share of its other candidates (finite scores; -inf is padding or the event's other
+    chosen rounds) scored below the chosen one ``y``, ties counting half. ``s``: (examples, K)."""
+    on = np.isfinite(s)
+    sy = s[np.arange(len(y)), y][:, None]
+    below = ((s < sy) & on).sum(1) + 0.5 * (((s == sy) & on).sum(1) - 1)
+    n = on.sum(1) - 1
+    return np.where(n > 0, below / np.maximum(n, 1), np.nan)

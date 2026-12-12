@@ -176,6 +176,20 @@ def test_placebo_person(d):
     assert p["chosen_rounds"] > 0 and p["true"] > p["shuffled"]
 
 
+def test_alone(d, fitted):
+    """g alone and each expert alone, in AUC, on the events where the expert's source has a history."""
+    a = fitted.alone(d[("W1", "val")])
+    assert a["source"].to_list() == list(fitted.experts)
+    assert a.filter(pl.col("chosen_rounds") > 0)[["g", "expert"]].to_numpy().min() >= 0
+
+
+def test_chosen_auc():
+    from pipeline.models.attention_moe import chosen_auc
+
+    s = np.array([[3.0, 1.0, 2.0, -np.inf], [0.0, 0.0, 1.0, 2.0]])
+    assert np.allclose(chosen_auc(s, np.array([0, 0])), [1.0, 1 / 6])
+
+
 def test_placebo_shuffles_the_history_cells():
     """The org's history moves with its size, org size and median round; the years since the last round stay."""
     from pipeline.models.attention_moe import shuffle_history

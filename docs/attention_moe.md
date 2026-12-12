@@ -172,6 +172,9 @@ d è `d_model` (64); T = 10 è il numero di token di una riga (il [ROW] e le nov
 - `responsibilities`: le responsabilità a posteriori `r_person`, `r_org`, `r_network`, una riga per
   scelta; usano il round scelto, quindi solo per l'analisi.
 - `expert_scores(data, fonte)`: log P_s(c) del singolo esperto, g compreso.
+- `alone(data)`: per ogni esperto, sugli eventi in cui la sua fonte ha una storia, l'AUC di g(c) da sola
+  e dell'esperto da solo (s_s + g). Va riportata accanto ai pesi: il peso di un esperto che supera g di
+  poco non si interpreta.
 - `placebo(data, fonte)`: AUC dell'esperto da solo con le storie vere e con le storie mescolate tra
   gli eventi dello stesso trimestre che ne hanno una. Se il calo è piccolo, l'esperto legge il
   candidato e non la storia, e il suo peso non si interpreta. Con la storia si spostano le celle di u_s
