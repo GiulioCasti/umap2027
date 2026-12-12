@@ -217,7 +217,7 @@ conteggi. Misure: [features.md](features.md), sezione B.3.
   (una copia del modello per gli angel e una per gli altri: controllo di robustezza in appendice;
   negli esperimenti `AttentionMoE split`, con i `params` dell'AttentionMoE), `AttentionMoE`
   (un mixture of experts con un esperto transformer sulla storia di ogni fonte, attenzione alternata sulla riga e
-  sulla colonna e lettura del candidato colonna per colonna, solo attributi e niente identificativi
+  sulla colonna e cross-attention del candidato colonna per colonna, solo attributi e niente identificativi
   degli investitori, la riga della persona in ogni esperto con le sole celle della sua fonte; il mercato
   non è un esperto: entra nella popolarità g(c) del candidato, comune ai tre esperti e fuori dal gate,
   che pesa solo persona, fondo e rete: [attention_moe.md](attention_moe.md)),
@@ -229,8 +229,8 @@ conteggi. Misure: [features.md](features.md), sezione B.3.
   quanti co-investitori abituali della persona e del fondo sono già nell'azienda candidata; colonne del mercato; la riga della
   persona con gli ingressi del gate dell'`AttentionMoE`. Diverso solo nell'architettura: le righe di
   persona, fondo e rete stanno in un contesto unico con l'etichetta della fonte, attenzione alternata
-  sulla colonna e sulla riga, lettura del candidato colonna per colonna e un punteggio libero:
-  un MLP di [media della lettura a | media di a ⊙ q | persona], più la popolarità g(c) del candidato
+  sulla colonna e sulla riga, cross-attention del candidato colonna per colonna e un punteggio libero:
+  un MLP di [media della cross-attention a | media di a ⊙ q | persona], più la popolarità g(c) del candidato
   (`tokens.Popularity`: un MLP sul token [ROW] del candidato più il mercato, senza accesso, storie né
   persona). Il mercato entra solo in g(c): il resto del modello legge il [ROW] senza m. Il candidato da
   solo entra solo in g(c), un numero per candidato. Storie: `features.history`, come ogni modello; l'epoca si
