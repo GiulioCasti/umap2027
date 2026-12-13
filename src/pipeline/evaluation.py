@@ -34,6 +34,7 @@ from pipeline.config import PROJECT_ROOT
 from pipeline.events import SPLITS, chosen, history_band, with_investor_type
 from pipeline.histories import Histories
 from pipeline.models.base import ChoiceData, Ranker
+from pipeline.models.split import ANGEL
 from pipeline.person_features import build_person_features
 from pipeline.schema import STAGES
 
@@ -233,7 +234,8 @@ SYNDICATE_BANDS = [(1, 1, "1"), (2, 3, "2–3"), (4, 6, "4–6"), (7, 10, "7–1
 def groups(events: pl.DataFrame, tables: dict[str, pl.DataFrame], pipeline: dict[str, Any]) -> pl.DataFrame:
     """The groups of each chosen round, one row per chosen round (``event_id``, ``round_id``).
 
-    Of the event (the person at the cut): ``investor_type``, ``history_band`` (past rounds); ``n_choices``
+    Of the event (the person at the cut): ``investor_type``, ``angel_at_cut`` (no org at the cut: the groups of
+    :class:`~pipeline.models.split.SplitByAngel`), ``history_band`` (past rounds); ``n_choices``
     (``1``, ``2``, ``3+``: how many rounds the person chose in the quarter, the answer: a check that a metric
     does not come from the events with more choices, where HR@k and MRR are easier). Of the chosen
     round, for the analysis only (they read the answer, never a model input): ``is_angel`` (the person chose as
@@ -252,7 +254,11 @@ def groups(events: pl.DataFrame, tables: dict[str, pl.DataFrame], pipeline: dict
     k = pl.col("choices").list.len()
     n_choices = pl.when(k == 1).then(pl.lit("1")).when(k == 2).then(pl.lit("2")).otherwise(pl.lit("3+"))
     of_event = with_investor_type(events, tables, pipeline).select(
-        "event_id", "investor_type", history_band(), n_choices.cast(pl.Enum(["1", "2", "3+"])).alias("n_choices")
+        "event_id",
+        "investor_type",
+        (pl.col("investor_type") == ANGEL).alias("angel_at_cut"),
+        history_band(),
+        n_choices.cast(pl.Enum(["1", "2", "3+"])).alias("n_choices"),
     )
     return (
         chosen(events)
@@ -268,6 +274,7 @@ def groups(events: pl.DataFrame, tables: dict[str, pl.DataFrame], pipeline: dict
             "event_id",
             "round_id",
             "investor_type",
+            "angel_at_cut",
             "history_band",
             "n_choices",
             "is_angel",
