@@ -33,6 +33,7 @@ already holds the common tables.
 from __future__ import annotations
 
 import argparse
+import logging
 import sys
 import time
 import traceback
@@ -96,6 +97,9 @@ def run(args: argparse.Namespace) -> None:
     warnings.filterwarnings("ignore", message="Sortedness of columns cannot be checked")
     warnings.filterwarnings("ignore", message="Valid config keys have changed in V2")  # sweeps, local search
     warnings.filterwarnings("ignore", message="The optimal value found for dimension")  # its Gaussian process
+    # the transformers' training curve (loss and NDCG@10 of each epoch) and the epochs they choose, in the log
+    logging.basicConfig(format="%(message)s", stream=sys.stderr, force=True)
+    logging.getLogger("pipeline").setLevel(logging.INFO)
     from pipeline import evaluation as V
     from pipeline import experiments as X
     from pipeline import schema, store
