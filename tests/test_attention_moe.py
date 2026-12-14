@@ -77,7 +77,7 @@ def test_no_market_expert(d, fitted):
 
     assert fitted.experts == ("person", "org", "network") and "market" in fitted.sources
     assert fitted.net.gate.weight.shape[0] == 3
-    assert set(gate_tables(fitted, d[("W1", "val")])) == {"gate_by_investor_type"}
+    assert set(gate_tables(fitted, d[("W1", "val")])) == {"gate_by_investor_type", "alone"}
     assert "w_market" not in fitted.source_weights(d[("W1", "val")]).columns
     with pytest.raises(ValueError, match="no active source with a history"):
         small().fit(d[("W1", "train")], None, ("market",))

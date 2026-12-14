@@ -61,8 +61,9 @@ def metrics(pos: pl.DataFrame, pipeline: dict[str, Any]) -> dict[str, float]:
 
 
 def gate_tables(model: Any, data: ChoiceData) -> dict[str, pl.DataFrame]:
-    """For a model with a gate (the AttentionMoE): its mean gate weights by investor type on ``data`` (empty for
-    other models)."""
+    """For a model with a gate (the AttentionMoE): its mean gate weights by investor type on ``data`` and, when it
+    has :meth:`~pipeline.models.attention_moe.AttentionMoE.alone`, the AUC of g alone and of each expert alone, to read
+    next to the weights (empty for other models)."""
     if not isinstance(model, SourceWeighted):
         return {}
     types = data.person_features.select("event_id", "investor_type")  # at the cut
@@ -73,7 +74,10 @@ def gate_tables(model: Any, data: ChoiceData) -> dict[str, pl.DataFrame]:
         .agg(pl.len().alias("events"), pl.col("^w_.*$").mean())
         .sort("events", descending=True)
     )
-    return {"gate_by_investor_type": gate}
+    tables = {"gate_by_investor_type": gate}
+    if hasattr(model, "alone"):
+        tables["alone"] = model.alone(data)
+    return tables
 
 
 class WandbTracker:
