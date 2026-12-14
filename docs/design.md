@@ -242,11 +242,14 @@ conteggi. Misure: [features.md](features.md), sezione B.3.
 - **Metriche** (D3), per evento e poi in media sugli eventi, ognuno con peso 1. Posizione di un round
   scelto = 1 + candidati con punteggio più alto, le altre scelte comprese, + metà dei pari
   (`evaluation.positions`, `ranks`). `evaluation.METRICS`: HR@k (una scelta nei primi k) per k = 1,
-  5, 10, 20, 50, 100; NDCG@10 (DCG delle scelte nei primi 10 sul suo massimo); MRR (1/posizione della
+  5, 10, 20, 50, 100; NDCG@k (DCG delle scelte nei primi k sul suo massimo) per k = 5, 10, 20, 50, 100,
+  NDCG@10 la principale; MRR (1/posizione della
   prima scelta); AUC (quota dei negativi sotto una scelta, in media sulle scelte; 0,5 per il caso);
   HR@1% e Recall@1% (una scelta, e la quota delle scelte, nel primo 1% della lista): non dipendono
   dalla lunghezza della lista, per gruppi e finestre. Errore standard dal bootstrap a cluster per
-  persona; confronti appaiati con intervallo al 95%. Per gruppo (`groups`, `metrics_by_group`,
+  persona; confronti appaiati con intervallo al 95% e il p-value del test di Wilcoxon a ranghi
+  con segno sulle differenze mediate per persona (`evaluation.wilcoxon_by_person`): gli eventi della
+  stessa persona non sono indipendenti, le persone sì; chi ha differenza media nulla esce dal test. Per gruppo (`groups`, `metrics_by_group`,
   `compare_by_group`): dell'evento (tipo d'investitore e fascia di storia al taglio) o della scelta
   (angel o no, stadio, lead, sindacato); un gruppo di scelte tiene solo quelle, le altre dell'evento
   non sono né positivi né negativi (come per i mover, D5).

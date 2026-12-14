@@ -182,7 +182,7 @@ tabelle (pochi secondi).
 ```
 results/
 ├── val/
-│   ├── summary.csv          # una riga per (finestra, modello, seme): HR@k, NDCG@10, MRR, AUC con errore standard
+│   ├── summary.csv          # una riga per (finestra, modello, seme): HR@k, NDCG@k, MRR, AUC con errore standard
 │   └── W1/<run>_seed=<seme>/, W2/...  # positions.parquet (punteggio e posizione di ogni round scelto) + config.yaml;
 │                            #   <run> = random, LightGBM, AttentionMoE, LightGBM_without_org, ...
 ├── search/                  # stessa forma: un punto della ricerca per run (seme seeds.search), su W1

@@ -1681,6 +1681,7 @@ dependencies = [
     { name = "pyarrow" },
     { name = "python-dotenv" },
     { name = "pyyaml" },
+    { name = "scipy" },
     { name = "torch" },
     { name = "wandb", extra = ["sweeps"] },
 ]
@@ -1702,6 +1703,7 @@ requires-dist = [
     { name = "pyarrow", specifier = ">=26.0.1" },
     { name = "python-dotenv", specifier = ">=1.2.4" },
     { name = "pyyaml", specifier = ">=6.0" },
+    { name = "scipy", specifier = ">=1.13" },
     { name = "torch", specifier = ">=2.15.0" },
     { name = "wandb", extras = ["sweeps"], specifier = ">=0.31.2" },
 ]

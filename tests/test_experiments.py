@@ -103,6 +103,11 @@ def test_execute_saves_positions_and_summary(d, tmp_path):
     second = next(r for r in X.experiment_runs(RANDOM_PIPELINE) if r["model"] == "random" and r["seed"] == 1)
     X.execute(second, d, RANDOM_PIPELINE, tmp_path)  # another seed: a row of its own
     assert pl.read_csv(tmp_path / "val" / "summary.csv").height == 4
+    path = tmp_path / "val" / "summary.csv"  # rows written with fewer columns (an older metric list) are kept
+    pl.read_csv(path).drop("NDCG@50 mean").write_csv(path)
+    X.execute(second, d, RANDOM_PIPELINE, tmp_path)
+    s = pl.read_csv(path)
+    assert s.height == 4 and s["NDCG@50 mean"].null_count() == 3
     pos = X.load_positions(tmp_path, "val", "W1", "random")  # both seeds
     assert pos["seed"].unique().sort().to_list() == [0, 1]
     assert pos.height == 2 * d[("W1", "val")].events["choices"].list.len().sum()

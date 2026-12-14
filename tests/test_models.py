@@ -108,6 +108,8 @@ def test_metrics_and_compare():
         m["HR@1"] == pytest.approx(1 / 3) and m["HR@20"] == pytest.approx(2 / 3) and m["HR@100"] == pytest.approx(2 / 3)
     )
     assert m["NDCG@10"] == pytest.approx(1 / 3)  # only the first is in the top 10: 1 / log2(2) = 1
+    assert m["NDCG@5"] == pytest.approx(1 / 3)
+    assert m["NDCG@20"] == pytest.approx((1 + 1 / math.log2(21)) / 3) and m["NDCG@100"] == m["NDCG@20"]
     assert m["AUC"] == pytest.approx((1 + (1 - 19 / 499) + (1 - 199 / 499)) / 3)
     assert m["HR@1%"] == pytest.approx(1 / 3) and m["Recall@1%"] == pytest.approx(1 / 3)  # top 5 of 500
     d = V.compare(pos, pos.with_columns(pl.lit(0.0).alias("neg_above")), PIPELINE)
@@ -115,6 +117,18 @@ def test_metrics_and_compare():
     assert d.filter(pl.col("metric") == "AUC")["diff"].item() == pytest.approx(-(19 / 499 + 199 / 499) / 3)
     with pytest.raises(ValueError, match="same events"):
         V.compare(pos, pos.head(2), PIPELINE)
+
+
+def test_wilcoxon_by_person():
+    # three people, each better in a: the per-person means are all positive; equal runs give no difference
+    persons = pl.Series(["p", "p", "q", "r", "s", "t", "u"])
+    better = pl.Series([0.1, 0.3, 0.25, 0.4, 0.5, 0.6, 0.7])  # per person 0.2, 0.25, ...: no ties
+    assert V.wilcoxon_by_person(persons, better) == pytest.approx(2 / 2**6)  # exact: all 6 ranks positive
+    assert V.wilcoxon_by_person(persons, better * 0) == 1.0
+    pos = one_chosen(list("abcdefg"), list("ppqrstu"), [1.0] * 7)
+    worse = pos.with_columns(pl.lit(30.0).alias("neg_above"))
+    d = V.compare(pos, worse, PIPELINE).filter(pl.col("metric") == "NDCG@10")
+    assert 0 < d["p_wilcoxon"].item() < 0.05  # every person better by 1: tied ranks, the normal approximation
 
 
 def test_metrics_and_compare_average_the_seeds():
@@ -149,6 +163,7 @@ def test_metrics_with_several_chosen_rounds():
     m = {r["metric"]: r["mean"] for r in V.metrics(pos, PIPELINE).iter_rows(named=True)}
     assert m["MRR"] == 1.0 and m["HR@1"] == 1.0
     assert m["NDCG@10"] == pytest.approx((1 + 1 / math.log2(6)) / (1 + 1 / math.log2(3)))
+    assert m["NDCG@5"] == pytest.approx(m["NDCG@10"])  # y, at position 5, is in the top 5 too
     assert m["AUC"] == pytest.approx(1 - 3 / 498 / 2)
     assert m["Recall@1%"] == 1.0  # both in the top 5 of 500
 

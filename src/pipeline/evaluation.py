@@ -10,7 +10,8 @@ then resamples people as with one seed.
   rounds present (the others count too: the standard definition) and the negatives.
 - :func:`metrics`: the :data:`METRICS` as means over events, with the standard error of a bootstrap
   clustered by person (people are resampled, not events).
-- :func:`compare`: paired differences between two runs on the same events, 95% CI.
+- :func:`compare`: paired differences between two runs on the same events, 95% CI, and the p-value of a
+  Wilcoxon signed-rank test on the differences averaged per person (people are independent, events are not).
 - :func:`groups`, :func:`metrics_by_group`, :func:`compare_by_group`: the same, within groups (of the
   event: investor type and history band at the cut; of the chosen round: angel or not, stage, lead,
   syndicate). A group of chosen rounds keeps only those rounds: the others of the event are neither
@@ -29,6 +30,7 @@ from typing import Any
 import numpy as np
 import polars as pl
 import yaml
+from scipy.stats import wilcoxon
 
 from pipeline.config import PROJECT_ROOT
 from pipeline.events import SPLITS, chosen, history_band, with_investor_type
@@ -40,12 +42,14 @@ from pipeline.schema import STAGES
 
 #: The ks of HR@k.
 HR_AT = (1, 5, 10, 20, 50, 100)
-#: The metrics, per event: HR@k = a chosen round in the top k; NDCG@10 = DCG of the chosen rounds in the top
-#: 10 over its best value; MRR = 1 / position of the first chosen round; AUC = the share of the negatives
+#: The ks of NDCG@k (NDCG@1 is HR@1).
+NDCG_AT = (5, 10, 20, 50, 100)
+#: The metrics, per event: HR@k = a chosen round in the top k; NDCG@k = DCG of the chosen rounds in the top
+#: k over its best value (NDCG@10 the main one); MRR = 1 / position of the first chosen round; AUC = the share of the negatives
 #: ranked below a chosen round, averaged over the chosen rounds (0.5 for a random score); HR@1% and
 #: Recall@1% = a chosen round in, and the share of the chosen rounds in, the top 1% of the list (rounded
 #: up): they do not depend on the list's length (random: 1%), for groups and windows of different lengths.
-METRICS = (*[f"HR@{k}" for k in HR_AT], "NDCG@10", "MRR", "AUC", "HR@1%", "Recall@1%")
+METRICS = (*[f"HR@{k}" for k in HR_AT], *[f"NDCG@{k}" for k in NDCG_AT], "MRR", "AUC", "HR@1%", "Recall@1%")
 
 
 def build_choice_data(
@@ -141,19 +145,29 @@ def per_event(pos: pl.DataFrame) -> pl.DataFrame:
     g = r.group_by("event_id", "person_id").agg(
         pl.col("position").min().alias("_first"),
         pl.len().alias("_k"),
-        pl.when(pl.col("position") <= 10).then(1 / (1 + pl.col("position")).log(2)).otherwise(0.0).sum().alias("_dcg"),
+        *[
+            pl.when(pl.col("position") <= k)
+            .then(1 / (1 + pl.col("position")).log(2))
+            .otherwise(0.0)
+            .sum()
+            .alias(f"_dcg{k}")
+            for k in NDCG_AT
+        ],
         (1 - pl.col("neg_above") / pl.col("n_negatives").clip(lower_bound=1)).mean().alias("AUC"),
         (pl.col("position") <= one).mean().alias("Recall@1%"),
         pl.col("position").min().le(one.first()).alias("_hr1"),
     )
-    idcg = {m: _idcg(m) for m in range(1, 11)}
+    idcg = {m: _idcg(m) for m in range(1, max(NDCG_AT) + 1)}
     return g.select(
         "event_id",
         "person_id",
         *[(pl.col("_first") <= k).cast(pl.Float64).alias(f"HR@{k}") for k in HR_AT],
-        (pl.col("_dcg") / pl.col("_k").clip(upper_bound=10).replace_strict(idcg, return_dtype=pl.Float64)).alias(
-            "NDCG@10"
-        ),
+        *[
+            (pl.col(f"_dcg{k}") / pl.col("_k").clip(upper_bound=k).replace_strict(idcg, return_dtype=pl.Float64)).alias(
+                f"NDCG@{k}"
+            )
+            for k in NDCG_AT
+        ],
         (1 / pl.col("_first")).alias("MRR"),
         "AUC",
         pl.col("_hr1").cast(pl.Float64).alias("HR@1%"),
@@ -209,8 +223,9 @@ def metrics(pos: pl.DataFrame, pipeline: dict[str, Any]) -> pl.DataFrame:
 
 
 def compare(pos_a: pl.DataFrame, pos_b: pl.DataFrame, pipeline: dict[str, Any]) -> pl.DataFrame:
-    """Paired differences a − b on the same events and chosen rounds: ``metric``, ``diff``, ``ci_low``, ``ci_high``.
-    With a ``seed`` column, each model is first averaged over its own seeds per event (:func:`per_event`).
+    """Paired differences a − b on the same events and chosen rounds: ``metric``, ``diff``, ``ci_low``, ``ci_high``
+    (the cluster bootstrap) and ``p_wilcoxon`` (:func:`wilcoxon_by_person`). With a ``seed`` column, each model is
+    first averaged over its own seeds per event (:func:`per_event`).
 
     :raises ValueError: If the two runs are not on the same chosen rounds.
     """
@@ -223,8 +238,17 @@ def compare(pos_a: pl.DataFrame, pos_b: pl.DataFrame, pipeline: dict[str, Any]) 
     for name in METRICS:
         mean, reps = _bootstrap(a["person_id"], a[name] - b[name], opts["bootstrap"], pipeline["seeds"]["bootstrap"])
         lo, hi = np.percentile(reps, [2.5, 97.5])
-        rows.append((name, mean, float(lo), float(hi)))
-    return pl.DataFrame(rows, schema=["metric", "diff", "ci_low", "ci_high"], orient="row")
+        rows.append((name, mean, float(lo), float(hi), wilcoxon_by_person(a["person_id"], a[name] - b[name])))
+    return pl.DataFrame(rows, schema=["metric", "diff", "ci_low", "ci_high", "p_wilcoxon"], orient="row")
+
+
+def wilcoxon_by_person(persons: pl.Series, diff: pl.Series) -> float:
+    """Two-sided p-value of the Wilcoxon signed-rank test on ``diff`` (one value per event) averaged per person:
+    the events of a person are not independent, people are. People with a zero mean difference are dropped (the
+    test's usual rule); 1.0 when nobody is left."""
+    x = pl.DataFrame({"p": persons, "d": diff}).group_by("p").agg(pl.col("d").mean())["d"].to_numpy()
+    x = x[x != 0]
+    return float(wilcoxon(x).pvalue) if len(x) else 1.0
 
 
 #: Bands of the number of investors in the chosen round (``groups``).

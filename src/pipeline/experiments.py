@@ -179,9 +179,8 @@ def _write_summary(rows: list[dict[str, Any]], path: Path) -> None:
     keys = [k for k in ("window", "model", "seed", "evaluation") if k in new.columns]
     if path.exists():
         old = pl.read_csv(path, infer_schema_length=None)
-        if set(old.columns) == set(new.columns):
-            kept = old.join(new.select(keys).cast({k: old.schema[k] for k in keys}), on=keys, how="anti")
-            new = pl.concat([kept.select(new.columns).cast(new.schema, strict=False), new])
+        kept = old.join(new.select(keys).cast({k: old.schema[k] for k in keys}), on=keys, how="anti")
+        new = pl.concat([kept, new], how="diagonal_relaxed")  # a column only one side has: empty on the other
     path.parent.mkdir(parents=True, exist_ok=True)
     new.write_csv(path)
 
