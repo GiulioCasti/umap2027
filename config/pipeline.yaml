@@ -228,7 +228,7 @@ sweeps:
     # "AttentionMoE split": one AttentionMoE for the angels and one for the others (models.split.SplitByAngel), with
     # the AttentionMoE params; a robustness check for the appendix (does one model for everyone change the weights?).
     models: [random, LightGBM, AttentionMoE, Attention, AttentionMoE split]
-    ablations: []                # sources left out one at a time, e.g. [person, org, network, market]
+    ablations: [person, org, network, market]   # sources left out one at a time
     ablation_models: [LightGBM, AttentionMoE]
   # RQ3 (rolling window): --override "sweeps.experiments.windows=[R2020,R2021,R2023]"
   #   "sweeps.experiments.models=[LightGBM,AttentionMoE]" "sweeps.experiments.ablations=[person,org]" --stage test
