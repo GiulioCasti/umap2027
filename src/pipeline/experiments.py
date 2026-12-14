@@ -44,7 +44,7 @@ import polars as pl
 from pipeline import evaluation as V
 from pipeline.models.attention import AttentionRanker
 from pipeline.models.attention_moe import AttentionMoE
-from pipeline.models.base import ChoiceData
+from pipeline.models.base import ChoiceData, SourceWeighted
 from pipeline.models.baselines import RandomRanker
 from pipeline.models.lgbm import LambdaRank
 from pipeline.models.split import SplitByAngel
@@ -192,7 +192,8 @@ def execute(
     out: Path | str = "results",
     log: Callable[..., None] | None = None,
 ) -> list[dict[str, Any]]:
-    """Fit and score one run, save its positions (with a ``seed`` column) and its summary row; ``log(pos, model,
+    """Fit and score one run, save its positions (with a ``seed`` column), for a model with a gate its weights per
+    event (``weights.parquet``) and the AUC of g and of each expert alone (``alone.parquet``), and its summary row; ``log(pos, model,
     data, extra)`` (a W&B run) receives the result, with the candidates it was scored on (``evaluation``). Every
     stage, the search too, is scored on the candidates of ``candidates.eval_sampler`` (all of them). Returns the
     summary rows."""
@@ -206,14 +207,18 @@ def execute(
         pos = V.validate(model, data, window, active)
     pos = pos.with_columns(pl.lit(seed).alias("seed"))
     extra = {"seconds": time.time() - start}
-    V.save_run(
+    path = V.save_run(
         folder(name(run), seed), pos, pipeline, root=Path(out) / stage / window, stage=stage, model=name(run),
         window=window, settings=run["settings"], active_sources=list(active), seed=seed,
     )  # fmt: skip
+    scored = data[(window, "test" if stage == "test" else "val")]
+    if isinstance(model, SourceWeighted):  # the gate's weights per event, for the figures and the groups
+        model.source_weights(scored).with_columns(pl.lit(seed).alias("seed")).write_parquet(path / "weights.parquet")
+    if hasattr(model, "alone"):  # AUC of g alone and of each expert alone, to read next to the weights
+        model.alone(scored).with_columns(pl.lit(seed).alias("seed")).write_parquet(path / "alone.parquet")
     n = pipeline["candidates"]["eval_sampler"]["n_candidates"]
     extra["evaluation"] = "all candidates" if n is None else f"{n} candidates"
     rows = [_row(run, pos, pipeline, evaluation=extra["evaluation"])]
-    scored = data[(window, "test" if stage == "test" else "val")]
     _write_summary(rows, Path(out) / stage / "summary.csv")
     if log:
         log(pos, model, scored, extra)

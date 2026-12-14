@@ -17,8 +17,7 @@ def test_metrics_and_gate_tables():
         and {"MRR mean", "MRR se", "HR@10 mean"} <= set(values)
     )
     tables = gate_tables(m, d[("W1", "val")])
-    assert set(tables) == {"gate_by_investor_type", "alone"}
-    assert set(tables["alone"]["source"]) == set(m.experts)
+    assert set(tables) == {"gate_by_investor_type"}
     assert tables["gate_by_investor_type"]["events"].sum() == d[("W1", "val")].events.height
     assert gate_tables(object(), d[("W1", "val")]) == {}
 
