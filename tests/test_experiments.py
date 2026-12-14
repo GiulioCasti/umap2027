@@ -90,6 +90,21 @@ def test_every_model_runs_once_per_seed():
     assert len(X.experiment_runs(quick)) == len(models)
 
 
+def _write_one(path, seed):
+    X._write_summary([{"window": "W1", "model": "m", "seed": seed, "evaluation": "all", "NDCG@10 mean": 0.1}], path)
+
+
+def test_agents_writing_the_summary_together_lose_no_row(tmp_path):
+    import multiprocessing
+    from concurrent.futures import ProcessPoolExecutor
+
+    path = tmp_path / "summary.csv"
+    spawn = multiprocessing.get_context("spawn")  # fork after polars' and torch's threads can hang
+    with ProcessPoolExecutor(4, mp_context=spawn) as ex:
+        list(ex.map(_write_one, [path] * 200, range(200)))
+    assert sorted(pl.read_csv(path)["seed"]) == list(range(200))
+
+
 def test_execute_saves_positions_and_summary(d, tmp_path):
     got = []
     for r in X.experiment_runs(RANDOM_PIPELINE)[:3]:

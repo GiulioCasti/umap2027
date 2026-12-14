@@ -30,6 +30,7 @@ any number of machines on the same sweep) or locally, one after the other (:func
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import random
@@ -174,15 +175,17 @@ def _row(run: dict[str, Any], pos: pl.DataFrame, pipeline: dict[str, Any], **ext
 
 def _write_summary(rows: list[dict[str, Any]], path: Path) -> None:
     """Add ``rows`` to ``path``, replacing the rows already there with the same window, model, seed and
-    evaluation."""
+    evaluation. Under a lock: several agents on one machine (screens) may finish at the same time."""
     new = pl.DataFrame(rows)
     keys = [k for k in ("window", "model", "seed", "evaluation") if k in new.columns]
-    if path.exists():
-        old = pl.read_csv(path, infer_schema_length=None)
-        kept = old.join(new.select(keys).cast({k: old.schema[k] for k in keys}), on=keys, how="anti")
-        new = pl.concat([kept, new], how="diagonal_relaxed")  # a column only one side has: empty on the other
     path.parent.mkdir(parents=True, exist_ok=True)
-    new.write_csv(path)
+    with open(path.with_suffix(".lock"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if path.exists():
+            old = pl.read_csv(path, infer_schema_length=None)
+            kept = old.join(new.select(keys).cast({k: old.schema[k] for k in keys}), on=keys, how="anti")
+            new = pl.concat([kept, new], how="diagonal_relaxed")  # a column only one side has: empty on the other
+        new.write_csv(path)
 
 
 def execute(

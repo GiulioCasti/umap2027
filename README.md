@@ -120,6 +120,8 @@ uv run python scripts/run.py experiments --sweep-id <id>       # un'altra macchi
 uv run python scripts/run.py experiments --no-wandb --count 3  # in locale, le prime 3 run (prova)
 uv run python scripts/run.py experiments --override "sweeps.experiments.models=[AttentionMoE]"  # un solo modello
 uv run python scripts/run.py experiments --override "seeds.models=[0]"   # un seme solo (prova veloce)
+uv run python scripts/run.py experiments --override "sweeps.experiments.models=[random, LightGBM]"   # solo CPU, in parallelo a:
+uv run python scripts/run.py experiments --override "sweeps.experiments.models=[AttentionMoE, Attention, AttentionMoE split]"  # GPU
 uv run python scripts/run.py search --model AttentionMoE          # ricerca: alla fine stampa il punto migliore
 uv run python scripts/run.py search --model LightGBM --no-wandb   # la stessa ricerca, senza account W&B
 uv run python scripts/run.py experiments --stage test          # solo quando la configurazione è decisa
