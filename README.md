@@ -119,7 +119,6 @@ uv run python scripts/run.py experiments                       # sweep: crea e l
 uv run python scripts/run.py experiments --sweep-id <id>       # un'altra macchina sullo stesso sweep
 uv run python scripts/run.py experiments --no-wandb --count 3  # in locale, le prime 3 run (prova)
 uv run python scripts/run.py experiments --override "sweeps.experiments.models=[AttentionMoE]"  # un solo modello
-uv run python scripts/run.py experiments --override "seeds.models=[0]"   # un seme solo (prova veloce)
 uv run python scripts/run.py experiments --override "sweeps.experiments.models=[random, LightGBM]"   # solo CPU, in parallelo a:
 uv run python scripts/run.py experiments --override "sweeps.experiments.models=[AttentionMoE, Attention, AttentionMoE split]"  # GPU
 uv run python scripts/run.py search --model AttentionMoE          # ricerca: alla fine stampa il punto migliore
@@ -176,7 +175,7 @@ governano gli esperimenti:
   esperimenti e se fare le ablazioni;
 - `evaluation`: le repliche del bootstrap;
 - `seeds`: un seme per i candidati (stesso campione per tutti i modelli), la lista dei semi dei
-  modelli (`[0, 1, 2]`: ogni modello, il casuale compreso, gira una volta per seme, gli stessi
+  modelli (oggi `[0]`; con più semi ogni modello, il casuale compreso, gira una volta per seme, gli stessi
   per tutti; le metriche si calcolano per evento e seme e si mediano sui semi per evento prima del
   bootstrap), uno per il bootstrap, uno per la ricerca (`search`, diverso da quelli della valutazione).
 

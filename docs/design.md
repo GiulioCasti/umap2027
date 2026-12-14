@@ -254,17 +254,18 @@ conteggi. Misure: [features.md](features.md), sezione B.3.
   (angel o no, stadio, lead, sindacato); un gruppo di scelte tiene solo quelle, le altre dell'evento
   non sono né positivi né negativi (come per i mover, D5).
 - **Semi.** Ogni modello, il casuale compreso, si addestra e si valuta una volta per seme di
-  `seeds.models` (3 semi, `[0, 1, 2]`), gli stessi per tutti i modelli: una run = (stage,
-  finestra, modello, impostazioni, fonte tolta, seme). Perché: con un seme solo la
-  differenza tra due modelli si confonde con la variabilità del loro addestramento (inizializzazione e
-  ordine dei batch nei transformer). Le metriche si calcolano per evento e seme, si mediano sui semi
+  `seeds.models` (oggi un seme solo, `[0]`), gli stessi per tutti i modelli: una run = (stage,
+  finestra, modello, impostazioni, fonte tolta, seme). Con più semi la differenza tra due modelli non si
+  confonde con la variabilità del loro addestramento (inizializzazione e ordine dei batch nei transformer);
+  con tre semi quella variabilità (deviazione standard dell'NDCG@10 tra 0,001 e 0,003) è risultata molto più
+  piccola delle differenze tra i modelli, quindi basta un seme e la GPU va alle ablazioni. Le metriche si calcolano per evento e seme, si mediano sui semi
   per evento, poi il bootstrap per persona come con un seme solo (`evaluation.per_event`, con la
   colonna `seed` delle posizioni); nei confronti appaiati ogni modello si media sui propri semi, poi
   la differenza per evento. I negativi (`seeds.candidates`) e le repliche del bootstrap
   (`seeds.bootstrap`) restano gli stessi per ogni seme. Le posizioni di ogni seme stanno in
   `results/<stage>/<finestra>/<run>_seed=<seme>/`, con una riga per seme in `summary.csv`;
-  `experiments.load_positions` le raccoglie tutte per `metrics` e `compare`. Prova veloce con un
-  seme solo: `--override "seeds.models=[0]"`; `notebooks/02_modelli` mostra il primo seme.
+  `experiments.load_positions` le raccoglie tutte per `metrics` e `compare`; `notebooks/02_modelli`
+  mostra il primo seme.
 - **Validazione e test.** Ogni scelta si fa sulla validazione (`evaluation.validate`); il test
   (`evaluation.run`) solo a configurazione chiusa. Gli iperparametri si cercano solo sulla
   validazione di W1 (`scripts/run.py search`, sweep W&B bayesiano sullo spazio `models.<famiglia>.space`,

@@ -373,6 +373,8 @@ def make_all(out: Path | str, stage: str, pipeline: dict[str, Any], event_groups
                              "lo": mean - 1.96 * se, "hi": mean + 1.96 * se})  # fmt: skip
     save(lines(pl.DataFrame(rows), "quarter", "model", "window", colors, "NDCG@10", "Quarter"), "12_ndcg10_by_quarter")
 
+    if runs["seed"].n_unique() < 2:  # the spread over seeds needs more than one
+        return written
     s = runs.filter(pl.col("model").is_in(models)).select(
         "window", pl.col("model").replace_strict({m: MODELS[m][0] for m in models}), pl.col("NDCG@10 mean").alias("v")
     )

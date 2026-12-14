@@ -248,8 +248,8 @@ seeds:
   candidates: 0    # draw of the negatives (eval_sampler and train_sampler)
   # Every model (the random score too) is fitted and scored once per seed, the same seeds for every model;
   # the metrics are computed per event and seed, averaged over the seeds per event, then bootstrapped by
-  # person. A quick run: --override "seeds.models=[0]".
-  models: [0, 1, 2]
+  # person. One seed: the paired differences of the first round are far larger than the spread over seeds.
+  models: [0]
   bootstrap: 0     # bootstrap of the metrics and of the paired comparisons
   # The hyperparameter search: every point once with this seed, not one of seeds.models, so that the chosen
   # point is not tuned to the seeds it is then evaluated with (and the algorithm's draws with --no-wandb).
