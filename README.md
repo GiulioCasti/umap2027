@@ -58,7 +58,7 @@ vecchia. Per far girare gli esperimenti su un'altra macchina basta copiare
 │   ├── 01_dati.ipynb        # dai CSV alle tabelle comuni, passaggio per passaggio, e i controlli
 │   └── 02_modelli.ipynb     # dai dati salvati ai risultati: riferimento, LightGBM, AttentionMoE, test
 ├── scripts/
-│   └── run.py               # la riga di comando: tables, search, experiments
+│   └── run.py               # la riga di comando: tables, search, experiments, figures
 ├── src/pipeline/            # il pacchetto, un modulo per passaggio
 │   ├── adapters/pitchbook/  # 1  dai CSV allo schema comune (l'unico codice che legge i dati grezzi)
 │   ├── schema.py            #    lo schema comune e la sua validazione
@@ -123,7 +123,11 @@ uv run python scripts/run.py experiments --override "seeds.models=[0]"   # un se
 uv run python scripts/run.py search --model AttentionMoE          # ricerca: alla fine stampa il punto migliore
 uv run python scripts/run.py search --model LightGBM --no-wandb   # la stessa ricerca, senza account W&B
 uv run python scripts/run.py experiments --stage test          # solo quando la configurazione è decisa
+uv run python scripts/run.py figures                           # le figure di results/val/ -> results/val/figures/
 ```
+
+Le figure (`pipeline/figures.py`) si fanno solo da `results/`: ognuna appare quando ci sono le run
+che le servono (le ablazioni, i pesi del gate e gli esperti da soli dopo gli esperimenti con le ablazioni).
 
 La ricerca non cambia la configurazione: il punto migliore (l'NDCG@10 più alto,
 stampato alla fine) si copia a mano in `models.<famiglia>.params`, e gli esperimenti usano quello.

@@ -235,6 +235,7 @@ sweeps:
 
 evaluation:
   bootstrap: 2000                # replicates of the bootstrap clustered by person
+  min_group_events: 50           # figures by group leave out smaller groups (their intervals say nothing)
 
 tracking:
   # Weights & Biases: every model run of scripts/run.py (unless --no-wandb) and of 02_modelli (unless

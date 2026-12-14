@@ -10,6 +10,7 @@
     uv run python scripts/run.py search --model LightGBM --no-wandb   # the same Bayesian search, nothing logged online
     uv run python scripts/run.py experiments --override "sweeps.experiments.models=[AttentionMoE]"   # one model only
     uv run python scripts/run.py experiments --override "seeds.models=[0]"   # one seed only (quick)
+    uv run python scripts/run.py figures                        # the figures of results/val/ -> results/val/figures/
 
 The lists of runs are in experiments.py, the windows, the search window and method in the sweeps
 section of config/pipeline.yaml; every experiment once per seed of seeds.models, every point of a search
@@ -42,7 +43,7 @@ from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-COMMANDS = ("tables", "search", "experiments")
+COMMANDS = ("tables", "search", "experiments", "figures")
 
 
 class _Tee:
@@ -68,7 +69,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         choices=("LightGBM", "AttentionMoE", "Attention"),
         help="search: the family whose space is searched",
     )
-    ap.add_argument("--stage", choices=("val", "test"), default="val", help="experiments: val (default) or test")
+    ap.add_argument(
+        "--stage", choices=("val", "test"), default="val", help="experiments, figures: val (default) or test"
+    )
     ap.add_argument("--sweep-id", help="join this W&B sweep instead of creating one (another machine)")
     ap.add_argument("--count", type=int, help="at most this many runs on this machine")
     ap.add_argument(
@@ -119,6 +122,12 @@ def run(args: argparse.Namespace) -> None:
         print(f"  {'events':15} {events.height:>10,} rows")
         return
     tables = {n: t for n, t in tables.items() if n in schema.SCHEMA}
+    if args.command == "figures":
+        from pipeline import figures
+
+        for path in figures.make_all(args.out, args.stage, pipeline, V.groups(events, tables, pipeline)):
+            print(f"  {path}", flush=True)
+        return
     data = V.build_choice_data(events, tables, pipeline, person_features)
     variant, out = variant_name(args), Path(args.out)
     print(f"[{time.time() - start:7.0f} s] data ready", flush=True)
