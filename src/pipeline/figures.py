@@ -314,8 +314,8 @@ def make_all(out: Path | str, stage: str, pipeline: dict[str, Any], event_groups
                     band.append({"window": w, "history_band": b, "source": SOURCES[s][0], "value": m,
                                  "lo": m - 1.96 * se, "hi": m + 1.96 * se})  # fmt: skip
         band = pl.DataFrame(band)
-        save(lines(band, "history_band", "source", "window", colors, "Mean gate weight", "Past rounds of the person"),
-             "05_gate_by_history_band")  # fmt: skip
+        save(lines(band, "history_band", "source", "window", colors, "Mean gate weight", "Past rounds of the person",
+                   (0, 1)), "05_gate_by_history_band")  # fmt: skip
         if drops is not None:
             mean_w = pl.concat(
                 [
