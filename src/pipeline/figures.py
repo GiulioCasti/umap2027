@@ -89,6 +89,35 @@ def points(df: pl.DataFrame, y: str, hue: str, panel: str, colors: dict, xlabel:
     return fig
 
 
+def bars(df: pl.DataFrame, y: str, hue: str, panel: str, colors: dict, xlabel: str, base: float):
+    """One group of horizontal bars per value of ``y`` (in order of appearance), one bar per value of ``hue``, one
+    panel per value of ``panel``: each bar starts at ``base`` (a dashed line) and ends at ``value``, written beside it."""
+    with plt.rc_context(STYLE):
+        panels, ys, hues = (df[c].unique(maintain_order=True).to_list() for c in (panel, y, hue))
+        fig, axes = plt.subplots(1, len(panels), figsize=(3.3 * len(panels), 0.32 * len(ys) * len(hues) + 1.0),
+                                 sharey=True, sharex=True, squeeze=False)  # fmt: skip
+        hgt = 0.8 / len(hues)
+        off = (np.arange(len(hues)) - (len(hues) - 1) / 2) * hgt
+        for ax, pv in zip(axes[0], panels, strict=True):
+            for o, hv in zip(off, hues, strict=True):
+                d = df.filter((pl.col(panel) == pv) & (pl.col(hue) == hv))
+                yy = [ys.index(x) + o for x in d[y]]
+                v = d["value"].to_numpy()
+                ax.barh(yy, v - base, left=base, height=hgt * 0.9, color=colors.get(hv, "#333333"), label=str(hv))
+                for yi, vi in zip(yy, v, strict=True):
+                    ax.text(vi + 0.005, yi, f"{vi:.2f}", va="center", fontsize=7)
+            ax.axvline(base, color="#555555", lw=0.8, ls="--")
+            ax.set_xlim(base, 1.0)
+            ax.set_title(str(pv))
+            ax.set_xlabel(xlabel)
+            ax.grid(axis="y", visible=False)
+        axes[0][0].set_yticks(range(len(ys)), [str(v) for v in ys])
+        axes[0][0].invert_yaxis()
+        _legend(fig, axes[0][0])
+        fig.tight_layout()
+    return fig
+
+
 def lines(df: pl.DataFrame, x: str, hue: str, panel: str, colors: dict, ylabel: str, xlabel: str, ylim=None):
     """``value`` along the categories of ``x`` (in order of appearance, per panel), one line per ``hue`` with its interval
     ``lo``–``hi`` as a band, one panel per ``panel``; ``ylim`` fixes the y axis (default: fitted to the data)."""
@@ -352,7 +381,11 @@ def make_all(out: Path | str, stage: str, pipeline: dict[str, Any], event_groups
         if (x := _per_event(root, w, "AttentionMoE", "alone.parquet")) is not None
     ]
     if alone:
-        names = {"g": "Popularity g alone", "expert": "Expert alone (s + g)", "shuffled": "Expert, histories shuffled"}
+        names = {
+            "g": "Popularity of the round only",
+            "shuffled": "Expert with another event's history",
+            "expert": "Expert with its own history",
+        }
         d = (
             pl.concat(alone)
             .unpivot(index=["source", "window"], on=list(names), variable_name="score", value_name="value")
@@ -363,8 +396,8 @@ def make_all(out: Path | str, stage: str, pipeline: dict[str, Any], event_groups
                 pl.col("value").alias("lo"), pl.col("value").alias("hi"),
             )
         )  # fmt: skip
-        alone_colors = dict(zip(names.values(), ("#999999", "#0072B2", "#E69F00"), strict=True))
-        save(points(d, "source", "score", "window", alone_colors, "AUC on the events with that history", ref=None),
+        alone_colors = dict(zip(names.values(), ("#999999", "#E69F00", "#0072B2"), strict=True))
+        save(bars(d, "source", "score", "window", alone_colors, "AUC (0.5 = random order)", base=0.5),
              "07_experts_alone")  # fmt: skip
 
     for by, fname in (("investor_type", "08"), ("history_band", "09"), ("role_group", "15")):
