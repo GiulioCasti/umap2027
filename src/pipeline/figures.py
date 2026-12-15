@@ -89,9 +89,9 @@ def points(df: pl.DataFrame, y: str, hue: str, panel: str, colors: dict, xlabel:
     return fig
 
 
-def lines(df: pl.DataFrame, x: str, hue: str, panel: str, colors: dict, ylabel: str, xlabel: str):
+def lines(df: pl.DataFrame, x: str, hue: str, panel: str, colors: dict, ylabel: str, xlabel: str, ylim=None):
     """``value`` along the categories of ``x`` (in order of appearance, per panel), one line per ``hue`` with its interval
-    ``lo``–``hi`` as a band, one panel per ``panel``."""
+    ``lo``–``hi`` as a band, one panel per ``panel``; ``ylim`` fixes the y axis (default: fitted to the data)."""
     with plt.rc_context(STYLE):
         panels, hues = (df[c].unique(maintain_order=True).to_list() for c in (panel, hue))
         fig, axes = plt.subplots(1, len(panels), figsize=(3.3 * len(panels), 2.6), sharey=True, squeeze=False)
@@ -106,6 +106,8 @@ def lines(df: pl.DataFrame, x: str, hue: str, panel: str, colors: dict, ylabel: 
             ax.set_xticks(range(len(xs)), [str(v) for v in xs])
             ax.set_title(str(pv))
             ax.set_xlabel(xlabel)
+            if ylim is not None:
+                ax.set_ylim(*ylim)
         axes[0][0].set_ylabel(ylabel)
         _legend(fig, axes[0][0])
         fig.tight_layout()
@@ -287,20 +289,22 @@ def make_all(out: Path | str, stage: str, pipeline: dict[str, Any], event_groups
         )  # fmt: skip
         save(shares(by_role, "role_group", "window"), "14_gate_by_role")
         # the role within the same history band, among the VCs: is it the role or only a longer history?
-        vc = []
-        for w, e in per_event.items():
-            e = e.filter(pl.col("investor_type") == "Venture Capital")
-            for b in e["history_band"].unique().sort().to_list():  # the bands in their order
-                for r in ROLES:
-                    g = e.filter((pl.col("history_band") == b) & (pl.col("role_group") == r))
-                    if g.height >= min_events:
-                        m, se = V.bootstrap_mean(g["w_person"], g["person_id"], pipeline)
-                        vc.append({"window": w, "history_band": b, "role": ROLES[r][0], "value": m,
-                                   "lo": m - 1.96 * se, "hi": m + 1.96 * se})  # fmt: skip
-        if vc:
-            save(lines(pl.DataFrame(vc), "history_band", "role", "window", {v[0]: v[1] for v in ROLES.values()},
-                       "Gate weight of the person (VC)", "Past rounds of the person"),
-                 "16_person_weight_by_role_and_history_vc")  # fmt: skip
+        # one figure per weight, all on the same 0-1 axis so that their heights compare
+        for s in ("person", "org", "network"):
+            vc = []
+            for w, e in per_event.items():
+                e = e.filter(pl.col("investor_type") == "Venture Capital")
+                for b in e["history_band"].unique().sort().to_list():  # the bands in their order
+                    for r in ROLES:
+                        g = e.filter((pl.col("history_band") == b) & (pl.col("role_group") == r))
+                        if g.height >= min_events:
+                            m, se = V.bootstrap_mean(g[f"w_{s}"], g["person_id"], pipeline)
+                            vc.append({"window": w, "history_band": b, "role": ROLES[r][0], "value": m,
+                                       "lo": m - 1.96 * se, "hi": m + 1.96 * se})  # fmt: skip
+            if vc:
+                save(lines(pl.DataFrame(vc), "history_band", "role", "window", {v[0]: v[1] for v in ROLES.values()},
+                           f"Gate weight of the {SOURCES[s][0].lower()} (VC)", "Past rounds of the person", (0, 1)),
+                     f"16_{s}_weight_by_role_and_history_vc")  # fmt: skip
         band = []
         for w, e in per_event.items():
             for b in e["history_band"].unique().sort().to_list():  # the bands in their order

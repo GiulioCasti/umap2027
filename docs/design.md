@@ -254,8 +254,8 @@ conteggi. Misure: [features.md](features.md), sezione B.3.
   non ha un fondo) o della scelta
   (angel o no, stadio, lead, sindacato); un gruppo di scelte tiene solo quelle, le altre dell'evento
   non sono né positivi né negativi (come per i mover, D5). Ruolo ed esperienza si sovrappongono (i
-  partner hanno storie più lunghe): il peso della persona per ruolo si legge anche dentro la stessa fascia
-  di storia, tra i VC (figura 16); il peso del fondo degli angel è 0 per costruzione, non un risultato.
+  partner hanno storie più lunghe): i pesi per ruolo si leggono anche dentro la stessa fascia
+  di storia, tra i VC (figure 16, una per peso, sullo stesso asse 0–1); il peso del fondo degli angel è 0 per costruzione, non un risultato.
 - **Semi.** Ogni modello, il casuale compreso, si addestra e si valuta una volta per seme di
   `seeds.models` (oggi un seme solo, `[0]`), gli stessi per tutti i modelli: una run = (stage,
   finestra, modello, impostazioni, fonte tolta, seme). Con più semi la differenza tra due modelli non si
