@@ -20,5 +20,6 @@ def test_every_figure_from_a_full_set_of_runs(tmp_path):
     written = figures.make_all(tmp_path, "val", p, V.groups(events, t, p))
     names = {f.stem for f in written}
     assert {"01_hit_curve", "02_model_differences", "03_ablations_NDCG10", "04_gate_by_investor_type",
-            "06_weights_and_ablations", "07_experts_alone", "11_split_by_angel"} <= names  # fmt: skip
+            "06_weights_and_ablations", "07_experts_alone", "11_split_by_angel", "14_gate_by_role",
+            "15_AUC_by_role_group"} <= names  # fmt: skip
     assert all(f.exists() and f.with_suffix(".pdf").exists() for f in written)

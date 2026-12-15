@@ -35,6 +35,14 @@ SOURCES = {
     "network": ("Network", "#009E73"),
     "market": ("Market", "#999999"),
 }
+#: Role group (:func:`.evaluation.groups`) → (label, colour).
+ROLES = {
+    "partner": ("Partner", "#000000"),
+    "investment": ("Investment team", "#E69F00"),
+    "other": ("Other role", "#56B4E9"),
+    "unknown": ("Role unknown", "#999999"),
+    V.NO_FUND: ("No fund (angel)", "#CC79A7"),
+}
 WINDOW_COLORS = {"W1": "#3B3B3B", "W2": "#A0A0A0"}
 STYLE = {
     "font.size": 8.5,
@@ -249,7 +257,10 @@ def make_all(out: Path | str, stage: str, pipeline: dict[str, Any], event_groups
         event_groups.unique("event_id").group_by("investor_type").len().sort("len", descending=True)["investor_type"]
     )
     type_rank = {g: i for i, g in enumerate(type_order)}  # the investor types from the largest, in every figure
-    ev = event_groups.unique("event_id").select("event_id", "investor_type", "history_band", "angel_at_cut")
+    ev = event_groups.unique("event_id").select(
+        "event_id", "investor_type", "history_band", "angel_at_cut", "role_group"
+    )
+    role_label = pl.col("role_group").cast(pl.String).replace({r: label for r, (label, _) in ROLES.items()})
     weights = {w: _per_event(root, w, "AttentionMoE", "weights.parquet") for w in windows}
     if all(x is not None for x in weights.values()):
         wcols = [f"w_{s}" for s in ("person", "org", "network")]
@@ -266,6 +277,30 @@ def make_all(out: Path | str, stage: str, pipeline: dict[str, Any], event_groups
             ]
         )  # fmt: skip
         save(shares(by_type, "investor_type", "window"), "04_gate_by_investor_type")
+        by_role = pl.concat(
+            [
+                e.group_by("role_group").agg(pl.len().alias("events"), pl.col(wcols).mean())
+                .filter(pl.col("events") >= min_events).sort("role_group")
+                .with_columns(role_label, pl.lit(w).alias("window"))
+                for w, e in per_event.items()
+            ]
+        )  # fmt: skip
+        save(shares(by_role, "role_group", "window"), "14_gate_by_role")
+        # the role within the same history band, among the VCs: is it the role or only a longer history?
+        vc = []
+        for w, e in per_event.items():
+            e = e.filter(pl.col("investor_type") == "Venture Capital")
+            for b in e["history_band"].unique().sort().to_list():  # the bands in their order
+                for r in ROLES:
+                    g = e.filter((pl.col("history_band") == b) & (pl.col("role_group") == r))
+                    if g.height >= min_events:
+                        m, se = V.bootstrap_mean(g["w_person"], g["person_id"], pipeline)
+                        vc.append({"window": w, "history_band": b, "role": ROLES[r][0], "value": m,
+                                   "lo": m - 1.96 * se, "hi": m + 1.96 * se})  # fmt: skip
+        if vc:
+            save(lines(pl.DataFrame(vc), "history_band", "role", "window", {v[0]: v[1] for v in ROLES.values()},
+                       "Gate weight of the person (VC)", "Past rounds of the person"),
+                 "16_person_weight_by_role_and_history_vc")  # fmt: skip
         band = []
         for w, e in per_event.items():
             for b in e["history_band"].unique().sort().to_list():  # the bands in their order
@@ -318,7 +353,7 @@ def make_all(out: Path | str, stage: str, pipeline: dict[str, Any], event_groups
         save(points(d, "source", "score", "window", alone_colors, "AUC on the events with that history", ref=None),
              "07_experts_alone")  # fmt: skip
 
-    for by, fname in (("investor_type", "08"), ("history_band", "09")):
+    for by, fname in (("investor_type", "08"), ("history_band", "09"), ("role_group", "15")):
         rows = []
         for w in windows:
             for m in models:
@@ -330,6 +365,8 @@ def make_all(out: Path | str, stage: str, pipeline: dict[str, Any], event_groups
             if by == "investor_type":
                 dm = dm.sort(pl.col(by).replace_strict(type_rank), maintain_order=True)
                 fig = points(dm, by, "model", "window", colors, f"{metric} (95% CI)", ref=None)
+            elif by == "role_group":
+                fig = points(dm.with_columns(role_label), by, "model", "window", colors, f"{metric} (95% CI)", ref=None)
             else:
                 fig = lines(dm, by, "model", "window", colors, metric, "Past rounds of the person")
             save(fig, f"{fname}_{metric.replace('@', '')}_by_{by}")

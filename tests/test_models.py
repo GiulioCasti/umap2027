@@ -211,6 +211,7 @@ def test_groups_of_the_chosen_rounds():
         "investor_type",
         "angel_at_cut",
         "history_band",
+        "role_group",
         "n_choices",
         "is_angel",
         "round_stage",
@@ -218,6 +219,7 @@ def test_groups_of_the_chosen_rounds():
         "syndicate",
     }
     assert (g["angel_at_cut"] == (g["investor_type"] == "Angel (individual)")).all()
+    assert g["role_group"].null_count() == 0 and (g["angel_at_cut"] == (g["role_group"] == V.NO_FUND)).all()
     assert (
         g["history_band"].null_count() == 0 and g["round_stage"].null_count() == 0 and g["syndicate"].null_count() == 0
     )

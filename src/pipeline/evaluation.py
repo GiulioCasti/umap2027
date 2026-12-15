@@ -255,11 +255,17 @@ def wilcoxon_by_person(persons: pl.Series, diff: pl.Series) -> float:
 SYNDICATE_BANDS = [(1, 1, "1"), (2, 3, "2–3"), (4, 6, "4–6"), (7, 10, "7–10"), (11, None, "11+")]
 
 
+#: The role group of the people without an org at the cut (the angels).
+NO_FUND = "no fund"
+
+
 def groups(events: pl.DataFrame, tables: dict[str, pl.DataFrame], pipeline: dict[str, Any]) -> pl.DataFrame:
     """The groups of each chosen round, one row per chosen round (``event_id``, ``round_id``).
 
     Of the event (the person at the cut): ``investor_type``, ``angel_at_cut`` (no org at the cut: the groups of
-    :class:`~pipeline.models.split.SplitByAngel`), ``history_band`` (past rounds); ``n_choices``
+    :class:`~pipeline.models.split.SplitByAngel`), ``history_band`` (past rounds), ``role_group`` (the role at
+    the org at the cut, :func:`.person_features.roles`: the groups of ``person_features.role_groups``, ``other``,
+    ``unknown``, and :data:`NO_FUND` for the people without an org); ``n_choices``
     (``1``, ``2``, ``3+``: how many rounds the person chose in the quarter, the answer: a check that a metric
     does not come from the events with more choices, where HR@k and MRR are easier). Of the chosen
     round, for the analysis only (they read the answer, never a model input): ``is_angel`` (the person chose as
@@ -277,12 +283,20 @@ def groups(events: pl.DataFrame, tables: dict[str, pl.DataFrame], pipeline: dict
     order = ["0", *[b[2] for b in SYNDICATE_BANDS]]
     k = pl.col("choices").list.len()
     n_choices = pl.when(k == 1).then(pl.lit("1")).when(k == 2).then(pl.lit("2")).otherwise(pl.lit("3+"))
-    of_event = with_investor_type(events, tables, pipeline).select(
-        "event_id",
-        "investor_type",
-        (pl.col("investor_type") == ANGEL).alias("angel_at_cut"),
-        history_band(),
-        n_choices.cast(pl.Enum(["1", "2", "3+"])).alias("n_choices"),
+    roles = list(dict.fromkeys([*pipeline["person_features"]["role_groups"], "other", "unknown", NO_FUND]))
+    role = build_person_features(events, tables, pipeline).select(
+        "event_id", pl.col("role_group").fill_null(NO_FUND).cast(pl.Enum(roles))
+    )
+    of_event = (
+        with_investor_type(events, tables, pipeline)
+        .select(
+            "event_id",
+            "investor_type",
+            (pl.col("investor_type") == ANGEL).alias("angel_at_cut"),
+            history_band(),
+            n_choices.cast(pl.Enum(["1", "2", "3+"])).alias("n_choices"),
+        )
+        .join(role, on="event_id", how="left")
     )
     return (
         chosen(events)
@@ -300,6 +314,7 @@ def groups(events: pl.DataFrame, tables: dict[str, pl.DataFrame], pipeline: dict
             "investor_type",
             "angel_at_cut",
             "history_band",
+            "role_group",
             "n_choices",
             "is_angel",
             pl.col("round_stage").cast(pl.Enum(list(STAGES))),
