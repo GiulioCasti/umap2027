@@ -196,7 +196,8 @@ def execute(
     log: Callable[..., None] | None = None,
 ) -> list[dict[str, Any]]:
     """Fit and score one run, save its positions (with a ``seed`` column), for a model with a gate its weights per
-    event (``weights.parquet``) and the AUC of g and of each expert alone (``alone.parquet``), and its summary row; ``log(pos, model,
+    event (``weights.parquet``), the AUC of g and of each expert alone (``alone.parquet``) and of each expert with
+    its source's histories shuffled (``placebo.parquet``), and its summary row; ``log(pos, model,
     data, extra)`` (a W&B run) receives the result, with the candidates it was scored on (``evaluation``). Every
     stage, the search too, is scored on the candidates of ``candidates.eval_sampler`` (all of them). Returns the
     summary rows."""
@@ -219,6 +220,9 @@ def execute(
         model.source_weights(scored).with_columns(pl.lit(seed).alias("seed")).write_parquet(path / "weights.parquet")
     if hasattr(model, "alone"):  # AUC of g alone and of each expert alone, to read next to the weights
         model.alone(scored).with_columns(pl.lit(seed).alias("seed")).write_parquet(path / "alone.parquet")
+    if hasattr(model, "placebo"):  # each expert with its source's histories shuffled: does it read the history?
+        placebo = [{"source": s, **model.placebo(scored, s)} for s in model.experts]
+        pl.DataFrame(placebo).with_columns(pl.lit(seed).alias("seed")).write_parquet(path / "placebo.parquet")
     n = pipeline["candidates"]["eval_sampler"]["n_candidates"]
     extra["evaluation"] = "all candidates" if n is None else f"{n} candidates"
     rows = [_row(run, pos, pipeline, evaluation=extra["evaluation"])]

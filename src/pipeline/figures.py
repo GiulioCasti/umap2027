@@ -331,25 +331,35 @@ def make_all(out: Path | str, stage: str, pipeline: dict[str, Any], event_groups
             d = pl.concat([mean_w.select(loss.columns), loss])
             save(points(d, "source", "window", "measure", colors, "Attention MoE", ref=0.0), "06_weights_and_ablations")
 
+    def placebo(w: str) -> pl.DataFrame:
+        """The AUC of each expert with its source's histories shuffled (null when the run has none)."""
+        x = _per_event(root, w, "AttentionMoE", "placebo.parquet")
+        if x is None:
+            return pl.DataFrame(schema={"source": pl.String, "shuffled": pl.Float64})
+        return x.group_by("source").agg(pl.col("shuffled").mean().cast(pl.Float64))
+
     alone = [
         x.group_by("source")
         .agg(pl.col("g", "expert").mean().cast(pl.Float64))
+        .join(placebo(w), on="source", how="left")
         .sort(pl.col("source").replace_strict({s: i for i, s in enumerate(SOURCES)}))
         .with_columns(pl.lit(w).alias("window"))
         for w in windows
         if (x := _per_event(root, w, "AttentionMoE", "alone.parquet")) is not None
     ]
     if alone:
+        names = {"g": "Popularity g alone", "expert": "Expert alone (s + g)", "shuffled": "Expert, histories shuffled"}
         d = (
             pl.concat(alone)
-            .unpivot(index=["source", "window"], on=["g", "expert"], variable_name="score", value_name="value")
+            .unpivot(index=["source", "window"], on=list(names), variable_name="score", value_name="value")
+            .drop_nulls("value")
             .with_columns(
                 pl.col("source").replace({s: SOURCES[s][0] for s in SOURCES}),
-                pl.col("score").replace({"g": "Popularity g alone", "expert": "Expert alone (s + g)"}),
+                pl.col("score").replace(names),
                 pl.col("value").alias("lo"), pl.col("value").alias("hi"),
             )
         )  # fmt: skip
-        alone_colors = {"Popularity g alone": "#999999", "Expert alone (s + g)": "#0072B2"}
+        alone_colors = dict(zip(names.values(), ("#999999", "#0072B2", "#E69F00"), strict=True))
         save(points(d, "source", "score", "window", alone_colors, "AUC on the events with that history", ref=None),
              "07_experts_alone")  # fmt: skip
 

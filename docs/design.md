@@ -283,8 +283,10 @@ conteggi. Misure: [features.md](features.md), sezione B.3.
   sull'AttentionMoE, e LightGBM, che non ha gate né esperti, dice se la classifica delle fonti dipende dalla
   miscela; Attention no (serve alla RQ1, il tetto). La RQ3 gira sulle finestre `R2020`, `R2021`, `R2023` con LightGBM e AttentionMoE, completi,
   senza persona e senza fondo (il comando in `config/pipeline.yaml`, `sweeps`).
-  Ogni run dell'AttentionMoE salva anche i pesi del gate per evento (`weights.parquet`) e l'AUC di g e di ogni
-  esperto da solo (`alone.parquet`); le figure (`scripts/run.py figures`, `figures.py`) si fanno solo da
+  Ogni run dell'AttentionMoE salva anche i pesi del gate per evento (`weights.parquet`), l'AUC di g e di ogni
+  esperto da solo (`alone.parquet`) e di ogni esperto con le storie della sua fonte mescolate tra gli eventi
+  dello stesso trimestre (`placebo.parquet`: se l'AUC non cala, l'esperto legge il candidato e non la storia);
+  le figure (`scripts/run.py figures`, `figures.py`) si fanno solo da
   `results/`, con gli stessi intervalli dei confronti (bootstrap per persona), escludendo i gruppi con meno
   di `evaluation.min_group_events` eventi.
 

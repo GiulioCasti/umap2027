@@ -15,7 +15,10 @@ def test_every_figure_from_a_full_set_of_runs(tmp_path):
     data = V.build_choice_data(events, t, p)
     for run in X.experiment_runs(p):
         X.execute(run, data, p, tmp_path)
-    weights = pl.read_parquet(next((tmp_path / "val" / "W1").glob("AttentionMoE_*seed=0/weights.parquet")))
+    moe = next((tmp_path / "val" / "W1").glob("AttentionMoE_seed=0"))
+    weights = pl.read_parquet(moe / "weights.parquet")
+    placebo = pl.read_parquet(moe / "placebo.parquet")
+    assert set(placebo["source"]) <= {"person", "org", "network"} and {"true", "shuffled"} <= set(placebo.columns)
     assert weights.select(pl.sum_horizontal(pl.col("^w_.*$")).round(4).unique()).to_series().to_list() == [1.0]
     written = figures.make_all(tmp_path, "val", p, V.groups(events, t, p))
     names = {f.stem for f in written}

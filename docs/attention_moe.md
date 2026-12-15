@@ -186,7 +186,7 @@ d è `d_model` (64); T = 10 è il numero di token di una riga (il [ROW] e le nov
   l'esperto non legge mai una storia con la dimensione di un'altra. Il resto di u_s (tipo d'investitore,
   fascia di ruolo, anni dall'ultimo round), i conteggi `prior_network` e `prior_org` e g restano quelli
   dell'evento: il calo misura solo la storia.
-- Il tracciamento W&B registra i pesi medi del gate per tipo d'investitore (`tracking.gate_tables`). Ogni run salva in `results/` anche i pesi per evento (`weights.parquet`) e l'AUC di g da sola e di ogni esperto da solo (`alone.parquet`), da leggere accanto ai pesi (`experiments.execute`).
+- Il tracciamento W&B registra i pesi medi del gate per tipo d'investitore (`tracking.gate_tables`). Ogni run salva in `results/` anche i pesi per evento (`weights.parquet`) e l'AUC di g da sola e di ogni esperto da solo (`alone.parquet`) e di ogni esperto con le storie della sua fonte mescolate (`placebo.parquet`), da leggere accanto ai pesi (`experiments.execute`).
 
 ## Controlli da riportare
 
