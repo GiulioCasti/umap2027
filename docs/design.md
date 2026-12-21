@@ -127,8 +127,12 @@ tabelle: si calcolano un trimestre o un blocco di eventi alla volta.
   training, per dire se l'ordine dei modelli dipende dal riaddestramento. Il risultato principale è quello con il
   riaddestramento, qualunque sia l'esito del controllo.
 - La validazione di W2 (2023) sta nel test di W1 (2022–23). Gli addestramenti sono separati, quindi non è leakage, ma
-  una scelta **comune alle due finestre** si fa solo sulla validazione di W1: quella di W2 dice se la conclusione
-  regge in un altro periodo, non sceglie.
+  una scelta **comune alle due finestre** si fa solo sulla validazione di W1. W2 usa le stesse impostazioni senza
+  sceglierne nessuna, quindi dice se reggono in un altro periodo; il suo 2023 entra nell'addestramento finale (2018–2023),
+  dove è anche l'anno su cui i transformer scelgono il numero di epoche.
+- **Dalla configurazione al test.** Ricerca degli iperparametri, tetto delle storie (passaggio 4), poi direttamente il
+  test: sulla validazione non resta niente da scegliere. Se una run del test ha un errore di codice, si corregge e si
+  rilancia; le impostazioni non cambiano dopo aver visto il test.
 - `min_history: 1`: il primo investimento di una persona nei dati non è un evento (non c'è una
   storia della persona da cui misurare l'autonomia).
 - `exclude_jan1_rounds`: i round datati al 1° gennaio o riparati non sono né eventi né
@@ -200,9 +204,9 @@ misurerebbe anche quanta storia hanno letto. La regola, in ordine:
    doppio, sulla validazione di W1, devono restare uguali l'ordine dei pesi medi di persona, fondo e rete e l'esito
    dell'ablazione della rete (l'intervallo al 95% del calo di AUC contiene lo zero oppure no). Se uno dei due cambia, si
    passa al doppio e si ripete il controllo. Il doppio di 256 si aggiunge con
-   `--override "sweeps.cap.values=[256, 512]"`: serve solo al controllo;
-4. lo stesso confronto sulla validazione di W2 **si riporta e non decide**: il tetto è comune alle due finestre e la
-   validazione di W2 (il 2023) sta nel test di W1. Se lì le conclusioni cambiano, è un limite da scrivere.
+   `--override "sweeps.cap.values=[256, 512]"`: serve solo al controllo.
+
+Tutto su W1: la validazione di W2 (il 2023) sta nel test di W1 e il tetto è comune alle due finestre.
 
 Limite: gli altri iperparametri sono scelti con il tetto a 128, che parte quindi un po' avvantaggiato.
 

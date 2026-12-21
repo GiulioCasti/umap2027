@@ -213,12 +213,12 @@ sweeps:
   # same cap for every source, model and window, because it changes what the models read, not the models. Chosen on
   # the validation of window: the smallest value within one standard error of the best NDCG@10. The runs without
   # ablation check that the weights and the effect of the source the cap truncates most do not depend on it
-  # (docs/design.md, 4). Only window decides; the others of windows are reported: the validation year of W2 is in
-  # the test of W1, and the cap is common. Seed: seeds.search.
+  # (docs/design.md, 4). On W1 only: the validation year of W2 is in the test of W1, and the cap is common.
+  # Seed: seeds.search.
   cap:
     model: AttentionMoE
     window: W1
-    windows: [W1, W2]
+    windows: [W1]
     values: [64, 128, 256]
     ablation: network
   # Experiments (scripts/run.py experiments [--stage test] [--block rq1 ...]): one block per research question, each
