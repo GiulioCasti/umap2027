@@ -17,7 +17,12 @@ From the ``sweeps`` section of the configuration:
   there), on every window of ``sweeps.experiments.windows``, with all sources and, with
   ``sweeps.experiments.ablations``, the families of ``sweeps.experiments.ablation_models`` also without one of
   those sources at a time. ``test`` only at closed
-  configuration: :func:`pipeline.evaluation.run` (refit on train + validation).
+  configuration: :func:`pipeline.evaluation.run` (refit on train + validation). ``test_train_only``: the models of
+  ``sweeps.experiments.train_only_models`` on the test without that refit, all sources: a robustness check.
+
+- :func:`cap_runs`: the choice of ``features.history.max_len``, how many rounds of each history are read (stage
+  ``val``, folder ``<out>/cap/<cap>/``). It changes what every model reads, so it is not in the search of each
+  family: one value for every source, model and window, chosen by :func:`choose_cap`.
 
 Every run is scored on all the candidates of the quarter.
 
@@ -43,6 +48,7 @@ import numpy as np
 import polars as pl
 
 from pipeline import evaluation as V
+from pipeline.config import apply_override
 from pipeline.models.attention import AttentionRanker
 from pipeline.models.attention_moe import AttentionMoE
 from pipeline.models.base import ChoiceData, SourceWeighted
@@ -54,6 +60,8 @@ from pipeline.models.split import SplitByAngel
 FAMILIES = ("LightGBM", "AttentionMoE", "Attention")
 #: ``<family> split``: one copy of the family for the angels, one for the others (:class:`.models.split.SplitByAngel`).
 SPLIT = " split"
+#: The stages of the experiments: the validation, the test, the test without the refit on the validation year.
+STAGES = ("val", "test", "test_train_only")
 
 
 def references(pipeline: dict[str, Any], seed: int | None = None) -> dict[str, Callable[[], Any]]:
@@ -134,9 +142,11 @@ def load_positions(out: Path | str, stage: str, window: str, model: str) -> pl.D
 def experiment_runs(pipeline: dict[str, Any], stage: str = "val") -> list[dict[str, Any]]:
     """The models of ``sweeps.experiments.models`` (``random`` and families of :data:`FAMILIES`) with their
     ``params`` on every window of ``sweeps.experiments``, the families of ``ablation_models`` also without each
-    source of ``ablations``. Every run once per seed of ``seeds.models``, seed by seed: the first seed gives every
-    model first."""
+    source of ``ablations``; at stage ``test_train_only`` only the models of ``train_only_models``, no ablation.
+    Every run once per seed of ``seeds.models``, seed by seed: the first seed gives every model first."""
     opts = pipeline["sweeps"]["experiments"]
+    if stage == "test_train_only":
+        opts = {**opts, "models": opts["train_only_models"], "ablations": []}
     unknown = set(opts["models"]) - {"random", *FAMILIES, *(f + SPLIT for f in FAMILIES)}
     if unknown:
         raise ValueError(f"sweeps.experiments.models: unknown {sorted(unknown)}")
@@ -154,6 +164,77 @@ def experiment_runs(pipeline: dict[str, Any], stage: str = "val") -> list[dict[s
         for m in opts["models"]
         for x in (left_out if m in opts["ablation_models"] else ["none"])
     ]
+
+
+# ---------------------------------------------------------------- the cap of the histories
+
+
+def with_cap(pipeline: dict[str, Any], cap: int) -> dict[str, Any]:
+    """``pipeline`` with at most the ``cap`` most recent rounds of every source with a history."""
+    max_len = dict.fromkeys(pipeline["features"]["history"]["max_len"], cap)
+    return apply_override(pipeline, {"features": {"history": {"max_len": max_len}}})
+
+
+def cap_runs(pipeline: dict[str, Any]) -> list[tuple[int, dict[str, Any]]]:
+    """(cap, run) for every cap of ``sweeps.cap.values``: the model with its ``params`` on every window of
+    ``sweeps.cap.windows``, with all sources and without ``sweeps.cap.ablation``, on the validation, with the seed
+    ``seeds.search``. The runs :func:`choose_cap` reads come first."""
+    opts = pipeline["sweeps"]["cap"]
+    windows = [opts["window"], *(w for w in opts["windows"] if w != opts["window"])]
+    return [
+        (cap, _run("val", w, opts["model"], without=x, seed=pipeline["seeds"]["search"]))
+        for w in windows
+        for x in ("none", opts["ablation"])
+        for cap in sorted(opts["values"])
+    ]
+
+
+def cap_folder(out: Path | str, cap: int) -> Path:
+    """The results folder of the runs with ``cap``."""
+    return Path(out) / "cap" / str(cap)
+
+
+def choose_cap(out: Path | str, pipeline: dict[str, Any]) -> int:
+    """The smallest cap of ``sweeps.cap.values`` whose NDCG@10 on the validation of ``sweeps.cap.window`` is within
+    one standard error (of the best one) of the best: a longer history has to earn its cost. The other windows are
+    never read: the cap is common to all, and the validation year of W2 is in the test of W1."""
+    opts = pipeline["sweeps"]["cap"]
+    row = (pl.col("window") == opts["window"]) & (pl.col("model") == opts["model"])
+    ndcg = {}
+    for cap in sorted(opts["values"]):
+        s = pl.read_csv(cap_folder(out, cap) / "val" / "summary.csv", infer_schema_length=None)
+        ndcg[cap] = s.filter(row).select("NDCG@10 mean", "NDCG@10 se").row(0)
+    top, se = max(ndcg.values())
+    return next(cap for cap, (mean, _) in ndcg.items() if mean >= top - se)
+
+
+def cap_table(out: Path | str, pipeline: dict[str, Any]) -> pl.DataFrame:
+    """Per window and cap, what must not change with the cap: the metrics, the mean weights of the gate and the AUC
+    lost without ``sweeps.cap.ablation`` (paired, with its interval and p-value)."""
+    opts = pipeline["sweeps"]["cap"]
+    seed, ablation = pipeline["seeds"]["search"], opts["ablation"]
+    rows = []
+    for w in opts["windows"]:
+        for cap in sorted(opts["values"]):
+            root = cap_folder(out, cap)
+            full, less = (
+                load_positions(root, "val", w, m) for m in (opts["model"], f"{opts['model']} without {ablation}")
+            )
+            m = {r["metric"]: r["mean"] for r in V.metrics(full, pipeline).iter_rows(named=True)}
+            lost = V.compare(full, less, pipeline).row(by_predicate=pl.col("metric") == "AUC", named=True)
+            weights = pl.read_parquet(root / "val" / w / folder(opts["model"], seed) / "weights.parquet")
+            rows.append(
+                {
+                    "window": w,
+                    "cap": cap,
+                    "NDCG@10": m["NDCG@10"],
+                    "AUC": m["AUC"],
+                    **weights.select(pl.col("^w_.*$").mean()).row(0, named=True),
+                    f"AUC lost without {ablation}": lost["diff"],
+                    **{k: lost[k] for k in ("ci_low", "ci_high", "p_value")},
+                }
+            )
+    return pl.DataFrame(rows)
 
 
 # ---------------------------------------------------------------- one run
@@ -202,8 +283,8 @@ def execute(
     model = make_model(run["model"], run["settings"], pipeline, seed)
     active = tuple(s for s in pipeline["sources"] if s != run["without"])
     start = time.time()
-    if stage == "test":
-        pos = V.run(model, data, window, active)
+    if stage in ("test", "test_train_only"):
+        pos = V.run(model, data, window, active, refit=stage == "test")
     else:
         pos = V.validate(model, data, window, active)
     pos = pos.with_columns(pl.lit(seed).alias("seed"))
@@ -212,7 +293,7 @@ def execute(
         folder(name(run), seed), pos, pipeline, root=Path(out) / stage / window, stage=stage, model=name(run),
         window=window, settings=run["settings"], active_sources=list(active), seed=seed,
     )  # fmt: skip
-    scored = data[(window, "test" if stage == "test" else "val")]
+    scored = data[(window, "test" if stage in ("test", "test_train_only") else "val")]
     if isinstance(model, SourceWeighted):  # the gate's weights per event, for the figures and the groups
         model.source_weights(scored).with_columns(pl.lit(seed).alias("seed")).write_parquet(path / "weights.parquet")
     if hasattr(model, "alone"):  # AUC of g alone and of each expert alone, to read next to the weights

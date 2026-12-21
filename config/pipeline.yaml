@@ -103,7 +103,7 @@ person_features:
 features:
   # What every model reads of the person, org and network histories (LightGBM through the match columns,
   # the transformers row by row): the rounds of the years before the cut (null = all the past), at most
-  # the max_len most recent per source. The events still need a round in histories.history_years.
+  # the max_len most recent per source (chosen with sweeps.cap). The events still need a round in histories.history_years.
   history:
     years: null
     max_len: {person: 128, org: 128, network: 128}
@@ -209,6 +209,18 @@ sweeps:
     window: W1
     method: bayes
     runs: {LightGBM: 30, AttentionMoE: 20, Attention: 20}
+  # How many rounds of each history are read (features.history.max_len; scripts/run.py cap, after the search): the
+  # same cap for every source, model and window, because it changes what the models read, not the models. Chosen on
+  # the validation of window: the smallest value within one standard error of the best NDCG@10. The runs without
+  # ablation check that the weights and the effect of the source the cap truncates most do not depend on it
+  # (docs/design.md, 4). Only window decides; the others of windows are reported: the validation year of W2 is in
+  # the test of W1, and the cap is common. Seed: seeds.search.
+  cap:
+    model: AttentionMoE
+    window: W1
+    windows: [W1, W2]
+    values: [64, 128, 256]
+    ablation: network
   # Experiments (scripts/run.py experiments [--stage test]): these models (random and the families of
   # experiments.FAMILIES) with their params, on these windows; with ablations, the models of ablation_models also
   # without one source at a time. One model only: --override "sweeps.experiments.models=[AttentionMoE]".
@@ -221,6 +233,9 @@ sweeps:
     models: [random, LightGBM, AttentionMoE, Attention, AttentionMoE split]
     ablations: [person, org, network, market]   # sources left out one at a time
     ablation_models: [LightGBM, AttentionMoE]
+    # The test without the refit on the validation year (--stage test_train_only): does the order of the models
+    # depend on it? The main result is the test with the refit (--stage test).
+    train_only_models: [LightGBM, AttentionMoE, Attention]
 
 evaluation:
   bootstrap: 2000                # replicates of the bootstrap clustered by person

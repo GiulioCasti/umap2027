@@ -4,7 +4,10 @@
     uv run python scripts/run.py experiments                    # W&B sweep: random, LightGBM, AttentionMoE, Attention with their
                                                                 #   params, every window, ablations -> results/val/
     uv run python scripts/run.py experiments --stage test       # the same on the test (closed configuration only)
+    uv run python scripts/run.py experiments --stage test_train_only   # the test without the refit on the validation year
     uv run python scripts/run.py search --model LightGBM        # W&B sweep: Bayesian hyperparameter search on one window
+    uv run python scripts/run.py cap                            # how many rounds of a history to read (sweeps.cap):
+                                                                #   -> results/cap/<cap>/, prints the cap chosen
     uv run python scripts/run.py experiments --sweep-id ID      # another machine joins the same sweep
     uv run python scripts/run.py experiments --no-wandb         # the same runs, locally, one after the other
     uv run python scripts/run.py search --model LightGBM --no-wandb   # the same Bayesian search, nothing logged online
@@ -19,7 +22,8 @@ sweeps.search.runs points; with --no-wandb W&B's same algorithm runs on this mac
 and nothing logged online). Every W&B run is one model run with one seed;
 results/ keeps the positions and summary.csv of the runs made on this machine. A search does not change
 the configuration: copy the best point (the highest NDCG@10, printed at the end, from this machine's
-runs) into models.<family>.params.
+runs) into models.<family>.params. The same for cap, after the search: copy the cap into
+features.history.max_len; its runs are made here one after the other, nothing logged online.
 
 A variant is the configuration with --override key.sub=value (values read as YAML) or --override-file
 file.yaml; its results go to its own --out and its sweeps are named after --variant (default: the
@@ -43,7 +47,7 @@ from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-COMMANDS = ("tables", "search", "experiments", "figures")
+COMMANDS = ("tables", "search", "cap", "experiments", "figures")
 
 
 class _Tee:
@@ -70,7 +74,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="search: the family whose space is searched",
     )
     ap.add_argument(
-        "--stage", choices=("val", "test"), default="val", help="experiments, figures: val (default) or test"
+        "--stage",
+        choices=("val", "test", "test_train_only"),
+        default="val",
+        help="experiments, figures: val (default), test, or test_train_only (no refit on the validation year)",
     )
     ap.add_argument("--sweep-id", help="join this W&B sweep instead of creating one (another machine)")
     ap.add_argument("--count", type=int, help="at most this many runs on this machine")
@@ -127,6 +134,16 @@ def run(args: argparse.Namespace) -> None:
 
         for path in figures.make_all(args.out, args.stage, pipeline, V.groups(events, tables, pipeline)):
             print(f"  {path}", flush=True)
+        return
+    if args.command == "cap":
+        todo = X.cap_runs(pipeline)[: args.count]
+        for cap, r in todo:
+            print(f"[{time.time() - start:7.0f} s] cap {cap}", flush=True)
+            p = X.with_cap(pipeline, cap)
+            X.execute(r, V.build_choice_data(events, tables, p, person_features), p, X.cap_folder(args.out, cap))
+        if len(todo) == len(X.cap_runs(pipeline)):
+            print(X.cap_table(args.out, pipeline).write_csv(float_precision=4), flush=True)
+            print("cap, to copy into features.history.max_len:", X.choose_cap(args.out, pipeline), flush=True)
         return
     data = V.build_choice_data(events, tables, pipeline, person_features)
     variant, out = variant_name(args), Path(args.out)

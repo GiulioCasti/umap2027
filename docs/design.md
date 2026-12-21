@@ -122,7 +122,13 @@ tabelle: si calcolano un trimestre o un blocco di eventi alla volta.
   mesi dell'estrazione, hanno solo circa 590 candidati e restano fuori). Test = la finestra;
   validazione = l'anno T−1; training = i 5 anni prima (`events.past_years: 6`). Dopo la scelta
   delle impostazioni, `evaluation.run` addestra una volta sola su training + validazione (nessun modello
-  legge la validazione mentre si addestra).
+  legge la validazione mentre si addestra). Tutto precede il test; senza, tra addestramento e test resterebbe un anno
+  di buco. **Robustezza** (`--stage test_train_only`): LightGBM, AttentionMoE e Attention sul test, addestrati sul solo
+  training, per dire se l'ordine dei modelli dipende dal riaddestramento. Il risultato principale è quello con il
+  riaddestramento, qualunque sia l'esito del controllo.
+- La validazione di W2 (2023) sta nel test di W1 (2022–23). Gli addestramenti sono separati, quindi non è leakage, ma
+  una scelta **comune alle due finestre** si fa solo sulla validazione di W1: quella di W2 dice se la conclusione
+  regge in un altro periodo, non sceglie.
 - `min_history: 1`: il primo investimento di una persona nei dati non è un evento (non c'è una
   storia della persona da cui misurare l'autonomia).
 - `exclude_jan1_rounds`: i round datati al 1° gennaio o riparati non sono né eventi né
@@ -174,9 +180,31 @@ fondo arriverebbe a 7,5 anni in mediana e la rete a 16,5.
 corrispondenza, i transformer round per round, il gate tramite le dimensioni delle storie): tutto il
 passato, al più i 128 round più recenti, lo stesso tetto per persona, fondo e rete. La regola dei 3
 anni (`histories.history_years`) resta per gli eventi (almeno un round nei 3 anni prima).
-Quanto taglia (validazione W1 / W2): la persona quasi mai (sotto il 2% / 4%), il fondo il 9% /
-11% degli eventi (tiene comunque tutti i round dei 3 anni prima), la rete il 24% / 27% (di questi resta
-circa metà dei round dei 3 anni prima). Da riportare nel paper, con metriche e pesi per fascia di storia.
+Quanto taglia un tetto di 128 (validazione W1 / W2): la persona quasi mai (0,2% / 0,6% degli eventi), il fondo il
+10% / 12% (il 16% / 18% di quelli con una storia del fondo), la rete il 19% / 23% (il 55% / 61% di quelli con una
+rete). Dei round dei 3 anni prima, negli eventi tagliati, il fondo li tiene tutti nel 75% / 69% dei casi, la rete ne
+tiene in mediana il 72% / 55%.
+
+**Come si sceglie il tetto** (`sweeps.cap`, `scripts/run.py cap`). Serve un tetto perché il costo dell'attenzione tra i
+round cresce con il quadrato della lunghezza. Un numero fisso e non una percentuale: una percentuale accorcia anche le
+storie già corte (il 20% lascerebbe 1 round in mediana alla persona e 5 al fondo) e non limita quelle lunghe. I round
+più recenti, come nei modelli sequenziali. Il valore è un iperparametro **comune a ogni fonte, modello e finestra**, non
+uno della ricerca di ogni famiglia: cambia ciò che i modelli leggono, e con tetti diversi il confronto tra modelli
+misurerebbe anche quanta storia hanno letto. La regola, in ordine:
+
+1. dopo la ricerca degli iperparametri (fatta con il tetto in `features.history`), l'AttentionMoE con i suoi `params` a
+   64, 128 e 256 round, con il seme `seeds.search` e lo stesso batch per tutti;
+2. si prende **il tetto più piccolo con un NDCG@10 entro un errore standard dal migliore** (l'errore del migliore, dal
+   bootstrap per persona), sulla sola validazione di W1 (`experiments.choose_cap`);
+3. si controlla che le conclusioni non dipendano dal tetto, che taglia soprattutto la rete: tra il valore scelto e il
+   doppio, sulla validazione di W1, devono restare uguali l'ordine dei pesi medi di persona, fondo e rete e l'esito
+   dell'ablazione della rete (l'intervallo al 95% del calo di AUC contiene lo zero oppure no). Se uno dei due cambia, si
+   passa al doppio e si ripete il controllo. Il doppio di 256 si aggiunge con
+   `--override "sweeps.cap.values=[256, 512]"`: serve solo al controllo;
+4. lo stesso confronto sulla validazione di W2 **si riporta e non decide**: il tetto è comune alle due finestre e la
+   validazione di W2 (il 2023) sta nel test di W1. Se lì le conclusioni cambiano, è un limite da scrivere.
+
+Limite: gli altri iperparametri sono scelti con il tetto a 128, che parte quindi un po' avvantaggiato.
 
 ### 5. Caratteristiche della persona (`person_features.py`)
 

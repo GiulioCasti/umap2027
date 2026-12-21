@@ -411,6 +411,7 @@ def run(
     data: dict[tuple[str, str], ChoiceData],
     window: str,
     active_sources: tuple[str, ...] | None = None,
+    refit: bool = True,
 ) -> pl.DataFrame:
     """Fit on the window's train + val, score the test. No model reads the validation set while fitting (the
     settings are chosen on it beforehand, early stopping uses the last training quarters), so one fit on train + val
@@ -420,11 +421,13 @@ def run(
     and ``data``: a failed check stops the run.
 
     :param active_sources: Default ``pipeline["sources"]``: the ablations.
+    :param refit: False = fit on the train only, the model the settings were validated with: the robustness check
+        that the order of the models does not come from the refit.
     :return: Positions of the test events (:func:`evaluate`).
     """
     train, val, test = _checked(data, window)
     active = tuple(active_sources or train.pipeline["sources"])
-    model.fit(train.subset(pl.concat([train.events, val.events])), None, active)
+    model.fit(train.subset(pl.concat([train.events, val.events])) if refit else train, None, active)
     return evaluate(model, test)
 
 

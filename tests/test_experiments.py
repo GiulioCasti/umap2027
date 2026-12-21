@@ -79,6 +79,65 @@ def test_local_search(d, tmp_path):
     assert again == s["settings"].to_list()[:2]  # the same points: seeds.search seeds the algorithm
 
 
+def test_the_test_without_the_refit_trains_on_the_train_only(d, tmp_path, monkeypatch):
+    runs = X.experiment_runs(RANDOM_PIPELINE, "test_train_only")
+    assert [(X.name(r), r["window"], r["seed"]) for r in runs] == [("LightGBM", "W1", 0), ("LightGBM", "W1", 1)]
+    fitted, fit = [], X.LambdaRank.fit
+    monkeypatch.setattr(
+        X.LambdaRank,
+        "fit",
+        lambda self, train, *a: (fitted.append(set(train.events["event_id"])), fit(self, train, *a)),
+    )
+    X.execute(runs[0], d, RANDOM_PIPELINE, tmp_path)
+    X.execute({**runs[0], "stage": "test"}, d, RANDOM_PIPELINE, tmp_path)
+    train, val = (set(d[("W1", s)].events["event_id"]) for s in ("train", "val"))
+    assert fitted == [train, train | val] and val
+    scored = [X.load_positions(tmp_path, s, "W1", "LightGBM") for s in ("test_train_only", "test")]  # not mixed up
+    assert all(set(p["event_id"]) == set(d[("W1", "test")].events["event_id"]) for p in scored)
+
+
+def test_cap_is_the_smallest_within_one_se_of_the_best(tmp_path):
+    p = apply_override(RANDOM_PIPELINE, {"sweeps": {"cap": {"values": [256, 64, 128]}}})
+
+    def write(ndcg):
+        for cap, m in ndcg.items():
+            rows = [
+                {"window": w, "model": "AttentionMoE", "seed": 7, "NDCG@10 mean": x, "NDCG@10 se": 0.003}
+                for w, x in (("W1", m), ("W2", 1.0 - m))
+            ]  # W2 says the opposite: never read by the choice
+            X._write_summary(rows, tmp_path / "cap" / str(cap) / "val" / "summary.csv")  # fmt: skip
+
+    write({64: 0.0860, 128: 0.0875, 256: 0.0900})
+    assert X.choose_cap(tmp_path, p) == 128  # 64 loses 0.004, 128 loses 0.0025
+    write({64: 0.0880, 128: 0.0900, 256: 0.0870})
+    assert X.choose_cap(tmp_path, p) == 64
+    write({64: 0.0800, 128: 0.0850, 256: 0.0900})
+    assert X.choose_cap(tmp_path, p) == 256
+
+
+def test_cap_runs_change_only_the_histories(tmp_path):
+    t = make_random_tables()
+    events = E.build_events(t, RANDOM_PIPELINE)
+    todo = X.cap_runs(RANDOM_PIPELINE)
+    assert [(cap, X.name(r)) for cap, r in todo] == [  # the runs of the choice first
+        (2, "AttentionMoE"),
+        (4, "AttentionMoE"),
+        (2, "AttentionMoE without network"),
+        (4, "AttentionMoE without network"),
+    ]
+    assert all(r["stage"] == "val" and r["seed"] == RANDOM_PIPELINE["seeds"]["search"] for _, r in todo)
+    for cap, r in todo:
+        p = X.with_cap(RANDOM_PIPELINE, cap)
+        data = V.build_choice_data(events, t, p)
+        sizes = data[("W1", "val")].histories.sizes()
+        assert max(sizes[f"n_{s}"].max() for s in ("person", "org", "network")) == cap
+        X.execute(r, data, p, X.cap_folder(tmp_path, cap))
+    s = X.cap_table(tmp_path, RANDOM_PIPELINE)
+    assert s.select("window", "cap").rows() == [("W1", 2), ("W1", 4)]
+    assert (s.select(pl.sum_horizontal("w_person", "w_org", "w_network")).to_series() - 1).abs().max() < 1e-5
+    assert X.choose_cap(tmp_path, RANDOM_PIPELINE) in (2, 4)
+
+
 def test_every_model_runs_once_per_seed():
     seeds = RANDOM_PIPELINE["seeds"]["models"]
     exp = X.experiment_runs(RANDOM_PIPELINE)

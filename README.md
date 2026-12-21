@@ -122,7 +122,9 @@ uv run python scripts/run.py experiments --override "sweeps.experiments.models=[
 uv run python scripts/run.py experiments --override "sweeps.experiments.models=[AttentionMoE, Attention, AttentionMoE split]"  # GPU
 uv run python scripts/run.py search --model AttentionMoE          # ricerca: alla fine stampa il punto migliore
 uv run python scripts/run.py search --model LightGBM --no-wandb   # la stessa ricerca, senza account W&B
+uv run python scripts/run.py cap                               # dopo la ricerca: quanti round leggere di ogni storia
 uv run python scripts/run.py experiments --stage test          # solo quando la configurazione è decisa
+uv run python scripts/run.py experiments --stage test_train_only   # con il test: senza riaddestrare sulla validazione
 uv run python scripts/run.py figures                           # le figure di results/val/ -> results/val/figures/
 ```
 
