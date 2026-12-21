@@ -341,9 +341,7 @@ def _random_pipeline() -> dict:
                 },
                 "experiments": {
                     "windows": ["W1"],
-                    "ablations": ["person", "org", "network", "market"],
-                    "ablation_models": ["LightGBM", "AttentionMoE"],
-                    "train_only_models": ["LightGBM"],
+                    "train_only": ["LightGBM"],
                 },
             },
             "seeds": {

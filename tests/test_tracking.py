@@ -1,3 +1,5 @@
+import wandb
+
 from pipeline import evaluation as V
 from pipeline import events as E
 from pipeline.experiments import make_model
@@ -21,14 +23,9 @@ def test_metrics_and_gate_tables():
     assert tables["gate_by_investor_type"]["events"].sum() == d[("W1", "val")].events.height
     assert gate_tables(object(), d[("W1", "val")]) == {}
 
-    tracker = WandbTracker(RANDOM_PIPELINE, "test", ["seeds.models=[1]"], origin="notebook", mode="disabled")
-    assert tracker.common["origin"] == "notebook" and tracker.common["overrides"] == ["seeds.models=[1]"]
-    tracker.log_run(
-        "val", "W1", "AttentionMoE", {"lr": 0.001}, pos, RANDOM_PIPELINE, m, d[("W1", "val")], {"seconds": 1.0}
-    )
-    run = tracker.start("val", "W1", "random", None, RANDOM_PIPELINE, seed=1)  # one W&B run per seed
-    assert run.config["seed"] == 1 and run.name.endswith("seed=1")
-    run.finish()
-    run = tracker.start("val", "W1", "random", None, RANDOM_PIPELINE)  # the default of make_model
-    assert run.config["seed"] == RANDOM_PIPELINE["seeds"]["models"][0]
-    run.finish()
+    tracker = WandbTracker(RANDOM_PIPELINE, "test", ["seeds.models=[1]"])
+    assert tracker.common["variant"] == "test" and tracker.common["overrides"] == ["seeds.models=[1]"]
+    with wandb.init(mode="disabled") as run:  # the run a sweep opens for the agent
+        tracker.start("val", "W1", "AttentionMoE", {"lr": 0.001}, RANDOM_PIPELINE, run=run, seed=1)
+        tracker.record(run, pos, RANDOM_PIPELINE, m, d[("W1", "val")], {"seconds": 1.0})
+        assert run.config["seed"] == 1 and run.name.endswith("seed=1")

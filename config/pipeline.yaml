@@ -221,21 +221,30 @@ sweeps:
     windows: [W1, W2]
     values: [64, 128, 256]
     ablation: network
-  # Experiments (scripts/run.py experiments [--stage test]): these models (random and the families of
-  # experiments.FAMILIES) with their params, on these windows; with ablations, the models of ablation_models also
-  # without one source at a time. One model only: --override "sweeps.experiments.models=[AttentionMoE]".
-  # Ablations (RQ2) on the AttentionMoE, the model of the RQ2, and on LightGBM, which has no gate: the same ranking
-  # of the sources there says it does not come from the mixture; not on Attention (the RQ1 ceiling).
+  # Experiments (scripts/run.py experiments [--stage test] [--block rq1 ...]): one block per research question, each
+  # a list of runs named as in summary.csv, with models.<family>.params, on these windows. "<model> without <source>"
+  # leaves one source out (an ablation); "without history" leaves out person, org and network: only the market, the
+  # candidate itself and what describes the person. "AttentionMoE split": one AttentionMoE for the angels, one for the
+  # others (models.split.SplitByAngel).
   experiments:
     windows: [W1, W2]
-    # "AttentionMoE split": one AttentionMoE for the angels and one for the others (models.split.SplitByAngel), with
-    # the AttentionMoE params; a robustness check for the appendix (does one model for everyone change the weights?).
-    models: [random, LightGBM, AttentionMoE, Attention, AttentionMoE split]
-    ablations: [person, org, network, market]   # sources left out one at a time
-    ablation_models: [LightGBM, AttentionMoE]
-    # The test without the refit on the validation year (--stage test_train_only): does the order of the models
-    # depend on it? The main result is the test with the refit (--stage test).
-    train_only_models: [LightGBM, AttentionMoE, Attention]
+    blocks:
+      # RQ1: do the histories hold signals about the next investment? LightGBM without history says what the round
+      # alone predicts; Attention, one context and no gate, what keeping the sources apart costs.
+      rq1: [random, LightGBM without history, LightGBM, AttentionMoE, Attention]
+      # RQ2: how much does each source count? Read with the full models of rq1. On the AttentionMoE, whose gate gives
+      # the weights, and on LightGBM, which has no gate: the same ranking of the sources there does not come from the
+      # mixture.
+      rq2: [
+        AttentionMoE without person, AttentionMoE without org, AttentionMoE without network, AttentionMoE without market,
+        LightGBM without person, LightGBM without org, LightGBM without network, LightGBM without market,
+      ]
+      # RQ3 (for whom does it change?) has no run of its own: the runs of rq1 and rq2, read within groups of people.
+      # Does one model for everyone change the weights?
+      robustness: [AttentionMoE split]
+    # The test without the refit on the validation year (--stage test_train_only), the other robustness check: does
+    # the order of the models depend on it? The main result is the test with the refit (--stage test).
+    train_only: [LightGBM, AttentionMoE, Attention]
 
 evaluation:
   bootstrap: 2000                # replicates of the bootstrap clustered by person

@@ -1,8 +1,8 @@
 """The experiments of every model, without a notebook (``scripts/run.py``), as lists of runs.
 
 A **run** is one model fitted and scored once: ``stage``, ``window``, ``model`` (``random``,
-``LightGBM``, ``AttentionMoE``, ``Attention``), its ``settings``, the source left out (``without``: ``none`` or a
-source) and the ``seed``. Every model runs once per seed of ``seeds.models``, the same seeds for every model.
+``LightGBM``, ``AttentionMoE``, ``Attention``), its ``settings``, what is left out (``without``: ``none``, a
+source or ``history``, every source with one) and the ``seed``. Every model runs once per seed of ``seeds.models``, the same seeds for every model.
 From the ``sweeps`` section of the configuration:
 
 - the hyperparameter search of one family (stage ``search``, :func:`search_sweep`) over
@@ -11,14 +11,11 @@ From the ``sweeps`` section of the configuration:
   evaluation seeds), on the validation of ``sweeps.search.window`` only. The points depend on the results
   before them, so the search is not a list: on the W&B server, or on this machine with the same algorithm
   and nothing logged online (:func:`local_search`).
-- :func:`experiment_runs` (stage ``val`` or ``test``): the models of ``sweeps.experiments.models`` (the
-  random score, LightGBM, the mixture of transformer experts ``AttentionMoE``, the transformer
-  ``Attention``) with ``models.<family>.params`` (the chosen settings: after a search, copy the best point
-  there), on every window of ``sweeps.experiments.windows``, with all sources and, with
-  ``sweeps.experiments.ablations``, the families of ``sweeps.experiments.ablation_models`` also without one of
-  those sources at a time. ``test`` only at closed
-  configuration: :func:`pipeline.evaluation.run` (refit on train + validation). ``test_train_only``: the models of
-  ``sweeps.experiments.train_only_models`` on the test without that refit, all sources: a robustness check.
+- :func:`experiment_runs` (stage ``val`` or ``test``): the runs of ``sweeps.experiments.blocks``, one block per
+  research question, with ``models.<family>.params`` (the chosen settings: after a search, copy the best point
+  there), on every window of ``sweeps.experiments.windows``. ``test`` only at closed
+  configuration: :func:`pipeline.evaluation.run` (refit on train + validation). ``test_train_only``: the runs of
+  ``sweeps.experiments.train_only`` on the test without that refit: a robustness check.
 
 - :func:`cap_runs`: the choice of ``features.history.max_len``, how many rounds of each history are read (stage
   ``val``, folder ``<out>/cap/<cap>/``). It changes what every model reads, so it is not in the search of each
@@ -60,14 +57,10 @@ from pipeline.models.split import SplitByAngel
 FAMILIES = ("LightGBM", "AttentionMoE", "Attention")
 #: ``<family> split``: one copy of the family for the angels, one for the others (:class:`.models.split.SplitByAngel`).
 SPLIT = " split"
+#: ``<model> without <what>`` in the name of a run; ``history``: without every source with a history.
+WITHOUT, HISTORY = " without ", "history"
 #: The stages of the experiments: the validation, the test, the test without the refit on the validation year.
 STAGES = ("val", "test", "test_train_only")
-
-
-def references(pipeline: dict[str, Any], seed: int | None = None) -> dict[str, Callable[[], Any]]:
-    """The reference model: the random score with ``seed`` (None = the first of ``seeds.models``)."""
-    seed = pipeline["seeds"]["models"][0] if seed is None else seed
-    return {"random": lambda: RandomRanker(seed)}
 
 
 def make_model(family: str, settings: dict[str, Any], pipeline: dict[str, Any], seed: int | None = None) -> Any:
@@ -79,7 +72,7 @@ def make_model(family: str, settings: dict[str, Any], pipeline: dict[str, Any], 
         base = family.removesuffix(SPLIT)
         return SplitByAngel(lambda: make_model(base, settings, pipeline, seed), name=family)
     if family == "random":
-        return references(pipeline, seed)["random"]()
+        return RandomRanker(seed)
     params = {**pipeline["models"][family]["params"], **settings}
     if family == "LightGBM":
         return LambdaRank(seed=seed, name=family, **params)
@@ -124,7 +117,14 @@ def name(run: dict[str, Any]) -> str:
     """The run's name, without the seed: ``random``, ``AttentionMoE``, ``AttentionMoE without org``, ``LightGBM
     n_estimators=500 num_leaves=15``."""
     base = run_name(run["model"], run["settings"]) if run["stage"] == "search" else run["model"]
-    return base if run["without"] == "none" else f"{base} without {run['without']}"
+    return base if run["without"] == "none" else f"{base}{WITHOUT}{run['without']}"
+
+
+def active_sources(without: str, pipeline: dict[str, Any]) -> tuple[str, ...]:
+    """The sources a run reads: all but ``without`` (``none``, a source, or ``history``: only the market left)."""
+    if without == HISTORY:
+        return ("market",)
+    return tuple(s for s in pipeline["sources"] if s != without)
 
 
 def folder(model: str, seed: int | str) -> str:
@@ -139,30 +139,40 @@ def load_positions(out: Path | str, stage: str, window: str, model: str) -> pl.D
     return pl.read_parquet(str(Path(out) / stage / window / folder(model, "*") / "positions.parquet"))
 
 
-def experiment_runs(pipeline: dict[str, Any], stage: str = "val") -> list[dict[str, Any]]:
-    """The models of ``sweeps.experiments.models`` (``random`` and families of :data:`FAMILIES`) with their
-    ``params`` on every window of ``sweeps.experiments``, the families of ``ablation_models`` also without each
-    source of ``ablations``; at stage ``test_train_only`` only the models of ``train_only_models``, no ablation.
-    Every run once per seed of ``seeds.models``, seed by seed: the first seed gives every model first."""
+def experiment_runs(
+    pipeline: dict[str, Any],
+    stage: str = "val",
+    blocks: list[str] | None = None,
+    families: list[str] | None = None,
+) -> list[dict[str, Any]]:
+    """The runs of the ``blocks`` of ``sweeps.experiments.blocks`` (default: all) on every window, only those of the
+    models in ``families`` (default: all; ``AttentionMoE`` includes its split); at stage ``test_train_only`` the runs
+    of ``sweeps.experiments.train_only`` instead. Every run once per seed of ``seeds.models``, seed by seed.
+
+    :raises ValueError: If a block, a model or what a run leaves out is unknown.
+    """
     opts = pipeline["sweeps"]["experiments"]
+    unknown = set(blocks or []) - set(opts["blocks"])
+    if unknown:
+        raise ValueError(f"sweeps.experiments.blocks: no {sorted(unknown)}")
     if stage == "test_train_only":
-        opts = {**opts, "models": opts["train_only_models"], "ablations": []}
-    unknown = set(opts["models"]) - {"random", *FAMILIES, *(f + SPLIT for f in FAMILIES)}
-    if unknown:
-        raise ValueError(f"sweeps.experiments.models: unknown {sorted(unknown)}")
-    unknown = set(opts["ablations"]) - set(pipeline["sources"])
-    if unknown:
-        raise ValueError(f"sweeps.experiments.ablations: unknown sources {sorted(unknown)}")
-    unknown = set(opts["ablation_models"]) - set(FAMILIES)
-    if unknown:
-        raise ValueError(f"sweeps.experiments.ablation_models: unknown {sorted(unknown)}")
-    left_out = ["none", *opts["ablations"]]
+        names = opts["train_only"]
+    else:
+        names = list(dict.fromkeys(n for b in blocks or opts["blocks"] for n in opts["blocks"][b]))
+    parts = []
+    for n in names:
+        model, _, without = n.partition(WITHOUT)
+        if model not in ("random", *FAMILIES, *(f + SPLIT for f in FAMILIES)):
+            raise ValueError(f"sweeps.experiments: unknown model in {n!r}")
+        if without not in ("", HISTORY, *pipeline["sources"]):
+            raise ValueError(f"sweeps.experiments: unknown source in {n!r}")
+        if families is None or model.removesuffix(SPLIT) in families:
+            parts.append((model, without or "none"))
     return [
         _run(stage, w, m, without=x, seed=k)
         for k in pipeline["seeds"]["models"]
         for w in opts["windows"]
-        for m in opts["models"]
-        for x in (left_out if m in opts["ablation_models"] else ["none"])
+        for m, x in parts
     ]
 
 
@@ -281,7 +291,7 @@ def execute(
     data, extra)`` (a W&B run) receives the result. Returns the summary rows."""
     stage, window, seed = run["stage"], run["window"], run["seed"]
     model = make_model(run["model"], run["settings"], pipeline, seed)
-    active = tuple(s for s in pipeline["sources"] if s != run["without"])
+    active = active_sources(run["without"], pipeline)
     start = time.time()
     if stage in ("test", "test_train_only"):
         pos = V.run(model, data, window, active, refit=stage == "test")
@@ -360,8 +370,8 @@ def search_sweep(pipeline: dict[str, Any], family: str, variant: str) -> dict[st
     }
 
 
-def experiment_sweep(pipeline: dict[str, Any], stage: str, variant: str) -> dict[str, Any]:
-    """The W&B sweep of the experiments: a grid over the runs of :func:`experiment_runs` (one per seed)."""
+def experiment_sweep(pipeline: dict[str, Any], stage: str, variant: str, runs: list[dict[str, Any]]) -> dict[str, Any]:
+    """The W&B sweep of the experiments: a grid over ``runs`` (:func:`experiment_runs`, one per seed)."""
     return {
         "name": f"{variant} experiments {stage}",
         "method": "grid",
@@ -369,7 +379,7 @@ def experiment_sweep(pipeline: dict[str, Any], stage: str, variant: str) -> dict
         "parameters": {
             "kind": {"value": "experiments"},
             "config_hash": {"value": config_hash(pipeline)},
-            "run": {"values": [run_id(r) for r in experiment_runs(pipeline, stage)]},
+            "run": {"values": [run_id(r) for r in runs]},
         },
     }
 

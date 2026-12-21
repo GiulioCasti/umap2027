@@ -12,7 +12,7 @@ then resamples people as with one seed.
   clustered by person (people are resampled, not events).
 - :func:`compare`: paired differences between two runs on the same events, 95% CI, and the p-value of a
   paired t-test with errors clustered by person (:func:`paired_t_test`); :func:`holm` corrects the p-values of
-  a family of comparisons.
+  a family of comparisons. :func:`group_difference`: the difference between two groups of events.
 - :func:`groups`, :func:`metrics_by_group`, :func:`compare_by_group`: the same, within groups (of the
   event: investor type and history band at the cut; of the chosen round: angel or not, stage, lead,
   syndicate). A group of chosen rounds keeps only those rounds: the others of the event are neither
@@ -258,6 +258,36 @@ def paired_t_test(persons: pl.Series, diff: pl.Series) -> float:
     return float(2 * student_t.sf(abs(mean) / se, n - 1)) if se else 0.0
 
 
+def group_difference(
+    values: pl.Series, persons: pl.Series, first: pl.Series, pipeline: dict[str, Any]
+) -> dict[str, float]:
+    """The mean of ``values`` over the events where ``first`` is true minus the mean over the others (two groups of
+    events, not paired): ``diff``, ``ci_low``, ``ci_high`` (people resampled once for both groups: a person can have
+    events in each) and ``p_value`` (two-sided t-test with errors clustered by person, as :func:`paired_t_test`)."""
+    d = pl.DataFrame({"p": persons, "x": values.cast(pl.Float64), "f": first})
+    n1, n0 = int(first.sum()), int((~first).sum())
+    m1, m0 = d.filter("f")["x"].mean(), d.filter(~pl.col("f"))["x"].mean()
+    x, f = pl.col("x"), pl.col("f")
+    # per person: the sums and counts of each group, and its share of the error of the difference
+    g = (
+        d.group_by("p")
+        .agg(
+            x.filter(f).sum().alias("s1"), f.sum().alias("k1"), x.filter(~f).sum().alias("s0"),
+            (~f).sum().alias("k0"), pl.when(f).then((x - m1) / n1).otherwise((m0 - x) / n0).sum().alias("dev"),
+        )
+        .sort("p")
+    )  # fmt: skip
+    s1, k1, s0, k0, dev = (g[c].to_numpy() for c in ("s1", "k1", "s0", "k0", "dev"))
+    n = len(g)
+    idx = np.random.default_rng(pipeline["seeds"]["bootstrap"]).integers(0, n, (pipeline["evaluation"]["bootstrap"], n))
+    with np.errstate(invalid="ignore", divide="ignore"):  # a replicate without one of the two groups: left out
+        reps = s1[idx].sum(1) / k1[idx].sum(1) - s0[idx].sum(1) / k0[idx].sum(1)
+    lo, hi = np.nanpercentile(reps, [2.5, 97.5])
+    se = math.sqrt((dev**2).sum() * n / (n - 1))
+    p = float(2 * student_t.sf(abs(m1 - m0) / se, n - 1)) if se else float(m1 == m0)
+    return {"diff": m1 - m0, "ci_low": float(lo), "ci_high": float(hi), "p_value": p}
+
+
 def holm(d: pl.DataFrame, by: list[str]) -> pl.DataFrame:
     """``d`` with ``p_holm``: its ``p_value`` with the Holm correction over the rows with the same ``by`` (a family
     of comparisons): below 0.05, the chance of even one false difference in the family stays under 5%."""
@@ -353,7 +383,7 @@ def metrics_by_group(pos: pl.DataFrame, event_groups: pl.DataFrame, by: str, pip
     ``people``, ``metric``, ``mean``, ``se``. Small groups have wide errors: read ``people`` too."""
     parts = [
         metrics(g, pipeline).select(
-            pl.lit(value).alias(by),
+            pl.lit(value, dtype=event_groups.schema[by]).alias(by),
             pl.lit(g["event_id"].n_unique()).alias("events"),
             pl.lit(g["person_id"].n_unique()).alias("people"),
             "metric",
@@ -375,7 +405,9 @@ def compare_by_group(
         b = pos_b.join(a, on=["event_id", "round_id"], how="semi")
         parts.append(
             compare(a.drop(by), b, pipeline).select(
-                pl.lit(value).alias(by), pl.lit(a["event_id"].n_unique()).alias("events"), pl.all()
+                pl.lit(value, dtype=event_groups.schema[by]).alias(by),
+                pl.lit(a["event_id"].n_unique()).alias("events"),
+                pl.all(),
             )
         )
     return pl.concat(parts)

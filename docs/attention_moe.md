@@ -188,7 +188,7 @@ d è `d_model` (64); T = 10 è il numero di token di una riga (il [ROW] e le nov
 ## Controlli da riportare
 
 1. **Placebo per fonte** (`placebo`), per ogni esperto.
-2. **Ablazione contro gate:** il calo di AUC togliendo una fonte (le fonti di `sweeps.experiments.ablations`),
+2. **Ablazione contro gate:** il calo di AUC togliendo una fonte (il blocco `rq2` di `sweeps.experiments.blocks`),
    confrontato con il suo peso medio. Il calo di AUC misura quanto la fonte serve; i pesi sono la
    lettura per persona. Il mercato ha solo il calo di AUC. Gruppi, placebo e ablazioni in AUC, la metrica
    della RQ2 (D3).

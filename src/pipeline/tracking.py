@@ -1,13 +1,11 @@
 """Weights & Biases record of the experiments: every model run of ``scripts/run.py`` (the runs of its
-sweeps) and of ``02_modelli`` becomes a W&B run (``--no-wandb`` / ``USE_WANDB = False`` to switch it off),
-one per seed.
+sweeps) becomes a W&B run (``--no-wandb`` to switch it off), one per seed.
 
 The variants and the runs of every machine sit in one project, filterable by configuration.
 Each W&B run carries:
 
 - its identity: ``variant`` (the W&B group), stage (the job type), window, model, settings, seed, the
-  machine, the git commit, where it was launched (``cli`` or ``notebook``) and the ``--override``
-  items that made the variant;
+  machine, the git commit and the ``--override`` items that made the variant;
 - the whole configuration (``pipeline``), to filter on any setting;
 - the metrics of :func:`pipeline.evaluation.metrics` with their standard errors, and the seconds;
 - for the AttentionMoE, the mean gate weights by investor type.
@@ -77,11 +75,9 @@ def gate_tables(model: Any, data: ChoiceData) -> dict[str, pl.DataFrame]:
 
 
 class WandbTracker:
-    """Send each model run to W&B.
+    """Complete and fill the W&B run of each model run.
 
     :param variant: W&B group of the runs ("main" for the base configuration).
-    :param origin: ``cli`` or ``notebook``.
-    :param mode: None = W&B's default (online, or ``WANDB_MODE``), ``"offline"``, ``"disabled"`` (tests).
     """
 
     def __init__(
@@ -89,16 +85,13 @@ class WandbTracker:
         pipeline: dict[str, Any],
         variant: str = "main",
         overrides: list[str] | None = None,
-        origin: str = "cli",
-        mode: str | None = None,
     ):
         load_dotenv(PROJECT_ROOT / ".env")
-        self.variant, self.mode = variant, mode
+        self.variant = variant
         self.project = os.getenv("project") or pipeline["tracking"]["project"]
         self.entity = os.getenv("entity") or pipeline["tracking"]["entity"]
         self.common = {
             "variant": variant,
-            "origin": origin,
             "host": socket.gethostname(),
             "commit": _commit(),
             "overrides": list(overrides or []),
@@ -111,14 +104,12 @@ class WandbTracker:
         name: str,
         settings: dict[str, Any] | None,
         pipeline: dict[str, Any],
-        run: Any = None,
-        seed: int | None = None,
-    ):
-        """Open the W&B run of model run ``name`` with ``seed`` (None = the first of ``seeds.models``, the default
-        of :func:`pipeline.experiments.make_model`), or complete ``run`` (the one a sweep opened for this agent:
-        a sweep's runs are grouped by the sweep, so only name, tags and configuration are set)."""
+        run: Any,
+        seed: int,
+    ) -> None:
+        """Complete ``run``, the one a sweep opened for this agent, with the name, tags and configuration of model run
+        ``name`` with ``seed``."""
         family = name.split()[0]
-        seed = pipeline["seeds"]["models"][0] if seed is None else seed
         config = {
             "stage": stage,
             "window": window,
@@ -130,23 +121,9 @@ class WandbTracker:
             "pipeline": pipeline,
         }
         title = f"{self.variant} {stage} {window} {name} seed={seed}"
-        tags = [self.variant, stage, window, family, self.common["origin"], self.common["host"]]
-        if run is not None:
-            run.name, run.tags = title, tuple(tags)
-            run.config.update(config, allow_val_change=True)
-            return run
-        (PROJECT_ROOT / "log").mkdir(exist_ok=True)
-        return wandb.init(
-            project=self.project,
-            entity=self.entity,
-            mode=self.mode,
-            dir=PROJECT_ROOT / "log",
-            group=self.variant,
-            job_type=stage,
-            name=title,
-            tags=tags,
-            config=config,
-        )
+        tags = [self.variant, stage, window, family, self.common["host"]]
+        run.name, run.tags = title, tuple(tags)
+        run.config.update(config, allow_val_change=True)
 
     def record(
         self,
@@ -163,22 +140,3 @@ class WandbTracker:
         tables = gate_tables(model, data) if data is not None else {}
         run.log({**values, **{n: wandb.Table(dataframe=t.to_pandas()) for n, t in tables.items()}})
         run.summary.update(values)
-
-    def log_run(
-        self,
-        stage: str,
-        window: str,
-        name: str,
-        settings: dict[str, Any] | None,
-        pos: pl.DataFrame,
-        pipeline: dict[str, Any],
-        model: Any = None,
-        data: ChoiceData | None = None,
-        extra: dict[str, float] | None = None,
-        seed: int | None = None,
-    ) -> None:
-        """One W&B run for the positions ``pos`` of model ``name`` with ``seed``: :meth:`start`, :meth:`record`,
-        finish."""
-        run = self.start(stage, window, name, settings, pipeline, seed=seed)
-        self.record(run, pos, pipeline, model, data, extra)
-        run.finish()

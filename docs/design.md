@@ -286,14 +286,14 @@ conteggi. Misure: [features.md](features.md), sezione B.3.
   indipendenti, le persone sì. Il t-test verifica la differenza media che si riporta e tiene le differenze nulle
   (con l'NDCG@10 la maggioranza delle persone); un test a ranghi non fa né l'uno né l'altro. Con più confronti il
   p-value si corregge con Holm (`evaluation.holm`) dentro ogni famiglia: i confronti della stessa domanda e della
-  stessa metrica, W1 e W2 insieme (i modelli tra loro; le ablazioni di un modello; un confronto tra modelli in tutti i
-  tipi d'investitore; il modello diviso per angel). Per gruppo (`groups`, `metrics_by_group`,
+  stessa metrica, W1 e W2 insieme (i modelli tra loro; le ablazioni di un modello; le differenze dell'ipotesi della RQ3;
+  il modello diviso per angel). Per gruppo (`groups`, `metrics_by_group`,
   `compare_by_group`): dell'evento (tipo d'investitore, fascia di storia e ruolo nel fondo al taglio, `no fund` per chi
   non ha un fondo) o della scelta
   (angel o no, stadio, lead, sindacato); un gruppo di scelte tiene solo quelle, le altre dell'evento
   non sono né positivi né negativi. Ruolo ed esperienza si sovrappongono (i
   partner hanno storie più lunghe): i pesi per ruolo si leggono anche dentro la stessa fascia
-  di storia, tra i VC (figure 16, una per peso, sullo stesso asse 0–1); il peso del fondo degli angel è 0 per costruzione, non un risultato.
+  di storia; il peso del fondo degli angel è 0 per costruzione, non un risultato.
 - **Semi.** Ogni modello, il casuale compreso, si addestra e si valuta una volta per seme di
   `seeds.models` (oggi un seme solo, `[0]`), gli stessi per tutti i modelli: una run = (stage,
   finestra, modello, impostazioni, fonte tolta, seme). Con più semi la differenza tra due modelli non si
@@ -305,8 +305,7 @@ conteggi. Misure: [features.md](features.md), sezione B.3.
   la differenza per evento. I negativi (`seeds.candidates`) e le repliche del bootstrap
   (`seeds.bootstrap`) restano gli stessi per ogni seme. Le posizioni di ogni seme stanno in
   `results/<stage>/<finestra>/<run>_seed=<seme>/`, con una riga per seme in `summary.csv`;
-  `experiments.load_positions` le raccoglie tutte per `metrics` e `compare`; `notebooks/02_modelli`
-  mostra il primo seme.
+  `experiments.load_positions` le raccoglie tutte per `metrics` e `compare`.
 - **Validazione e test.** Ogni scelta si fa sulla validazione (`evaluation.validate`); il test
   (`evaluation.run`) solo a configurazione chiusa. Gli iperparametri si cercano solo sulla
   validazione di W1 (`scripts/run.py search`, sweep W&B bayesiano sullo spazio `models.<famiglia>.space`,
@@ -315,18 +314,28 @@ conteggi. Misure: [features.md](features.md), sezione B.3.
   cui poi si misura; con `--no-wandb` lo stesso algoritmo di W&B gira sulla macchina, senza registrare nulla
   online) e
   il punto con l'NDCG@10 più alto (la metrica principale, D3) va in `models.<famiglia>.params`; gli esperimenti
-  (`scripts/run.py experiments`, sweep W&B) usano quelle impostazioni su tutte le finestre, con
-  le ablazioni di `sweeps.experiments.ablations` (`active_sources`: senza una di quelle fonti alla
-  volta) sui modelli di `sweeps.experiments.ablation_models`, AttentionMoE e LightGBM: la RQ2 si legge
-  sull'AttentionMoE, e LightGBM, che non ha gate né esperti, dice se la classifica delle fonti dipende dalla
-  miscela; Attention no (serve alla RQ1, il tetto).
+  (`scripts/run.py experiments`, sweep W&B) usano quelle impostazioni su tutte le finestre.
+- **Esperimenti per domanda.** `sweeps.experiments.blocks` elenca le run di ogni domanda del paper, con il nome che
+  hanno in `summary.csv`; `--block` ne lancia una parte, `--model` solo quelle di alcuni modelli.
+  - `rq1`, *le storie contengono segnali sul prossimo investimento?* Casuale, LightGBM senza storia, LightGBM,
+    AttentionMoE, Attention. **LightGBM senza storia** (`LightGBM without history`) è lo stesso modello con il solo
+    mercato, il candidato da solo e la descrizione della persona: la differenza con LightGBM viene solo dalle storie.
+  - `rq2`, *quanto conta ogni fonte?* Le ablazioni (`active_sources`: senza una fonte alla volta) dell'AttentionMoE, da
+    leggere accanto ai pesi del gate, e di LightGBM, che non ha gate né esperti e dice se la classifica delle fonti
+    dipende dalla miscela. Si leggono su tutti gli eventi e **tra chi ha un fondo con una storia**: chi non ce l'ha
+    ha quasi solo la propria storia, e la sua perdita senza la persona alza la media.
+  - la RQ3, *per chi cambia?*, non ha run sue: sono quelle di `rq1` e `rq2` lette per gruppi, solo tra chi ha un
+    fondo con una storia. L'ipotesi: chi ha un solo round alle spalle segue il fondo più di chi ne ha dieci o più, nel peso
+    del gate e nell'AUC persa senza il fondo (`analysis.contrast`, `evaluation.group_difference`: differenza tra due
+    gruppi di eventi, non appaiata, con lo stesso bootstrap e lo stesso t-test raggruppati per persona).
+  - `robustness`: l'AttentionMoE diviso per angel. Con `--stage test_train_only` girano invece le run di `train_only`.
   Ogni run dell'AttentionMoE salva anche i pesi del gate per evento (`weights.parquet`), l'AUC di g e di ogni
   esperto da solo (`alone.parquet`) e di ogni esperto con le storie della sua fonte mescolate tra gli eventi
   dello stesso trimestre (`placebo.parquet`: se l'AUC non cala, l'esperto legge il candidato e non la storia);
-  le figure (`scripts/run.py figures`, `figures.py`) si fanno solo da
-  `results/`, con gli stessi intervalli dei confronti (bootstrap per persona), escludendo i gruppi con meno
-  di `evaluation.min_group_events` eventi. I confronti appaiati disegnati escono anche in `figures/tests.csv`
-  (`figures.tests_table`): differenza, intervallo, p-value e p-value corretto (`p_holm`), per NDCG@10 e AUC.
+  tabelle (`analysis.py`) e figure (`figures.py`) si fanno solo da `results/`, nel notebook `02_modelli`, con gli
+  stessi intervalli dei confronti (bootstrap per persona), escludendo i gruppi con meno
+  di `evaluation.min_group_events` eventi. I confronti escono anche in `figures/tests.csv`
+  (`analysis.tests_table`): differenza, intervallo, p-value e p-value corretto (`p_holm`), per NDCG@10 e AUC.
 
 ### 8. Controlli di leakage (`checks.py`)
 

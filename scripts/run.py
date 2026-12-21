@@ -1,8 +1,10 @@
 """The pipeline from the command line: the same functions as the notebooks, without the narration.
 
     uv run python scripts/run.py tables                         # common tables -> data/processed/<key>/
-    uv run python scripts/run.py experiments                    # W&B sweep: random, LightGBM, AttentionMoE, Attention with their
-                                                                #   params, every window, ablations -> results/val/
+    uv run python scripts/run.py experiments                    # W&B sweep: every block of sweeps.experiments.blocks (one per
+                                                                #   research question), every window -> results/val/
+    uv run python scripts/run.py experiments --block rq1 rq2    # only these blocks
+    uv run python scripts/run.py experiments --model random LightGBM   # only these models (here: no GPU needed)
     uv run python scripts/run.py experiments --stage test       # the same on the test (closed configuration only)
     uv run python scripts/run.py experiments --stage test_train_only   # the test without the refit on the validation year
     uv run python scripts/run.py search --model LightGBM        # W&B sweep: Bayesian hyperparameter search on one window
@@ -11,9 +13,7 @@
     uv run python scripts/run.py experiments --sweep-id ID      # another machine joins the same sweep
     uv run python scripts/run.py experiments --no-wandb         # the same runs, locally, one after the other
     uv run python scripts/run.py search --model LightGBM --no-wandb   # the same Bayesian search, nothing logged online
-    uv run python scripts/run.py experiments --override "sweeps.experiments.models=[AttentionMoE]"   # one model only
     uv run python scripts/run.py experiments --override "seeds.models=[0]"   # one seed only (quick)
-    uv run python scripts/run.py figures                        # the figures of results/val/ -> results/val/figures/
 
 The lists of runs are in experiments.py, the windows, the search window and method in the sweeps
 section of config/pipeline.yaml; every experiment once per seed of seeds.models, every point of a search
@@ -24,6 +24,8 @@ results/ keeps the positions and summary.csv of the runs made on this machine. A
 the configuration: copy the best point (the highest NDCG@10, printed at the end, from this machine's
 runs) into models.<family>.params. The same for cap, after the search: copy the cap into
 features.history.max_len; its runs are made here one after the other, nothing logged online.
+
+The tables, figures and tests of the results are in notebooks/02_modelli.ipynb, which reads results/.
 
 A variant is the configuration with --override key.sub=value (values read as YAML) or --override-file
 file.yaml; its results go to its own --out and its sweeps are named after --variant (default: the
@@ -47,7 +49,7 @@ from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-COMMANDS = ("tables", "search", "cap", "experiments", "figures")
+COMMANDS = ("tables", "search", "cap", "experiments")
 
 
 class _Tee:
@@ -70,14 +72,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("command", choices=COMMANDS)
     ap.add_argument(
         "--model",
-        choices=("LightGBM", "AttentionMoE", "Attention"),
-        help="search: the family whose space is searched",
+        nargs="+",
+        choices=("random", "LightGBM", "AttentionMoE", "Attention"),
+        help="search: the family whose space is searched (one); experiments: only the runs of these models",
     )
+    ap.add_argument("--block", nargs="+", help="experiments: only these blocks of sweeps.experiments.blocks (rq1, ...)")
     ap.add_argument(
         "--stage",
         choices=("val", "test", "test_train_only"),
         default="val",
-        help="experiments, figures: val (default), test, or test_train_only (no refit on the validation year)",
+        help="experiments: val (default), test, or test_train_only (no refit on the validation year)",
     )
     ap.add_argument("--sweep-id", help="join this W&B sweep instead of creating one (another machine)")
     ap.add_argument("--count", type=int, help="at most this many runs on this machine")
@@ -90,8 +94,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--override-file", help="configuration variant from a YAML file")
     ap.add_argument("--no-log", action="store_true", help="do not write log/<command>_<time>.log")
     args = ap.parse_args(argv)
-    if args.command == "search" and not args.model:
-        ap.error("search needs --model")
+    if args.command == "search" and (len(args.model or []) != 1 or args.model == ["random"]):
+        ap.error("search needs --model with one of LightGBM, AttentionMoE, Attention")
+    if args.block and args.stage == "test_train_only":
+        ap.error("--stage test_train_only runs sweeps.experiments.train_only, not a block")
     return args
 
 
@@ -129,12 +135,6 @@ def run(args: argparse.Namespace) -> None:
         print(f"  {'events':15} {events.height:>10,} rows")
         return
     tables = {n: t for n, t in tables.items() if n in schema.SCHEMA}
-    if args.command == "figures":
-        from pipeline import figures
-
-        for path in figures.make_all(args.out, args.stage, pipeline, V.groups(events, tables, pipeline)):
-            print(f"  {path}", flush=True)
-        return
     if args.command == "cap":
         todo = X.cap_runs(pipeline)[: args.count]
         for cap, r in todo:
@@ -148,11 +148,13 @@ def run(args: argparse.Namespace) -> None:
     data = V.build_choice_data(events, tables, pipeline, person_features)
     variant, out = variant_name(args), Path(args.out)
     print(f"[{time.time() - start:7.0f} s] data ready", flush=True)
+    search = args.command == "search"
+    runs = [] if search else X.experiment_runs(pipeline, args.stage, args.block, args.model)
 
-    if args.no_wandb and args.command == "search":
-        X.local_search(pipeline, args.model, variant, data, out, args.count)
+    if args.no_wandb and search:
+        X.local_search(pipeline, args.model[0], variant, data, out, args.count)
     elif args.no_wandb:
-        for r in X.experiment_runs(pipeline, args.stage)[: args.count]:
+        for r in runs[: args.count]:
             X.execute(r, data, pipeline, out)
     else:
         import wandb
@@ -160,14 +162,14 @@ def run(args: argparse.Namespace) -> None:
         from pipeline.tracking import WandbTracker
 
         overrides = args.override + ([f"file={args.override_file}"] if args.override_file else [])
-        tracker = WandbTracker(pipeline, variant, overrides, origin="cli")
+        tracker = WandbTracker(pipeline, variant, overrides)
         if args.sweep_id:
             sweep_id = args.sweep_id
         else:
             sweep = (
-                X.search_sweep(pipeline, args.model, variant)
-                if args.command == "search"
-                else X.experiment_sweep(pipeline, args.stage, variant)
+                X.search_sweep(pipeline, args.model[0], variant)
+                if search
+                else X.experiment_sweep(pipeline, args.stage, variant, runs)
             )
             sweep_id = wandb.sweep(sweep, project=tracker.project, entity=tracker.entity)
             print(f"sweep {sweep_id}: other machines join with --sweep-id {sweep_id}", flush=True)
@@ -179,8 +181,9 @@ def run(args: argparse.Namespace) -> None:
                 X.execute(r, data, pipeline, out, log=lambda pos, m, d, e: tracker.record(w, pos, pipeline, m, d, e))
 
         wandb.agent(sweep_id, function=agent_run, project=tracker.project, entity=tracker.entity, count=args.count)
-    if args.command == "search" and (out / "search" / "summary.csv").exists():
-        print(f"best on this machine, to copy into models.{args.model}.params:", X.best(out, args.model), flush=True)
+    if search and (out / "search" / "summary.csv").exists():
+        family = args.model[0]
+        print(f"best on this machine, to copy into models.{family}.params:", X.best(out, family), flush=True)
     print(f"[{time.time() - start:7.0f} s] done", flush=True)
 
 

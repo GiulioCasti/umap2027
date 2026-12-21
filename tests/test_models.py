@@ -9,6 +9,7 @@ from pipeline import events as E
 from pipeline.config import apply_override
 from pipeline.models.base import Ranker
 from pipeline.models.baselines import RandomRanker
+from synthetic import RANDOM_PIPELINE
 from test_candidates import PIPELINE as CANDIDATES_PIPELINE
 from test_candidates import tables_q2_2023
 from test_match import PIPELINE as MATCH_PIPELINE
@@ -251,3 +252,12 @@ def test_bootstrap_mean():
     assert (mean, se) == (1.0, 0.0)
     mean, se = V.bootstrap_mean(pl.Series([0.0, 0.0, 1.0, 1.0]), persons, PIPELINE)
     assert mean == 0.5 and se > 0
+
+
+def test_group_difference():
+    x, f = pl.Series([1.0, 2.0, 3.0, 0.0, 1.0, 2.0]), pl.Series([True] * 3 + [False] * 3)
+    d = V.group_difference(x, pl.Series(list("abcdef")), f, RANDOM_PIPELINE)
+    assert d["diff"] == 1.0 and d["ci_low"] < 1.0 < d["ci_high"] and 0.2 < d["p_value"] < 0.4
+    # each person has one event in both groups, always 1 apart: clustering sees that the difference is certain
+    same = V.group_difference(x, pl.Series(list("abcabc")), f, RANDOM_PIPELINE)
+    assert [same["ci_low"], same["ci_high"]] == pytest.approx([1.0, 1.0]) and same["p_value"] < 1e-6

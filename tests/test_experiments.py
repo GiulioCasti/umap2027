@@ -39,29 +39,29 @@ def test_models_come_from_the_configuration():
 
 
 def test_the_lists_of_runs():
-    exp = X.experiment_runs(RANDOM_PIPELINE, "val")
-    names = [X.name(r) for r in exp]
-    assert names[:3] == ["random", "LightGBM", "LightGBM without person"] and "AttentionMoE without market" in names
-    assert "Attention" in names and not any(n.startswith("Attention without") for n in names)  # ablation_models
-    assert all(r["settings"] == {} for r in exp)  # experiments use the params
-    no_abl = apply_override(RANDOM_PIPELINE, {"sweeps": {"experiments": {"ablations": []}}})
-    assert [(X.name(r), r["seed"]) for r in X.experiment_runs(no_abl, "test")] == [
-        (m, k) for k in (0, 1) for m in ("random", "LightGBM", "AttentionMoE", "Attention", "AttentionMoE split")
-    ]
-    one = apply_override(no_abl, {"sweeps": {"experiments": {"models": ["AttentionMoE"]}}})
-    assert [X.name(r) for r in X.experiment_runs(one)] == ["AttentionMoE", "AttentionMoE"]
-    with pytest.raises(ValueError):
-        X.experiment_runs(apply_override(no_abl, {"sweeps": {"experiments": {"models": ["Neural"]}}}))
-    two = apply_override(no_abl, {"sweeps": {"experiments": {"models": ["LightGBM"], "ablations": ["person", "org"]}}})
-    assert [X.name(r) for r in X.experiment_runs(two) if r["seed"] == 0] == [
-        "LightGBM",
-        "LightGBM without person",
-        "LightGBM without org",
-    ]
-    with pytest.raises(ValueError):
-        X.experiment_runs(apply_override(no_abl, {"sweeps": {"experiments": {"ablations": ["team"]}}}))
-    with pytest.raises(ValueError):
-        X.experiment_runs(apply_override(no_abl, {"sweeps": {"experiments": {"ablation_models": ["Neural"]}}}))
+    def names(*args, **kwargs):
+        return [X.name(r) for r in X.experiment_runs(RANDOM_PIPELINE, *args, **kwargs) if r["seed"] == 0]
+
+    blocks = RANDOM_PIPELINE["sweeps"]["experiments"]["blocks"]
+    assert names() == [*blocks["rq1"], *blocks["rq2"], *blocks["robustness"]]  # the names of the configuration
+    assert names("test", ["rq1"]) == blocks["rq1"]
+    assert names(families=["random", "LightGBM"]) == [n for n in names() if n.startswith(("random", "LightGBM"))]
+    assert names(blocks=["robustness"], families=["AttentionMoE"]) == ["AttentionMoE split"]
+    runs = X.experiment_runs(RANDOM_PIPELINE)
+    assert all(r["settings"] == {} for r in runs)  # experiments use the params
+    assert [r["seed"] for r in runs] == sorted(r["seed"] for r in runs) and {r["seed"] for r in runs} == {0, 1}
+    with pytest.raises(ValueError, match="rq9"):
+        X.experiment_runs(RANDOM_PIPELINE, blocks=["rq9"])
+    for wrong in ("Neural", "LightGBM without team"):
+        p = apply_override(RANDOM_PIPELINE, {"sweeps": {"experiments": {"blocks": {"rq1": [wrong]}}}})
+        with pytest.raises(ValueError, match="unknown"):
+            X.experiment_runs(p)
+
+
+def test_what_a_run_reads():
+    assert X.active_sources("none", RANDOM_PIPELINE) == ("person", "org", "network", "market")
+    assert X.active_sources("org", RANDOM_PIPELINE) == ("person", "network", "market")
+    assert X.active_sources("history", RANDOM_PIPELINE) == ("market",)
 
 
 def test_local_search(d, tmp_path):
@@ -142,7 +142,7 @@ def test_every_model_runs_once_per_seed():
     seeds = RANDOM_PIPELINE["seeds"]["models"]
     exp = X.experiment_runs(RANDOM_PIPELINE)
     models = {X.name(r) for r in exp}
-    assert len(models) == 1 + 1 + 2 * 5 + 1 and len(exp) == len(models) * len(seeds)  # random, Attention, 2 x 5, split
+    assert len(models) == 5 + 8 + 1 and len(exp) == len(models) * len(seeds)  # rq1, rq2, robustness
     assert sorted((X.name(r), r["seed"]) for r in exp) == sorted((m, k) for m in models for k in seeds)
     quick = apply_override(RANDOM_PIPELINE, parse_override(["seeds.models=[0]"]))
     assert len(X.experiment_runs(quick)) == len(models)
@@ -167,9 +167,9 @@ def test_execute_saves_positions_and_summary(d, tmp_path):
     got = []
     for r in X.experiment_runs(RANDOM_PIPELINE)[:3]:
         X.execute(r, d, RANDOM_PIPELINE, tmp_path, log=lambda pos, m, data, extra: got.append((pos.height, extra)))
-    assert (tmp_path / "val" / "W1" / "LightGBM_without_person_seed=0" / "config.yaml").exists()
+    assert (tmp_path / "val" / "W1" / "LightGBM_without_history_seed=0" / "config.yaml").exists()
     s = pl.read_csv(tmp_path / "val" / "summary.csv")
-    assert s["model"].to_list() == ["random", "LightGBM", "LightGBM without person"] and s["seed"].to_list() == [0] * 3
+    assert s["model"].to_list() == ["random", "LightGBM without history", "LightGBM"] and s["seed"].to_list() == [0] * 3
     assert all(n == d[("W1", "val")].events["choices"].list.len().sum() and "seconds" in e for n, e in got)
     X.execute(X.experiment_runs(RANDOM_PIPELINE)[0], d, RANDOM_PIPELINE, tmp_path)  # rerun: replaced, not doubled
     assert pl.read_csv(tmp_path / "val" / "summary.csv").height == 3
@@ -210,8 +210,8 @@ def test_execute_test_stage(d, tmp_path):
 
 
 def test_sweeps_hand_back_the_runs():
-    exp = X.experiment_sweep(RANDOM_PIPELINE, "val", "main")
-    assert exp["method"] == "grid" and len(exp["parameters"]["run"]["values"]) == 13 * 2  # every run, both seeds
+    exp = X.experiment_sweep(RANDOM_PIPELINE, "val", "main", X.experiment_runs(RANDOM_PIPELINE))
+    assert exp["method"] == "grid" and len(exp["parameters"]["run"]["values"]) == 14 * 2  # every run, both seeds
     config = {k: v.get("value") for k, v in exp["parameters"].items() if "value" in v}
     for value, run in zip(exp["parameters"]["run"]["values"], X.experiment_runs(RANDOM_PIPELINE), strict=True):
         assert X.run_from_sweep({**config, "run": value}, RANDOM_PIPELINE) == run
@@ -253,3 +253,6 @@ def test_script():
     assert run.variant_name(run.parse_args(["search", "--model", "LightGBM", "--variant", "seed1"])) == "seed1"
     with pytest.raises(SystemExit):
         run.parse_args(["search"])  # search needs --model
+    with pytest.raises(SystemExit):
+        run.parse_args(["search", "--model", "LightGBM", "Attention"])  # one family at a time
+    assert run.parse_args(["experiments", "--block", "rq1", "rq2"]).block == ["rq1", "rq2"]

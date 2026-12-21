@@ -2,8 +2,12 @@
 
 Codice della pipeline e degli esperimenti per un articolo a UMAP 2027.
 
-**Domanda.** Quanto è autonoma dal fondo e dalla rete di co-investitori la persona che investe
-(partner VC o angel)?
+**Domanda.** Chi investe in un contesto professionale non decide da solo: ha una storia propria, un fondo e
+una rete di co-investitori. Le preferenze di chi deve rappresentare il modello dell'utente?
+
+- **RQ1.** Le storie contengono segnali sul prossimo investimento?
+- **RQ2.** Quanto contano la storia della persona, quella del fondo e quella della rete?
+- **RQ3.** Per chi cambia, e quando il fondo prende il posto della storia della persona?
 
 **Compito.** Per ogni persona e trimestre in cui investe, i suoi nuovi investimenti sono le scelte
 tra i round VC dello stesso trimestre, completati o no (tutti i candidati del trimestre, 1.800–3.700). Un
@@ -55,9 +59,9 @@ vecchia. Per far girare gli esperimenti su un'altra macchina basta copiare
 │   └── dati.md              # le tabelle PitchBook
 ├── notebooks/
 │   ├── 01_dati.ipynb        # dai CSV alle tabelle comuni, passaggio per passaggio, e i controlli
-│   └── 02_modelli.ipynb     # dai dati salvati ai risultati: riferimento, LightGBM, AttentionMoE, test
+│   └── 02_modelli.ipynb     # gli esperimenti del paper, una sezione per domanda: lancia le run o legge i risultati
 ├── scripts/
-│   └── run.py               # la riga di comando: tables, search, experiments, figures
+│   └── run.py               # la riga di comando: tables, search, cap, experiments
 ├── src/pipeline/            # il pacchetto, un modulo per passaggio
 │   ├── adapters/pitchbook/  # 1  dai CSV allo schema comune (l'unico codice che legge i dati grezzi)
 │   ├── schema.py            #    lo schema comune e la sua validazione
@@ -68,7 +72,9 @@ vecchia. Per far girare gli esperimenti su un'altra macchina basta copiare
 │   ├── features/            # 6  colonne di corrispondenza e caratteristiche dell'evento
 │   ├── models/              # 7  interfaccia, riferimento casuale, LightGBM, AttentionMoE, Attention
 │   ├── evaluation.py        # 7  metriche, bootstrap, validate e run
-│   ├── experiments.py       #    griglie, ablazioni, test (usate da scripts/run.py)
+│   ├── experiments.py       #    ricerca, blocchi di esperimenti, test (usati da scripts/run.py)
+│   ├── analysis.py          #    le tabelle dei risultati, per domanda di ricerca
+│   ├── figures.py           #    le figure del paper
 │   ├── checks.py            # 8  controlli di leakage
 │   ├── store.py             #    salvataggio delle tabelle comuni
 │   ├── tracking.py          #    registrazione delle run su Weights & Biases
@@ -100,9 +106,10 @@ anche su un server.
 | Passaggio | Notebook | Comando | Tempo, memoria |
 |---|---|---|---|
 | CSV → tabelle comuni | `01_dati.ipynb` (fino alla fine, salva le tabelle) | `scripts/run.py tables` | ~10 s, 2 GB |
-| esperimenti sulla validazione: casuale, LightGBM, AttentionMoE, Attention, AttentionMoE split (in appendice) con le impostazioni scelte, W1 e W2, senza le fonti di `sweeps.experiments.ablations`, una alla volta (solo i modelli di `ablation_models`: LightGBM e AttentionMoE); ogni modello una volta per seme di `seeds.models` | `02_modelli.ipynb`, sezioni 1–3 (senza ablazioni, un seme) | `scripts/run.py experiments` | ~20 min per seme, ~2 h con le ablazioni; qualche GB |
-| ricerca degli iperparametri bayesiana, solo sulla validazione di W1, su tutti i candidati, ogni punto con il seme `seeds.search` | — | `scripts/run.py search --model LightGBM` (o `AttentionMoE`, `Attention`) | ~1 h LightGBM per seme; i neurali sul server con la GPU |
-| test, a configurazione chiusa | `02_modelli.ipynb`, sezione 4 (`ESEGUI_TEST`) | `scripts/run.py experiments --stage test` | |
+| esperimenti sulla validazione, W1 e W2, un blocco per domanda del paper (`sweeps.experiments.blocks`: `rq1`, `rq2`, `robustness`), con le impostazioni scelte; ogni modello una volta per seme di `seeds.models` | `02_modelli.ipynb`, sezione 1 (interruttore `BLOCCHI`) | `scripts/run.py experiments` | LightGBM ~6 min a run su CPU; un transformer circa un'ora a run sulla GPU |
+| tabelle, figure e test statistici dei risultati, una sezione per domanda | `02_modelli.ipynb` | — | ~1 min |
+| ricerca degli iperparametri bayesiana, solo sulla validazione di W1, su tutti i candidati, ogni punto con il seme `seeds.search` | `02_modelli.ipynb`, sezione 1 (`RICERCA`) | `scripts/run.py search --model LightGBM` (o `AttentionMoE`, `Attention`) | ~1 h LightGBM per seme; i neurali sul server con la GPU |
+| test, a configurazione chiusa | `02_modelli.ipynb` con `FASE = "test"` | `scripts/run.py experiments --stage test` | |
 
 Esperimenti e ricerca sono **sweep di Weights & Biases**: la lista delle run sta in
 `pipeline/experiments.py`, finestre e metodo nella sezione `sweeps` della configurazione. Lo
@@ -117,20 +124,19 @@ uv run python scripts/run.py tables
 uv run python scripts/run.py experiments                       # sweep: crea e lavora -> results/val/
 uv run python scripts/run.py experiments --sweep-id <id>       # un'altra macchina sullo stesso sweep
 uv run python scripts/run.py experiments --no-wandb --count 3  # in locale, le prime 3 run (prova)
-uv run python scripts/run.py experiments --override "sweeps.experiments.models=[AttentionMoE]"  # un solo modello
-uv run python scripts/run.py experiments --override "sweeps.experiments.models=[random, LightGBM]"   # solo CPU, in parallelo a:
-uv run python scripts/run.py experiments --override "sweeps.experiments.models=[AttentionMoE, Attention, AttentionMoE split]"  # GPU
+uv run python scripts/run.py experiments --block rq1 rq2       # solo questi blocchi
+uv run python scripts/run.py experiments --model random LightGBM            # solo CPU, in parallelo a:
+uv run python scripts/run.py experiments --model AttentionMoE Attention     # GPU
 uv run python scripts/run.py search --model AttentionMoE          # ricerca: alla fine stampa il punto migliore
 uv run python scripts/run.py search --model LightGBM --no-wandb   # la stessa ricerca, senza account W&B
 uv run python scripts/run.py cap                               # dopo la ricerca: quanti round leggere di ogni storia
 uv run python scripts/run.py experiments --stage test          # solo quando la configurazione è decisa
 uv run python scripts/run.py experiments --stage test_train_only   # con il test: senza riaddestrare sulla validazione
-uv run python scripts/run.py figures                           # le figure di results/val/ -> results/val/figures/
 ```
 
-Le figure (`pipeline/figures.py`) si fanno solo da `results/`: ognuna appare quando ci sono le run
-che le servono (le ablazioni, i pesi del gate e gli esperti da soli dopo gli esperimenti con le ablazioni). Insieme esce `figures/tests.csv`: i confronti appaiati con
-intervallo, p-value (t-test appaiato, errori raggruppati per persona) e p-value corretto con Holm.
+Tabelle (`pipeline/analysis.py`) e figure (`pipeline/figures.py`) si fanno in `02_modelli`, solo da `results/`.
+Per leggere run fatte sul server basta copiarne qui la cartella `results/`. Insieme esce `figures/tests.csv`: i
+confronti con intervallo, p-value (t-test appaiato, errori raggruppati per persona) e p-value corretto con Holm.
 
 La ricerca non cambia la configurazione: il punto migliore (l'NDCG@10 più alto,
 stampato alla fine) si copia a mano in `models.<famiglia>.params`, e gli esperimenti usano quello.
@@ -145,7 +151,7 @@ uv run python scripts/run.py experiments --override features.match.alpha=5 --out
 
 Ogni comando scrive anche quello che stampa in `log/<comando>_<data>_<ora>.log`.
 
-**Weights & Biases.** Ogni run di un modello con un seme, da `scripts/run.py` e da `02_modelli`, diventa
+**Weights & Biases.** Ogni run di un modello con un seme diventa
 anche una run W&B (con `seed` nella configurazione), per tenere traccia delle varianti e mettere insieme le run del portatile e del server.
 Una volta su ogni macchina:
 
@@ -155,13 +161,13 @@ uv run wandb login
 ```
 
 - il **gruppo** è la variante (`--variant`, oppure il nome della cartella `--out`; `main` per
-  `results/` e per il notebook), il tipo di job lo stadio (`search`, `val`, `test`);
+  `results/`), il tipo di job lo stadio (`search`, `val`, `test`);
 - la **configurazione** contiene tutta `pipeline.yaml`, la macchina, il commit del codice (con
-  `-dirty` se ci sono modifiche non committate), l'origine (`cli` o `notebook`) e gli `--override`;
+  `-dirty` se ci sono modifiche non committate) e gli `--override`;
 - si registrano metriche ed errori standard, i secondi e, per l'AttentionMoE, i pesi medi del gate (persona, fondo,
   rete) per tipo d'investitore.
 
-Si spegne con `--no-wandb` (riga di comando) o `USE_WANDB = False` (prima cella di `02_modelli`).
+Si spegne con `--no-wandb` (riga di comando) o `USE_WANDB = False` (sezione 1 di `02_modelli`).
 Senza rete: `WANDB_MODE=offline`, poi `uv run wandb sync log/wandb/offline-*`. Le posizioni per
 evento restano solo in `results/`, che rimane il riferimento: i confronti appaiati leggono da lì.
 
@@ -174,7 +180,7 @@ governano gli esperimenti:
   lo spazio della ricerca degli iperparametri (`space`, nella forma dei parametri di W&B: valori o
   distribuzioni);
 - `sweeps`: la finestra, il metodo (`bayes`) e il numero di punti per famiglia della ricerca, le finestre degli
-  esperimenti e se fare le ablazioni;
+  esperimenti e le run di ogni domanda (`blocks`);
 - `evaluation`: le repliche del bootstrap;
 - `seeds`: un seme per i candidati (stesso campione per tutti i modelli), la lista dei semi dei
   modelli (oggi `[0]`; con più semi ogni modello, il casuale compreso, gira una volta per seme, gli stessi
@@ -192,6 +198,7 @@ results/
 │   ├── summary.csv          # una riga per (finestra, modello, seme): HR@k, NDCG@k, MRR, AUC con errore standard
 │   └── W1/<run>_seed=<seme>/, W2/...  # positions.parquet (punteggio e posizione di ogni round scelto) + config.yaml;
 │                            #   <run> = random, LightGBM, AttentionMoE, LightGBM_without_org, ...
+│   └── figures/             # le figure e tests.csv (i confronti con i p-value corretti), scritti da 02_modelli
 ├── search/                  # stessa forma: un punto della ricerca per run (seme seeds.search), su W1
 ├── test/                    # stessa forma
 └── variants/<nome>/         # le varianti, ciascuna con la sua val/ (e search/, test/)
