@@ -342,5 +342,5 @@ definiti da lei (il fondo del suo ultimo round, i suoi co-investitori abituali):
    sotto l'1%. Nei profili lo smussamento dà a ogni valore lo stesso peso `α/K`, raro o
    no: la rarità di un valore nel mercato sta solo nella colonna del mercato. Nel gate una
    categoria rara ha un peso stimato su pochi eventi.
-5. **Snapshot.** `investor_type` viene dal tipo di oggi dell'investitore (`PrimaryInvestorType`).
-   Tutto il resto è datato.
+5. **Snapshot.** `investor_type` viene dal tipo di oggi dell'investitore (`PrimaryInvestorType`); paese
+   (`HQCountry`) e settore (`PrimaryIndustryGroup`) sono quelli di oggi dell'azienda. Tutto il resto è datato.

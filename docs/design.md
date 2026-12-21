@@ -299,11 +299,12 @@ conteggi. Misure: [features.md](features.md), sezione B.3.
   partner hanno storie più lunghe): i pesi per ruolo si leggono anche dentro la stessa fascia
   di storia; il peso del fondo degli angel è 0 per costruzione, non un risultato.
 - **Semi.** Ogni modello, il casuale compreso, si addestra e si valuta una volta per seme di
-  `seeds.models` (oggi un seme solo, `[0]`), gli stessi per tutti i modelli: una run = (stage,
+  `seeds.models` (tre, `[0, 1, 2]`), gli stessi per tutti i modelli: una run = (stage,
   finestra, modello, impostazioni, fonte tolta, seme). Con più semi la differenza tra due modelli non si
   confonde con la variabilità del loro addestramento (inizializzazione e ordine dei batch nei transformer);
-  con tre semi quella variabilità (deviazione standard dell'NDCG@10 tra 0,001 e 0,003) è risultata molto più
-  piccola delle differenze tra i modelli, quindi basta un seme e la GPU va alle ablazioni. Le metriche si calcolano per evento e seme, si mediano sui semi
+  sulla validazione quella variabilità (deviazione standard dell'NDCG@10 tra 0,001 e 0,003) è vicina alle differenze più
+  piccole tra i modelli (0,002–0,005), quindi un seme solo non basta a leggerle. Per aggiungerne altri si lanciano solo
+  quelli nuovi (`--override "seeds.models=[3, 4]"`). Le metriche si calcolano per evento e seme, si mediano sui semi
   per evento, poi il bootstrap per persona come con un seme solo (`evaluation.per_event`, con la
   colonna `seed` delle posizioni); nei confronti appaiati ogni modello si media sui propri semi, poi
   la differenza per evento. I negativi (`seeds.candidates`) e le repliche del bootstrap
@@ -367,9 +368,14 @@ un fondo = il più tardo tra vintage e arrivo; la startup all'anno prima del rou
 quantili e normalizzazioni calcolati su dati dal taglio in poi. L'elenco di ogni colonna letta
 o scartata, con il motivo, è in `adapters/pitchbook/columns.py`.
 
-**Unica fotografia rimasta:** `investor_type`, il tipo di oggi dell'investitore
-(`PrimaryInvestorType`), che cambia raramente. Si legge per il fondo della persona al taglio
-("Angel (individual)" per chi non ne ha), mai dalle scelte.
+**Fotografie rimaste:** tre attributi hanno il valore di oggi, perché PitchBook non ne dà le date.
+
+- `investor_type`, il tipo dell'investitore (`PrimaryInvestorType`), che cambia raramente. Si legge per il fondo
+  della persona al taglio ("Angel (individual)" per chi non ne ha), mai dalle scelte.
+- Il **paese** (`HQCountry`) e il **settore** (`PrimaryIndustryGroup`) dell'azienda, nei candidati e nelle storie. Se
+  un'azienda si è trasferita o ha cambiato attività dopo il round, si legge il valore nuovo. Vale per tutti i candidati
+  e per ogni modello, quindi il confronto tra modelli resta alla pari, ma è un limite da dichiarare: il paese rispetto
+  alla storia della persona è l'attributo che da solo ordina meglio i candidati (AUC circa 0,80).
 
 ## Scelte di dominio aperte
 
