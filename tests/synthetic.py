@@ -289,6 +289,8 @@ def _random_pipeline() -> dict:
                         "num_leaves": {"values": [7]},
                         "learning_rate": {"values": [0.1]},
                         "min_data_in_leaf": {"values": [1]},
+                        "feature_fraction": {"values": [0.8]},
+                        "lambda_l2": {"values": [1.0]},
                         "objective": {"values": ["lambdarank", "rank_xendcg"]},
                     },
                 },

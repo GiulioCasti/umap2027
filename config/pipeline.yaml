@@ -130,15 +130,22 @@ models:
   # here); space = where the hyperparameter search looks (scripts/run.py search), a W&B parameter space:
   # values, or a distribution (int_uniform, uniform, log_uniform_values) between min and max.
   LightGBM:
-    params: {n_estimators: 500, num_leaves: 15, learning_rate: 0.05, min_data_in_leaf: 50, objective: lambdarank}
+    params: {
+      n_estimators: 500, num_leaves: 15, learning_rate: 0.05, min_data_in_leaf: 50, feature_fraction: 1.0,
+      lambda_l2: 0.0, objective: lambdarank,
+    }
     # objective: lambdarank (pairs chosen-negative weighted by NDCG) or rank_xendcg (a cross-entropy over the
     # list, the closest to the transformers' softmax): searched, so that the gap with the transformers does not
     # come from the loss.
+    # feature_fraction (columns drawn for each tree), lambda_l2 and min_data_in_leaf (up to 5,000 of about 14
+    # million training rows) regularise it, as dropout and weight decay do the transformers.
     space:
       n_estimators: {distribution: int_uniform, min: 100, max: 2000}
       num_leaves: {distribution: int_uniform, min: 7, max: 127}
       learning_rate: {distribution: log_uniform_values, min: 0.01, max: 0.2}
-      min_data_in_leaf: {distribution: int_uniform, min: 20, max: 500}
+      min_data_in_leaf: {distribution: q_log_uniform_values, q: 1, min: 20, max: 5000}
+      feature_fraction: {distribution: uniform, min: 0.5, max: 1.0}
+      lambda_l2: {distribution: log_uniform_values, min: 0.001, max: 10}
       objective: {values: [lambdarank, rank_xendcg]}
   AttentionMoE:
     # A mixture of experts: one transformer expert per source with a history (person, org, network) over its
@@ -165,13 +172,14 @@ models:
       early_stopping_quarters: 4
       ple_bins: 8
     # The same space for the two transformers (same inputs and pieces): width, blocks, learning rate,
-    # dropout, weight decay; the epoch count chosen by early stopping.
+    # dropout, weight decay; the epoch count chosen by early stopping. The widest and deepest point is close to
+    # the memory of one GPU (48 GB) with batch_size 64.
     space: {
-      d_model: {values: [64, 128]},
+      d_model: {values: [32, 64, 128]},
       layers: {values: [1, 2, 3]},
       lr: {distribution: log_uniform_values, min: 0.0001, max: 0.003},
-      dropout: {distribution: uniform, min: 0.0, max: 0.3},
-      weight_decay: {distribution: log_uniform_values, min: 0.00001, max: 0.01},
+      dropout: {distribution: uniform, min: 0.0, max: 0.5},
+      weight_decay: {distribution: log_uniform_values, min: 0.00001, max: 0.1},
     }
   Attention:
     # One transformer over the rounds of person, org and network together (src/pipeline/models/attention.py):
@@ -192,23 +200,23 @@ models:
       early_stopping_quarters: 4
       ple_bins: 8
     space: {
-      d_model: {values: [64, 128]},
+      d_model: {values: [32, 64, 128]},
       layers: {values: [1, 2, 3]},
       lr: {distribution: log_uniform_values, min: 0.0001, max: 0.003},
-      dropout: {distribution: uniform, min: 0.0, max: 0.3},
-      weight_decay: {distribution: log_uniform_values, min: 0.00001, max: 0.01},
+      dropout: {distribution: uniform, min: 0.0, max: 0.5},
+      weight_decay: {distribution: log_uniform_values, min: 0.00001, max: 0.1},
     }   # the same as AttentionMoE
 
 sweeps:
   # Hyperparameter search (scripts/run.py search --model LightGBM|AttentionMoE|Attention): models.<family>.space
   # on the validation of one window only, on all its candidates like every run, NDCG@10 to maximise. W&B picks
-  # the points (method bayes: each point from the results so far), at most runs[<family>] over every agent; each
-  # point once, with the seed seeds.search. With --no-wandb the same algorithm runs on this machine (the sweeps
-  # package of wandb[sweeps]), nothing logged online.
+  # the points (method bayes: each point from the results so far), at most runs[<family>] over every agent, the
+  # same number for every family; each point once, with the seed seeds.search. With --no-wandb the same algorithm
+  # runs on this machine (the sweeps package of wandb[sweeps]), nothing logged online.
   search:
     window: W1
     method: bayes
-    runs: {LightGBM: 30, AttentionMoE: 20, Attention: 20}
+    runs: {LightGBM: 30, AttentionMoE: 30, Attention: 30}
   # How many rounds of each history are read (features.history.max_len; scripts/run.py cap, after the search): the
   # same cap for every source, model and window, because it changes what the models read, not the models. Chosen on
   # the validation of window: the smallest value within one standard error of the best NDCG@10. The runs without

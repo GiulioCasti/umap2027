@@ -225,6 +225,8 @@ def test_sweeps_hand_back_the_runs():
         "num_leaves": 7,
         "learning_rate": 0.1,
         "min_data_in_leaf": 1,
+        "feature_fraction": 0.8,
+        "lambda_l2": 1.0,
         "objective": "rank_xendcg",
     }
     point = {k: v["value"] for k, v in search["parameters"].items() if "value" in v} | settings

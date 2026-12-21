@@ -313,12 +313,17 @@ conteggi. Misure: [features.md](features.md), sezione B.3.
 - **Validazione e test.** Ogni scelta si fa sulla validazione (`evaluation.validate`); il test
   (`evaluation.run`) solo a configurazione chiusa. Gli iperparametri si cercano solo sulla
   validazione di W1 (`scripts/run.py search`, sweep W&B bayesiano sullo spazio `models.<famiglia>.space`,
-  al più `sweeps.search.runs` punti per famiglia; ogni punto una volta con il seme fisso
+  `sweeps.search.runs` punti per famiglia, 30 per tutte: stesso budget per ogni modello; ogni punto una volta con il seme fisso
   `seeds.search`, diverso dai semi della valutazione, così il punto scelto non è adattato ai semi su
   cui poi si misura; con `--no-wandb` lo stesso algoritmo di W&B gira sulla macchina, senza registrare nulla
   online) e
   il punto con l'NDCG@10 più alto (la metrica principale, D3) va in `models.<famiglia>.params`; gli esperimenti
-  (`scripts/run.py experiments`, sweep W&B) usano quelle impostazioni su tutte le finestre.
+  (`scripts/run.py experiments`, sweep W&B) usano quelle impostazioni su tutte le finestre, ablazioni comprese.
+  Ogni famiglia cerca sia la capacità sia la regolarizzazione: LightGBM alberi, foglie, learning rate, righe minime
+  per foglia, quota di colonne per albero (`feature_fraction`), `lambda_l2` e obiettivo; i transformer, con lo stesso
+  spazio, larghezza, livelli, learning rate, dropout e weight decay. Restano fissi, uguali per i due transformer,
+  batch, teste e livelli dentro il round. `d_model` si ferma a 128 per la memoria della GPU. Se il punto migliore cade
+  sul bordo di un intervallo, si allarga quel bordo o lo si scrive come limite.
 - **Esperimenti per domanda.** `sweeps.experiments.blocks` elenca le run di ogni domanda del paper, con il nome che
   hanno in `summary.csv`; `--block` ne lancia una parte, `--model` solo quelle di alcuni modelli.
   - `rq1`, *le storie contengono segnali sul prossimo investimento?* Casuale, LightGBM senza storia, LightGBM,
