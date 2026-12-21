@@ -43,6 +43,7 @@ import numpy as np
 import polars as pl
 
 from pipeline.histories import Histories
+from pipeline.schema import all_rounds
 
 ATTRIBUTES = ("sector", "stage", "country", "size", "age")
 #: Grid step of each numeric attribute, in its units (the bin label times the step is the value).
@@ -53,8 +54,8 @@ AGE_BANDS = [0, 1, 2, 4, 7]  # upper bounds of bands "0".."4"; above -> "5"
 PRIOR_EPS = 1e-4  # every value gets eps * N pseudo-rounds in the market prior: no share is zero
 
 
-def _with_company(tables: dict[str, pl.DataFrame]) -> pl.DataFrame:
-    return tables["rounds"].join(
+def _with_company(rounds: pl.DataFrame, tables: dict[str, pl.DataFrame]) -> pl.DataFrame:
+    return rounds.join(
         tables["companies"].select("company_id", "industry_group", "country", "year_founded"),
         on="company_id",
         how="left",
@@ -63,7 +64,7 @@ def _with_company(tables: dict[str, pl.DataFrame]) -> pl.DataFrame:
 
 def reference_cuts(tables: dict[str, pl.DataFrame], year: int) -> tuple[list[str], list[float]]:
     """The countries kept and the four quintile cut points, from the rounds before 1 January ``year``."""
-    past = _with_company(tables).filter(pl.col("date") < date(year, 1, 1))
+    past = _with_company(tables["rounds"], tables).filter(pl.col("date") < date(year, 1, 1))
     top = (
         past.drop_nulls("country")
         .group_by("country")
@@ -102,8 +103,8 @@ def _startup_attributes(startups: pl.DataFrame, names: list[str]) -> pl.DataFram
 def round_attributes(
     tables: dict[str, pl.DataFrame], year: int, attributes: tuple[str, ...] = ATTRIBUTES
 ) -> pl.DataFrame:
-    """The ``attributes`` of every round, with countries and quintiles from the rounds before 1 January ``year``."""
-    r = _with_company(tables)
+    """The ``attributes`` of every round (uncompleted ones included), with countries and quintiles from the rounds before 1 January ``year``."""
+    r = _with_company(all_rounds(tables), tables)
     top, qs = reference_cuts(tables, year)
     age = pl.col("date").dt.year() - pl.col("year_founded")
     age_band = pl.lit("5")
@@ -134,17 +135,18 @@ def round_attributes(
     return out.select("round_id", "date", *attributes)
 
 
-def market_prior(attrs: pl.DataFrame, ev: pl.DataFrame, months: int) -> pl.DataFrame:
-    """(event_id, attribute, value, p): share of each value among the rounds in [cut - months, cut),
-    for every attribute of ``attrs``."""
-    rounds = attrs.sort("date")
+def market_prior(attrs: pl.DataFrame, ev: pl.DataFrame, months: int, uncompleted: pl.Series) -> pl.DataFrame:
+    """(event_id, attribute, value, p): share of each value among the completed rounds in [cut - months, cut),
+    for every attribute of ``attrs``. ``uncompleted``: the round ids of ``attrs`` that never closed, not counted
+    (their values stay in the grid: they are candidates)."""
+    rounds = attrs.filter(~pl.col("round_id").is_in(uncompleted.implode())).sort("date")
     dates = rounds["date"]
     cut = ev["cut"]
     start = ev.select(pl.col("cut").dt.offset_by(f"-{months}mo"))["cut"]
     n = (dates.search_sorted(cut, side="left") - dates.search_sorted(start, side="left")).cast(pl.Float64)
     parts = []
     for a in [c for c in attrs.columns if c not in ("round_id", "date")]:
-        values = rounds[a].unique().sort()
+        values = attrs[a].unique().sort()
         for v in values:
             d = rounds.filter(pl.col(a) == v)["date"]
             c = (d.search_sorted(cut, side="left") - d.search_sorted(start, side="left")).cast(pl.Float64)
@@ -273,7 +275,7 @@ def match_features(
     for (year,), ev_y in ev.with_columns(pl.col("cut").dt.year().alias("_y")).group_by("_y"):
         ev_y = ev_y.drop("_y")
         attrs = round_attributes(tables, int(year), names)
-        prior = market_prior(attrs, ev_y, months)
+        prior = market_prior(attrs, ev_y, months, tables["uncompleted_rounds"]["round_id"])
         keys = ["market", *histories_of]
         grids = [prior.select("event_id", "attribute", "value", pl.col("p").log().alias("market"))]
         for s, hist in histories_of.items():

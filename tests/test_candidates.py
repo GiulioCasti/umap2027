@@ -16,7 +16,7 @@ PIPELINE = apply_override(
     {
         "candidates": {
             "train_sampler": {"n_candidates": None},
-            "eval_sampler": {"n_candidates": None},
+            "uncompleted": True,
         },
         "seeds": {"candidates": 0, "models": [0], "bootstrap": 0},
     },
@@ -134,7 +134,7 @@ def with_r9(t):
 
 
 def test_the_portfolio_is_the_org_at_the_cut_not_the_org_of_the_choice():
-    """P1 chooses R4 for O2 (a mover; O1 is the org at the cut). C9 is held by O2, not O1: R9 stays a candidate,
+    """P1 chooses R4 for O2 (a new org; O1 is the org at the cut). C9 is held by O2, not O1: R9 stays a candidate,
     because which org P1 invests for is known only from the answer."""
     t = with_r9(tables_q2_2023())
     t["person_rounds"] = t["person_rounds"].with_columns(
@@ -232,19 +232,8 @@ def many(n_events=3, n_cands=8):
     return pl.DataFrame(rows, schema=["event_id", "round_id", "is_chosen"], orient="row")
 
 
-def test_sampler_size_and_chosen():
-    s = C.sample_candidates(many(), 3, seed=0)
-    assert s.group_by("event_id").agg(pl.len(), pl.col("is_chosen").sum()).select(
-        pl.col("len").eq(3).all(), pl.col("is_chosen").eq(1).all()
-    ).row(0) == (True, True)
-
-
 def test_sampler_keeps_small_events():
     assert C.sample_candidates(many(), 10, seed=0).equals(many())
-
-
-def test_sampler_null_keeps_all():
-    assert C.sample_candidates(many(), None, seed=0).equals(many())
 
 
 def test_sampler_stable_across_batches():
@@ -256,39 +245,6 @@ def test_sampler_stable_across_batches():
     )  # the seed matters
 
 
-def test_train_equals_eval_with_same_settings():
-    p = apply_override(
-        PIPELINE, {"candidates": {"train_sampler": {"n_candidates": 4}, "eval_sampler": {"n_candidates": 4}}}
-    )
-    assert C.sample_train(many(), p).equals(C.sample_eval(many(), p))
-
-
-def test_batches_apply_eval_sampler():
-    from pipeline import evaluation as V
-
-    t = tables_q2_2023()
-    p = apply_override(
-        PIPELINE,
-        {
-            "candidates": {"eval_sampler": {"n_candidates": 2}},
-            "histories": {
-                "org_includes_person": False,
-                "network": {"min_shared_rounds": 2, "window_years": 3},
-                "market_months": 12,
-                "history_years": 3,
-            },
-            "person_features": {"role_groups": {"partner": ["Partner"]}},
-        },
-    )
-    d = V.build_choice_data(E.build_events(t, p), t, p)[("W1", "test")]
-    sizes = d.candidates.group_by("event_id").len()["len"]
-    k = d.events.select("event_id", pl.col("choices").list.len().alias("k"))
-    got = d.candidates.group_by("event_id").agg(pl.len(), pl.col("is_chosen").sum()).join(k, on="event_id")
-    # every choice, lists of at most 2 (more only with more choices; 2022Q1 holds only P2's R2)
-    assert (got["len"] <= got["k"].clip(lower_bound=2)).all() and (got["is_chosen"] == got["k"]).all()
-    assert sizes.max() == got["k"].clip(lower_bound=2).max()
-
-
 def test_train_sample_is_drawn_from_all_candidates():
     from pipeline import evaluation as V
 
@@ -296,7 +252,7 @@ def test_train_sample_is_drawn_from_all_candidates():
     p = apply_override(
         PIPELINE,
         {
-            "candidates": {"eval_sampler": {"n_candidates": 2}, "train_sampler": {"n_candidates": None}},
+            "candidates": {"train_sampler": {"n_candidates": 2}},
             "histories": {
                 "org_includes_person": False,
                 "network": {"min_shared_rounds": 2, "window_years": 3},
@@ -310,8 +266,11 @@ def test_train_sample_is_drawn_from_all_candidates():
     full = pl.concat(
         [C.build_candidates(d.events.filter(pl.col("quarter") == q), t, p) for q in d.events["quarter"].unique()]
     )
+    assert d.candidates.sort("event_id", "round_id").equals(full.sort("event_id", "round_id"))  # what is scored
     trained = pl.concat([b.candidates for b in d.sampled_batches()])
-    assert trained.sort("event_id", "round_id").equals(full.sort("event_id", "round_id"))  # not capped by eval_sampler
+    assert trained.join(full, on=full.columns, how="anti").is_empty()
+    n = trained.group_by("event_id").agg(pl.len(), pl.col("is_chosen").sum())
+    assert (n["len"] <= n["is_chosen"].clip(lower_bound=2)).all() and n["is_chosen"].sum() == full["is_chosen"].sum()
 
 
 def test_scoring_view_batches_without_labels():
@@ -321,7 +280,6 @@ def test_scoring_view_batches_without_labels():
     p = apply_override(
         PIPELINE,
         {
-            "candidates": {"eval_sampler": {"n_candidates": 2}},
             "histories": {
                 "org_includes_person": False,
                 "network": {"min_shared_rounds": 2, "window_years": 3},
@@ -333,3 +291,66 @@ def test_scoring_view_batches_without_labels():
     )
     view = V.build_choice_data(E.build_events(t, p), t, p)[("W1", "test")].for_scoring()
     assert sum(b.candidates.height for b in view.batches()) == view.candidates.height
+
+
+def with_uncompleted(t):
+    """Uncompleted rounds in 2023Q2: U1 (C6), U2 (C1, in P1's portfolio), U3 (C7, P1 in talks)."""
+    new = [("U1", "C6"), ("U2", "C1"), ("U3", "C7")]
+    r6 = t["rounds"].filter(pl.col("round_id") == "R6")
+    t["uncompleted_rounds"] = pl.concat(
+        [
+            r6.with_columns(pl.lit(r).alias("round_id"), pl.lit(c).alias("company_id"), pl.lit(3.0).alias("amount"))
+            for r, c in new
+        ]
+    )
+    c3 = t["companies"].filter(pl.col("company_id") == "C3")
+    t["companies"] = pl.concat([t["companies"], *[c3.with_columns(company_id=pl.lit(c)) for c in ("C6", "C7")]])
+    t["uncompleted_people"] = pl.DataFrame({"person_id": ["P1"], "round_id": ["U3"]})
+    # the fixture's R5 is a round of C1 in the quarter: move it so that U2 is the only one of C1 there
+    t["rounds"] = t["rounds"].filter(pl.col("round_id") != "R5")
+    schema.validate(t)
+    return t
+
+
+def test_uncompleted_rounds_are_negatives_only():
+    t = with_uncompleted(tables_q2_2023())
+    # U1 in; U2 out (portfolio); U3 out (P1 was in talks for it)
+    assert cands(t, PIPELINE, "R4") == {"R4": True, "R8": True, "R6": False, "R7": False, "U1": False}
+    off = apply_override(PIPELINE, {"candidates": {"uncompleted": False}})
+    assert set(cands(t, off, "R4")) == {"R4", "R8", "R6", "R7"}
+    # training draws from the same candidates
+    full = C.build_candidates(event_with(t, PIPELINE, "R4"), t, PIPELINE)
+    assert "U1" in C.sample_train(full, PIPELINE)["round_id"].to_list()
+    # the choices do not change
+    without = {
+        **t,
+        "uncompleted_rounds": t["uncompleted_rounds"].clear(),
+        "uncompleted_people": t["uncompleted_people"].clear(),
+    }
+    assert E.build_events(t, PIPELINE).equals(E.build_events(without, PIPELINE))
+
+
+def test_uncompleted_rounds_never_enter_what_describes_the_past():
+    """Histories, market shares and reference cuts are the same with and without them; the candidates that are in both
+    keep every feature."""
+    from pipeline import evaluation as V
+    from pipeline.features.match import match_features, reference_cuts
+    from synthetic import RANDOM_PIPELINE, make_random_tables
+
+    t = make_random_tables()
+    bare = {
+        **t,
+        "uncompleted_rounds": t["uncompleted_rounds"].clear(),
+        "uncompleted_people": t["uncompleted_people"].clear(),
+    }
+    p = RANDOM_PIPELINE
+    ev = E.build_events(t, p)
+    a, b = (V.build_choice_data(ev, x, p)[("W1", "test")] for x in (t, bare))
+    ids = a.events["event_id"]
+    for source in ("person", "org", "network", "market"):
+        assert a.histories.frame(source, ids).equals(b.histories.frame(source, ids))
+    assert reference_cuts(t, 2022) == reference_cuts(bare, 2022)
+    open_ids = t["uncompleted_rounds"]["round_id"]
+    assert a.candidates["round_id"].is_in(open_ids.implode()).any()
+    fa, fb = (match_features(x.candidates, x.events, x.tables, p, x.histories) for x in (a, b))
+    assert fa.filter(~pl.col("round_id").is_in(open_ids.implode())).equals(fb)

@@ -55,9 +55,8 @@ the weights are the answer. The number of joint epochs is chosen by NDCG@10 on t
 quarters of the training events (trained on the others), then the model is trained again on all of them
 (warm-up included): the validation set is never seen. Runs on the GPU when there is one.
 
-:meth:`source_weights` gives ``w_s(x)``, :meth:`responsibilities` the posterior shares (reads the answer:
-analysis only), :meth:`expert_scores` one expert's ``log P_s``, :meth:`placebo` each expert with true and
-shuffled histories.
+:meth:`source_weights` gives ``w_s(x)``, :meth:`alone` the AUC of g and of each expert alone, :meth:`placebo`
+each expert with true and shuffled histories (both read the answer: analysis only).
 """
 
 from __future__ import annotations
@@ -400,12 +399,6 @@ class AttentionMoE:
         t = self._arrays(data, with_label=False)
         return self._per_candidate(data, self._apply(t, lambda net, b: net(b)), t)
 
-    def expert_scores(self, data: ChoiceData, source: str) -> pl.DataFrame:
-        """``score`` = log P_s(c) of expert ``source`` alone (g included)."""
-        t = self._arrays(data, with_label=False)
-        j = self.experts.index(source)
-        return self._per_candidate(data, self._apply(t, lambda net, b: net.experts(b)[..., j]), t)
-
     # ------------------------------------------------------------------ reading the gate
 
     def _frame(self, data: ChoiceData, values: np.ndarray, ids: pl.Series, prefix: str) -> pl.DataFrame:
@@ -430,36 +423,6 @@ class AttentionMoE:
         with torch.no_grad():
             w = self.net.log_weights(b).exp().cpu().numpy()
         return self._frame(data, w, ids, "w")
-
-    def responsibilities(self, data: ChoiceData) -> pl.DataFrame:
-        """``event_id``, ``person_id``, ``round_id``, ``r_person``, ``r_org``, ``r_network``: each source's posterior
-        share in explaining each chosen round (the event's other chosen rounds left out). Reads the answer: for the
-        analysis only."""
-        parts = []
-        for b in data.batches():
-            t = self._arrays(b, with_label=True)
-            E, P = chosen_pairs(t)
-            if not len(E):
-                continue
-            logp = self._apply(t, lambda net, x: net.experts(x), E, P)[np.arange(len(P)), P]
-            joint = self._apply(t, lambda net, x: net.log_weights(x), E) + logp
-            r = np.exp(joint - np.logaddexp.reduce(joint, axis=1, keepdims=True))
-            rows = pl.DataFrame({"e": E, "pos": P}).join(
-                t["rows"].join(b.candidates.select(pl.col("round_id")).with_row_index("row"), on="row"),
-                on=["e", "pos"],
-                how="left",
-                maintain_order="left",
-            )
-            cols = {
-                f"r_{s}": r[:, self.experts.index(s)] if s in self.experts else np.zeros(len(E), r.dtype)
-                for s in TOKEN_SOURCES
-            }
-            parts.append(
-                pl.DataFrame({"event_id": t["event_id"][E], "round_id": rows["round_id"], **cols})
-                .join(b.events.select("event_id", "person_id"), on="event_id", how="left", maintain_order="left")
-                .select("event_id", "person_id", "round_id", *cols)
-            )
-        return pl.concat(parts).sort("event_id", "round_id")
 
     def placebo(self, data: ChoiceData, source: str) -> dict[str, float]:
         """AUC of expert ``source`` alone (the share of the other candidates scored below each chosen round, the

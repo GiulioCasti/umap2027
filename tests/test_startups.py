@@ -6,7 +6,6 @@ import polars as pl
 from polars.testing import assert_frame_equal
 
 from pipeline.adapters.pitchbook import startups as St
-from pipeline.adapters.pitchbook.people import ROLE_GROUPS
 
 ROUNDS = pl.DataFrame(
     {
@@ -43,28 +42,16 @@ def board(future: bool) -> pl.DataFrame:
     return pl.DataFrame(rows, schema=["CompanyID", "PersonID", "FullTitle", "StartDate", "EndDate"], orient="row")
 
 
-def experience(future: bool) -> pl.DataFrame:
-    rows = [("P1", 2015, 1, 0, 0), ("P1", 2019, 2, 1, 0), ("P2", 2010, 3, 0, 1), ("P5", 2012, 1, 0, 0)]
-    if future:
-        rows += [("P1", 2022, 5, 2, 1), ("P2", 2023, 9, 0, 1), ("P3", 2020, 4, 0, 0)]
-    return pl.DataFrame(rows, schema=["PersonID", "year", *ROLE_GROUPS], orient="row")
-
-
-GENDER = pl.DataFrame({"person_id": ["P1", "P2", "P3"], "gender": ["Male", "Female", "Female"]})
-
-
 def build(future: bool) -> pl.DataFrame:
     spells = St.team_spells(board(future), COMPANIES, "founde|founding", "founders?'?s?'? associate")
-    team = St.experience_index(St.present(ROUNDS, spells), spells, experience(future), 2023)
-    return St.combine(ROUNDS, St.funding_path(ROUNDS, deals(future), NON_VC), team, GENDER).sort("round_id")
+    path = St.funding_path(ROUNDS, deals(future), NON_VC)
+    return St.combine(ROUNDS, path, St.present(ROUNDS, spells)).sort("round_id")
 
 
 def test_values():
     s = build(future=False)
     assert s["path"].to_list() == ["non_vc", "other", "first"]  # the failed grant does not count
     assert s["team_size"].to_list() == [2, None, None]  # P1 (founder) and P2 in 2021
-    assert s["team_women"].to_list() == [True, None, None]
-    assert s["team_experience"][0] is not None
 
 
 def test_nothing_from_the_round_year_or_later():

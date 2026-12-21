@@ -2,6 +2,7 @@ import math
 
 import polars as pl
 import pytest
+from scipy.stats import ttest_1samp
 
 from pipeline import evaluation as V
 from pipeline import events as E
@@ -119,16 +120,24 @@ def test_metrics_and_compare():
         V.compare(pos, pos.head(2), PIPELINE)
 
 
-def test_wilcoxon_by_person():
-    # three people, each better in a: the per-person means are all positive; equal runs give no difference
-    persons = pl.Series(["p", "p", "q", "r", "s", "t", "u"])
-    better = pl.Series([0.1, 0.3, 0.25, 0.4, 0.5, 0.6, 0.7])  # per person 0.2, 0.25, ...: no ties
-    assert V.wilcoxon_by_person(persons, better) == pytest.approx(2 / 2**6)  # exact: all 6 ranks positive
-    assert V.wilcoxon_by_person(persons, better * 0) == 1.0
-    pos = one_chosen(list("abcdefg"), list("ppqrstu"), [1.0] * 7)
-    worse = pos.with_columns(pl.lit(30.0).alias("neg_above"))
-    d = V.compare(pos, worse, PIPELINE).filter(pl.col("metric") == "NDCG@10")
-    assert 0 < d["p_wilcoxon"].item() < 0.05  # every person better by 1: tied ranks, the normal approximation
+def test_paired_t_test():
+    d = pl.Series([0.1, 0.3, -0.2, 0.4, 0.5, 0.0])
+    alone = pl.Series(list("abcdef"))  # one event per person: the ordinary paired t-test
+    assert V.paired_t_test(alone, d) == pytest.approx(ttest_1samp(d.to_numpy(), 0).pvalue)
+    # every event three times under the same person: no new evidence, the same p-value up to the order of the rows
+    assert V.paired_t_test(pl.concat([alone] * 3), pl.concat([d] * 3)) == pytest.approx(V.paired_t_test(alone, d))
+    assert V.paired_t_test(alone, d * 0) == 1.0
+    assert V.paired_t_test(pl.Series(["a", "a"]), pl.Series([0.1, 0.2])) == 1.0  # one person: nothing to test
+    pos = one_chosen(list("abcdefg"), list("ppqrstu"), [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0])
+    c = V.compare(pos, pos.with_columns(pl.lit(30.0).alias("neg_above")), PIPELINE)
+    assert 0 <= c.filter(pl.col("metric") == "NDCG@10")["p_value"].item() < 0.001
+
+
+def test_holm():
+    d = pl.DataFrame({"f": ["x"] * 4 + ["y"], "p_value": [0.03, 0.01, 0.04, 0.01, 0.04]})
+    # x: 0.01 × 4 (twice, the tie), then 0.03 × 2 = 0.06, and 0.04 × 1 not below it; y: alone, unchanged
+    assert V.holm(d, ["f"])["p_holm"].to_list() == pytest.approx([0.06, 0.04, 0.06, 0.04, 0.04])
+    assert V.holm(d.with_columns(pl.lit(0.9).alias("p_value")), ["f"])["p_holm"].to_list() == [1.0] * 4 + [0.9]
 
 
 def test_metrics_and_compare_average_the_seeds():

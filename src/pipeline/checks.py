@@ -6,6 +6,7 @@ ValueError; a **report** check is only reported.
 - histories: no round of person, org or network dated at or after the cut (the
   market is built on ``[cut - months, cut)`` and its bounds are checked);
 - a chosen round never in a history of its event;
+- an uncompleted round (only a candidate) never chosen and never in a history;
 - events: ``cut <= t`` for every chosen round, and no candidate dated before the cut (it would be in
   the histories, while a chosen round never is);
 - person features: no information at or after the cut (:func:`check_person_features`);
@@ -28,6 +29,7 @@ from pipeline.events import chosen
 from pipeline.features.match import check_reference
 from pipeline.models.base import LABEL_COLUMNS, ChoiceData
 from pipeline.person_features import build_person_features
+from pipeline.schema import all_rounds
 
 #: Column names that are outcomes or 2024-25 snapshots: never visible to a model.
 OUTCOME_PATTERN = re.compile(
@@ -41,6 +43,11 @@ OUTCOME_PATTERN = re.compile(
 def history_checks(data: ChoiceData) -> dict[str, int]:
     """Histories: no round at or after the cut, never a chosen round; the market window ends at the cut."""
     out = {"history rounds at or after the cut": 0, "chosen round in a history": 0}
+    open_ids = data.tables["uncompleted_rounds"]["round_id"].implode()
+    out["uncompleted round chosen or in a history"] = (
+        chosen(data.events).filter(pl.col("round_id").is_in(open_ids)).height
+        + data.histories.rounds.filter(pl.col("round_id").is_in(open_ids)).height  # the market
+    )
     ev = data.events.select("event_id", "cut")
     picks = chosen(data.events).select("event_id", "round_id")
     for source in ("person", "org", "network"):
@@ -49,6 +56,7 @@ def history_checks(data: ChoiceData) -> dict[str, int]:
                 f.join(ev, on="event_id").filter(pl.col("date") >= pl.col("cut")).height
             )
             out["chosen round in a history"] += f.join(picks, on=["event_id", "round_id"]).height
+            out["uncompleted round chosen or in a history"] += f.filter(pl.col("round_id").is_in(open_ids)).height
     months = data.pipeline["histories"]["market_months"]
     start = data.events.select(pl.col("cut").dt.offset_by(f"-{months}mo"))["cut"]
     out["market window not ending at the cut"] = int((start >= data.events["cut"]).sum())
@@ -91,7 +99,7 @@ def cut_checks(data: ChoiceData) -> dict[str, int]:
     # the candidates of an event are the pool rounds of its quarter: none may be dated before the cut
     first = (
         C.candidate_pool(data.tables, data.pipeline)
-        .join(data.tables["rounds"].select("round_id", "date"), on="round_id")
+        .join(all_rounds(data.tables).select("round_id", "date"), on="round_id")
         .group_by("quarter")
         .agg(pl.col("date").min().alias("_first"))
     )
@@ -117,7 +125,7 @@ def portfolio_checks(data: ChoiceData) -> dict[str, int]:
     held = held.join(data.events.select("event_id"), on="event_id")
     n_chosen = chosen(data.events).select("event_id", "company_id").join(held, on=["event_id", "company_id"]).height
     n_cand = n_total = 0
-    company = data.tables["rounds"].select("round_id", "company_id")
+    company = all_rounds(data.tables).select("round_id", "company_id")
     for b in data.batches():
         others = b.candidates.filter(~pl.col("is_chosen"))
         n_total += others.height
@@ -132,6 +140,7 @@ def portfolio_checks(data: ChoiceData) -> dict[str, int]:
 ERROR_CHECKS = (
     "history rounds at or after the cut",
     "chosen round in a history",
+    "uncompleted round chosen or in a history",
     "market window not ending at the cut",
     "cut after t",
     "cut years with leaking match cuts",

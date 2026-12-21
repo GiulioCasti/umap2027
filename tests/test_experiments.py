@@ -70,7 +70,6 @@ def test_local_search(d, tmp_path):
     X.local_search(p, "LightGBM", "main", d, tmp_path)
     s = pl.read_csv(tmp_path / "search" / "summary.csv")
     assert s.height == 3 and s["seed"].to_list() == [7] * 3  # sweeps.search.runs points, seed seeds.search only
-    assert s["evaluation"].to_list() == ["9 candidates"] * 3  # scored like every run (eval_sampler)
     space = p["models"]["LightGBM"]["space"]
     settings = [json.loads(x) for x in s["settings"]]
     assert all(set(p) == set(space) and p["n_estimators"] in (5, 10) for p in settings)
@@ -91,7 +90,7 @@ def test_every_model_runs_once_per_seed():
 
 
 def _write_one(path, seed):
-    X._write_summary([{"window": "W1", "model": "m", "seed": seed, "evaluation": "all", "NDCG@10 mean": 0.1}], path)
+    X._write_summary([{"window": "W1", "model": "m", "seed": seed, "NDCG@10 mean": 0.1}], path)
 
 
 def test_agents_writing_the_summary_together_lose_no_row(tmp_path):
@@ -146,9 +145,8 @@ def test_best_averages_the_seeds(tmp_path):
 
 def test_execute_test_stage(d, tmp_path):
     extras = []
-    rows = X.execute(X.experiment_runs(RANDOM_PIPELINE, "test")[0], d, RANDOM_PIPELINE, tmp_path,
+    X.execute(X.experiment_runs(RANDOM_PIPELINE, "test")[0], d, RANDOM_PIPELINE, tmp_path,
                      log=lambda pos, m, data, extra: extras.append(extra))  # fmt: skip
-    assert [r["evaluation"] for r in rows] == ["9 candidates"]  # candidates.eval_sampler of the tests
     assert "seconds" in extras[0] and (tmp_path / "test" / "W1" / "random_seed=0").exists()
 
 

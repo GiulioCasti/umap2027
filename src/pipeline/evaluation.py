@@ -11,7 +11,8 @@ then resamples people as with one seed.
 - :func:`metrics`: the :data:`METRICS` as means over events, with the standard error of a bootstrap
   clustered by person (people are resampled, not events).
 - :func:`compare`: paired differences between two runs on the same events, 95% CI, and the p-value of a
-  Wilcoxon signed-rank test on the differences averaged per person (people are independent, events are not).
+  paired t-test with errors clustered by person (:func:`paired_t_test`); :func:`holm` corrects the p-values of
+  a family of comparisons.
 - :func:`groups`, :func:`metrics_by_group`, :func:`compare_by_group`: the same, within groups (of the
   event: investor type and history band at the cut; of the chosen round: angel or not, stage, lead,
   syndicate). A group of chosen rounds keeps only those rounds: the others of the event are neither
@@ -30,7 +31,7 @@ from typing import Any
 import numpy as np
 import polars as pl
 import yaml
-from scipy.stats import wilcoxon
+from scipy.stats import t as student_t
 
 from pipeline.config import PROJECT_ROOT
 from pipeline.events import SPLITS, chosen, history_band, with_investor_type
@@ -224,7 +225,7 @@ def metrics(pos: pl.DataFrame, pipeline: dict[str, Any]) -> pl.DataFrame:
 
 def compare(pos_a: pl.DataFrame, pos_b: pl.DataFrame, pipeline: dict[str, Any]) -> pl.DataFrame:
     """Paired differences a − b on the same events and chosen rounds: ``metric``, ``diff``, ``ci_low``, ``ci_high``
-    (the cluster bootstrap) and ``p_wilcoxon`` (:func:`wilcoxon_by_person`). With a ``seed`` column, each model is
+    (the cluster bootstrap) and ``p_value`` (:func:`paired_t_test`). With a ``seed`` column, each model is
     first averaged over its own seeds per event (:func:`per_event`).
 
     :raises ValueError: If the two runs are not on the same chosen rounds.
@@ -238,17 +239,31 @@ def compare(pos_a: pl.DataFrame, pos_b: pl.DataFrame, pipeline: dict[str, Any]) 
     for name in METRICS:
         mean, reps = _bootstrap(a["person_id"], a[name] - b[name], opts["bootstrap"], pipeline["seeds"]["bootstrap"])
         lo, hi = np.percentile(reps, [2.5, 97.5])
-        rows.append((name, mean, float(lo), float(hi), wilcoxon_by_person(a["person_id"], a[name] - b[name])))
-    return pl.DataFrame(rows, schema=["metric", "diff", "ci_low", "ci_high", "p_wilcoxon"], orient="row")
+        rows.append((name, mean, float(lo), float(hi), paired_t_test(a["person_id"], a[name] - b[name])))
+    return pl.DataFrame(rows, schema=["metric", "diff", "ci_low", "ci_high", "p_value"], orient="row")
 
 
-def wilcoxon_by_person(persons: pl.Series, diff: pl.Series) -> float:
-    """Two-sided p-value of the Wilcoxon signed-rank test on ``diff`` (one value per event) averaged per person:
-    the events of a person are not independent, people are. People with a zero mean difference are dropped (the
-    test's usual rule); 1.0 when nobody is left."""
-    x = pl.DataFrame({"p": persons, "d": diff}).group_by("p").agg(pl.col("d").mean())["d"].to_numpy()
-    x = x[x != 0]
-    return float(wilcoxon(x).pvalue) if len(x) else 1.0
+def paired_t_test(persons: pl.Series, diff: pl.Series) -> float:
+    """Two-sided p-value of the paired t-test that the mean over events of ``diff`` (one value per event) is zero,
+    with standard errors clustered by person: the events of a person are not independent, people are. It tests the
+    mean that :func:`compare` reports, with the same clusters as its interval; with one event per person it is the
+    ordinary paired t-test. 1.0 when every difference is zero or there is only one person."""
+    mean = diff.mean()
+    # per person, the sum of its events' deviations from the mean
+    dev = pl.DataFrame({"p": persons, "d": diff - mean}).group_by("p").agg(pl.col("d").sum())["d"].to_numpy()
+    n = len(dev)
+    if n < 2 or (diff == 0).all():
+        return 1.0
+    se = math.sqrt((dev**2).sum() * n / (n - 1)) / len(diff)
+    return float(2 * student_t.sf(abs(mean) / se, n - 1)) if se else 0.0
+
+
+def holm(d: pl.DataFrame, by: list[str]) -> pl.DataFrame:
+    """``d`` with ``p_holm``: its ``p_value`` with the Holm correction over the rows with the same ``by`` (a family
+    of comparisons): below 0.05, the chance of even one false difference in the family stays under 5%."""
+    # the smallest p times the size of the family, the next times one less, ..., never below the one before
+    step = (pl.len() + 1 - pl.col("p_value").rank("min")) * pl.col("p_value")
+    return d.with_columns(step.cum_max().clip(upper_bound=1.0).over(by, order_by="p_value").alias("p_holm"))
 
 
 #: Bands of the number of investors in the chosen round (``groups``).
@@ -354,7 +369,7 @@ def compare_by_group(
     pos_a: pl.DataFrame, pos_b: pl.DataFrame, event_groups: pl.DataFrame, by: str, pipeline: dict[str, Any]
 ) -> pl.DataFrame:
     """:func:`compare` (a − b) within each value of ``by``: ``by``, ``events``, ``metric``, ``diff``,
-    ``ci_low``, ``ci_high``."""
+    ``ci_low``, ``ci_high``, ``p_value``."""
     parts = []
     for value, a in _by_group(pos_a, event_groups, by):
         b = pos_b.join(a, on=["event_id", "round_id"], how="semi")

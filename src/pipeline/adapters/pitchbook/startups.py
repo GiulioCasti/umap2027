@@ -13,14 +13,7 @@ the date of any history round:
   the start), anyone else without one is left out; a start before the founding year moves
   to it. It ends at the latest declared end date, or never if an appointment has none.
   ``IsCurrent`` (the status at extraction time) is never read;
-- ``team_size``: people present in Y-1 (null = no one known: the team is unknown, not empty);
-- ``team_women``: whether a woman is among them (null when the team is unknown or no
-  gender is known). Gender is a fixed attribute of the person;
-- ``team_experience``: mean over the team of the experience index of the survival study
-  (:mod:`pipeline.adapters.pitchbook.team`): the person's roles started by Y-1, counted
-  only with a declared date (``year_rule="strict"``: a role dated by its entity's founding
-  year would count before it began), log(1 + count) of each role group standardised with
-  the people present in the teams of that year or earlier (expanding window), then averaged.
+- ``team_size``: people present in Y-1 (null = no one known: the team is unknown, not empty).
 """
 
 from __future__ import annotations
@@ -29,9 +22,6 @@ from typing import Any
 
 import polars as pl
 
-from pipeline.adapters.pitchbook import people as _people
-from pipeline.adapters.pitchbook import team as _team
-from pipeline.adapters.pitchbook.people import ROLE_GROUPS
 from pipeline.common.expressions import MISSING_TOKENS, nullify, parse_date
 from pipeline.common.io import read_raw
 from pipeline.config import PanelConfig
@@ -79,20 +69,6 @@ def read_board(cfg: PanelConfig, companies: pl.DataFrame) -> pl.DataFrame:
     ).filter(pl.col("CompanyID").is_in(companies["company_id"].implode()))
 
 
-def team_people(spells: pl.DataFrame) -> pl.DataFrame:
-    """``PersonID`` of every person with a spell (the frame the people readers take)."""
-    return spells.select(pl.col("person_id").alias("PersonID")).unique()
-
-
-def read_gender(cfg: PanelConfig, people: pl.DataFrame) -> pl.DataFrame:
-    """``person_id``, ``gender`` (``Person.Gender``) of ``people`` (``PersonID``)."""
-    return (
-        nullify(read_raw(cfg, "Person", ["PersonID", "Gender"]), MISSING_TOKENS)
-        .join(people, on="PersonID", how="semi")
-        .select(pl.col("PersonID").alias("person_id"), pl.col("Gender").alias("gender"))
-    )
-
-
 def team_spells(board: pl.DataFrame, companies: pl.DataFrame, founder: str, assistant: str) -> pl.DataFrame:
     """One spell per (company, person) of the board table (``CompanyID``, ``PersonID``, ``FullTitle``,
     ``StartDate``, ``EndDate`` as text): ``company_id``, ``person_id``, ``start``, ``end`` (years; end null = open)."""
@@ -134,81 +110,19 @@ def present(rounds: pl.DataFrame, spells: pl.DataFrame) -> pl.DataFrame:
     )
 
 
-def experience_index(
-    rows: pl.DataFrame, spells: pl.DataFrame, experience: pl.DataFrame, last_year: int
-) -> pl.DataFrame:
-    """``rows`` (``person_id``, ``as_of``) with ``experience``: the index at ``as_of``.
-
-    ``experience`` = :func:`people.experience_events` (cumulative role counts per person and year;
-    a person with no dated role by a year counts 0). The scale of year y is the people present in
-    any team in y or earlier (:func:`team.experience_parameters` with ``timed=True``)."""
-    exp = experience.rename({"PersonID": "person_id", "year": "_exp_year"}).sort("_exp_year")
-
-    def counts(df: pl.DataFrame) -> pl.DataFrame:
-        return (
-            df.sort("_year")
-            .join_asof(
-                exp, left_on="_year", right_on="_exp_year", by="person_id", strategy="backward", check_sortedness=False
-            )
-            .with_columns(pl.col(ROLE_GROUPS).fill_null(0))
-        )
-
-    population = (
-        spells.select(
-            "person_id",
-            pl.int_ranges("start", pl.min_horizontal(pl.col("end").fill_null(last_year), pl.lit(last_year)) + 1).alias(
-                "_year"
-            ),
-        )
-        .explode("_year")
-        .drop_nulls("_year")
-        .unique()
-    )
-    params = _team.experience_parameters(counts(population).rename({"person_id": "PersonID"}), timed=True)
-    with_counts = counts(rows.with_columns(pl.col("as_of").alias("_year"))).join(
-        params.drop("_n"), on="_year", how="left"
-    )
-    index = pl.mean_horizontal([((pl.col(g) + 1).log() - pl.col(f"{g}_mean")) / pl.col(f"{g}_sd") for g in ROLE_GROUPS])
-    # a year whose whole population has the same count has sd 0: the index is unknown there (0/0), not NaN
-    return with_counts.with_columns(index.fill_nan(None).alias("experience")).select(*rows.columns, "experience")
-
-
-def combine(rounds: pl.DataFrame, path: pl.DataFrame, team: pl.DataFrame, gender: pl.DataFrame) -> pl.DataFrame:
-    """One row per round: ``path`` and the team aggregates (``team`` = :func:`present` with ``experience``)."""
-    agg = (
-        team.join(gender, on="person_id", how="left")
-        .group_by("round_id")
-        .agg(
-            pl.len().cast(pl.Int64).alias("team_size"),
-            pl.when(pl.col("gender").is_in(["Male", "Female"]).any())
-            .then((pl.col("gender") == "Female").any())
-            .alias("team_women"),
-            pl.col("experience")
-            .sort()
-            .mean()
-            .cast(pl.Float64)
-            .alias("team_experience"),  # sorted: the same sum in every run
-        )
-    )
-    return (
-        rounds.select("round_id")
-        .join(path, on="round_id", how="left")
-        .join(agg, on="round_id", how="left")
-        .select("round_id", "path", "team_size", "team_experience", "team_women")
-    )
+def combine(rounds: pl.DataFrame, path: pl.DataFrame, team: pl.DataFrame) -> pl.DataFrame:
+    """One row per round: ``path`` and ``team_size``, the people of ``team`` (:func:`present`)."""
+    size = team.group_by("round_id").agg(pl.len().cast(pl.Int64).alias("team_size"))
+    return rounds.select("round_id").join(path, on="round_id", how="left").join(size, on="round_id", how="left")
 
 
 def build_startups(
     cfg: PanelConfig, rounds: pl.DataFrame, companies: pl.DataFrame, deals: pl.DataFrame, options: dict[str, Any]
 ) -> pl.DataFrame:
     """The ``startups`` table: :func:`funding_path`, :func:`read_board` -> :func:`team_spells` -> :func:`present`,
-    :func:`experience_index`, :func:`read_gender`, :func:`combine`."""
+    :func:`combine`."""
     opts = options["startups"]
     spells = team_spells(
         read_board(cfg, companies), companies, opts["founder_pattern"], opts["founder_assistant_pattern"]
     )
-    experience = _people.experience_events(cfg, team_people(spells), year_rule="strict")
-    team = experience_index(present(rounds, spells), spells, experience, int(rounds["date"].dt.year().max()))
-    return combine(
-        rounds, funding_path(rounds, deals, opts["non_vc_types"]), team, read_gender(cfg, team_people(spells))
-    )
+    return combine(rounds, funding_path(rounds, deals, opts["non_vc_types"]), present(rounds, spells))

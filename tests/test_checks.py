@@ -61,3 +61,12 @@ def test_scoring_view_hides_the_answer():
     assert "is_chosen" not in b.candidates.columns and "choices" not in b.events.columns
     # nothing of the chosen rounds: not their dates (they give the round away), nor the entity, org or capacity
     assert not {"round_id", "t", "entity_id", "org_id", "is_angel"} & set(b.events.columns)
+
+
+def test_uncompleted_round_in_a_history_stops_the_run():
+    test = data()[("W1", "test")]
+    past = test.histories.rounds["round_id"][0]
+    row = test.tables["rounds"].filter(pl.col("round_id") == past)
+    test.tables = {**test.tables, "uncompleted_rounds": row}  # a round of the market declared uncompleted
+    with pytest.raises(ValueError, match="uncompleted round chosen or in a history"):
+        K.run_checks([test], portfolio=False)

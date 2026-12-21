@@ -23,18 +23,16 @@ USED: dict[str, dict[str, str]] = {
         "DealNo": "order of the company's rounds (date repair)",
         "DealDate": "date of the round",
         "DealType": "VC round filter and stage",
-        "DealStatus": "only Completed rounds",
+        "DealStatus": "Completed rounds; uncompleted ones (failed, postponed, in progress) only as candidates",
         "DealSize": "amount (null if undeclared)",
     },
     "Company": {
         "CompanyID": "company id",
-        "YearFounded": "founding year (age; date repair step 3)",
+        "YearFounded": "founding year (age)",
         "PrimaryIndustrySector": "sector",
         "PrimaryIndustryGroup": "industry group (41 groups)",
         "PrimaryIndustryCode": "industry code",
         "HQCountry": "country",
-        "OwnershipStatus": "read by repair steps 1-2 only, which are off: never used",
-        "OwnershipStatusDate": "read by repair steps 1-2 only, which are off: never used",
     },
     "CompanyVerticalRelation": {"CompanyID": "company id", "Vertical": "verticals of the company"},
     "PersonAffiliatedDealRelation": {
@@ -46,16 +44,13 @@ USED: dict[str, dict[str, str]] = {
     "Investor": {
         "InvestorID": "investor id",
         "PrimaryInvestorType": "angel test, org type and category",
-        "YearFounded": "founding year of the org (also lenient role-year cascade)",
-        "TotalInvestments": "read by investor_participations; with timed=True replaced by the count rebuilt year by year",
-        "MedianRoundAmount": "read by investor_participations; with timed=True replaced by the median rebuilt year by year",
+        "YearFounded": "founding year of the org",
     },
     "DealInvestorRelation": {
         "DealID": "round",
         "InvestorID": "investor in the round",
         "IsLeadInvestor": "lead investor of the round",
         "InvestorFundID": "fund used (org_rounds.fund_ids)",
-        "InvestorStatus": "read by investor_participations, never used (follow-on is rebuilt from the dates)",
     },
     "PersonPositionRelation": {
         "PersonID": "person",
@@ -73,7 +68,6 @@ USED: dict[str, dict[str, str]] = {
         "StartDate": "start of the spell in the team",
         "EndDate": "end of the spell (declared fact: used only if before the year of reference)",
     },
-    "Person": {"PersonID": "person id", "Gender": "team_women (a fixed attribute of the person)"},
 }
 
 # (group, regex matched on the whole column name, reason)
@@ -144,7 +138,7 @@ DISCARDED: dict[str, list[tuple[str, str, str]]] = {
         ),
         (
             "status today (outcomes)",
-            r"BusinessStatus|BusinessStatusDate|CompanyFinancingStatus|CompanyFinancingStatusDate|FinancingStatusNote|TotalRaised|ActiveInvestors|FormerInvestors|Employees",
+            r"BusinessStatus|BusinessStatusDate|OwnershipStatus|OwnershipStatusDate|CompanyFinancingStatus|CompanyFinancingStatusDate|FinancingStatusNote|TotalRaised|ActiveInvestors|FormerInvestors|Employees",
             "2024-25 snapshot of the company; BusinessStatus was the survival target: outcome fields must not reach a model",
         ),
         (
@@ -193,12 +187,13 @@ DISCARDED: dict[str, list[tuple[str, str, str]]] = {
         (
             "activity and size as of today",
             r"AUM|DryPowder|Median.*|MostLikelyFundraisIng|MinFundSize|MaxFundSize|Total.*|LastInvestment.*|LastFinancingDebt.*|LastClosedFund.*",
-            "snapshot measures: the size of an investor is rebuilt year by year from the dated rounds (investor_participations, timed)",
+            "snapshot measures: the size of an investor is rebuilt year by year from the dated rounds (build_org_years)",
         ),
         TECHNICAL,
     ],
     "DealInvestorRelation": [
         ("names", r"InvestorName|InvestorFundName|InvestorWebsite", NAMES),
+        ("new or follow-on", r"InvestorStatus", "rebuilt from the dates"),
         ("investor's amount", r"InvestorInvestmentAmount", "almost always missing; the round's DealSize is used"),
         (
             "lead partner",
@@ -226,29 +221,6 @@ DISCARDED: dict[str, list[tuple[str, str, str]]] = {
             "management and board count alike as the team; whom a board member represents is not used",
         ),
         ("current or not", r"IsCurrent", "a 2024-25 snapshot: never used"),
-        TECHNICAL,
-    ],
-    "Person": [
-        (
-            "names, contacts, address",
-            r"FullName|LastName|FirstName|MiddleName|Prefix|Location|AddressLine.|City|State_Province|PostCode|Country|GlobalRegion|GlobalSubRegion",
-            f"{NAMES}, or contact details",
-        ),
-        (
-            "primary company and position today",
-            r"PrimaryCompany.*|PrimaryPosition.*",
-            "the person's main role as of the extraction: a snapshot (roles come dated from PersonPositionRelation)",
-        ),
-        (
-            "biography and education",
-            r"Biography|University_Institution",
-            "free text and education without dates: snapshots",
-        ),
-        (
-            "role counters",
-            r"CurrentPositionsCount|FormerPositionsCount|CurrentBoardSeatsCount|FormerBoardSeatsCount|CurrentAdvisoryRolesCount|FormerAdvisoryRolesCount|AffiliatedDealsCount|NumberOfAffiliatedFunds|RolesCount",
-            "totals as of the extraction; the experience is rebuilt year by year from the dated roles (people.experience_events)",
-        ),
         TECHNICAL,
     ],
     "Fund": [

@@ -17,6 +17,10 @@ pitchbook:
     "Seed Round": Seed
     "Early Stage VC": Early
     "Later Stage VC": Later
+  # Rounds that never closed, kept only as candidates (table uncompleted_rounds): their date is when they were in
+  # talks or announced. Not Upcoming (a future, planned date) nor rumours. Only with a declared date (not
+  # 1 January) and an amount, and no completed round of the company in the same quarter.
+  uncompleted_statuses: ["Failed/Cancelled", "Announced/In Progress", "Postponed"]
   # Angel round = the represented entity has one of these PrimaryInvestorType values (row by row),
   # or is a group of angels with angel_group: network. See the reminder in notebook 01_dati 1.5.
   angel_types: ["Angel (individual)"]
@@ -37,21 +41,10 @@ pitchbook:
     founder_pattern: "founde|founding"
     founder_assistant_pattern: "founders?'?s?'? associate"
 
-dates:
-  # Yearly measures (investor size, experience) are taken at cut.year - 1 via a join by year.
-  year_rule: strict              # year of a role: strict (declared only) | lenient (full cascade)
-  repair_steps: [4]              # date repair: step 3 only in lenient; 1-2 never
-
 # ---------------------------------------------------------------- 2. events [key]
 windows:
   W1: {T: 2022, start: 2022-01-01, end: 2023-12-31}
   W2: {T: 2024, start: 2024-01-01, end: 2025-06-30}   # D4: 2025Q3 holds only ~590 candidates (July-August)
-  # RQ3 rolling window: one model per evaluated year, trained on the 6 years before it (the last one as
-  # validation). 2022 and 2024 are the test years of W1 and W2 (their models, the units of that year only);
-  # 2025 stays out (only January-June).
-  R2020: {T: 2020, start: 2020-01-01, end: 2020-12-31}
-  R2021: {T: 2021, start: 2021-01-01, end: 2021-12-31}
-  R2023: {T: 2023, start: 2023-01-01, end: 2023-12-31}
 
 events:
   # Minimum past rounds of the person (before the cut). 1: a first investment in the data has
@@ -63,18 +56,16 @@ events:
   # before it (2016-20 for W1, 2018-22 for W2).
   past_years: 6
   validation_months: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
-  # Mover test: a new org that joined at least this share of the rounds of the person's org at the
-  # cut in the histories.history_years years before is a twin fund of one manager, not a move.
-  twin_share: 0.5
 
 # ---------------------------------------------------------------- 3. candidates
 candidates:
-  # Every model is scored on a list of n_candidates per event: its chosen rounds plus uniform negatives,
-  # drawn with one generator per event (seeds.candidates; the same sample for every model, whatever the
-  # batch). null = all the quarter's candidates: the search, the validation and the test.
-  eval_sampler: {n_candidates: null}
-  # What trained models learn from: one list of 1,000 per event, its n chosen rounds and 1,000 - n uniform
-  # negatives (all the candidates when the quarter has fewer), the same draw for every model.
+  # true: the rounds of the quarter that never closed are candidates too (always negatives), in training, validation
+  # and test; false = completed rounds only (to compare).
+  uncompleted: true
+  # The search, the validation and the test score every model on all the quarter's candidates. Trained models
+  # learn from one list of 1,000 per event, its n chosen rounds and 1,000 - n uniform negatives (all the
+  # candidates when the quarter has fewer), drawn with one generator per event (seeds.candidates): the same
+  # draw for every model, whatever the batch.
   train_sampler: {n_candidates: 1000}
 
 # ---------------------------------------------------------------- 4. histories [key]
@@ -169,7 +160,7 @@ models:
       lr: 0.001
       weight_decay: 0.0001
       batch_size: 64
-      max_epochs: 12
+      max_epochs: 20
       warmup_epochs: 2
       early_stopping_quarters: 4
       ple_bins: 8
@@ -197,7 +188,7 @@ models:
       lr: 0.001
       weight_decay: 0.0001
       batch_size: 64
-      max_epochs: 12
+      max_epochs: 20
       early_stopping_quarters: 4
       ple_bins: 8
     space: {
@@ -230,8 +221,6 @@ sweeps:
     models: [random, LightGBM, AttentionMoE, Attention, AttentionMoE split]
     ablations: [person, org, network, market]   # sources left out one at a time
     ablation_models: [LightGBM, AttentionMoE]
-  # RQ3 (rolling window): --override "sweeps.experiments.windows=[R2020,R2021,R2023]"
-  #   "sweeps.experiments.models=[LightGBM,AttentionMoE]" "sweeps.experiments.ablations=[person,org]" --stage test
 
 evaluation:
   bootstrap: 2000                # replicates of the bootstrap clustered by person
@@ -245,7 +234,7 @@ tracking:
   entity: null     # null = the default entity of the logged-in account
 
 seeds:
-  candidates: 0    # draw of the negatives (eval_sampler and train_sampler)
+  candidates: 0    # draw of the training negatives (train_sampler)
   # Every model (the random score too) is fitted and scored once per seed, the same seeds for every model;
   # the metrics are computed per event and seed, averaged over the seeds per event, then bootstrapped by
   # person. One seed: the paired differences of the first round are far larger than the spread over seeds.

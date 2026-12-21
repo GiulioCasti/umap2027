@@ -2,7 +2,7 @@
 
 Che cosa fa la pipeline, con quali regole e perché. Descrive il codice com'è: chi cambia una
 regola aggiorna questo file. Dettagli: le feature in [features.md](features.md), l'AttentionMoE in
-[attention_moe.md](attention_moe.md), i mover in [test_mover.md](test_mover.md), le tabelle PitchBook
+[attention_moe.md](attention_moe.md), un'analisi congelata in [naive_bayes.md](naive_bayes.md), le tabelle PitchBook
 in [dati.md](dati.md).
 
 ## Domanda e compito
@@ -15,7 +15,7 @@ stesso trimestre. Un modello li ordina usando le storie di quattro fonti: **pers
 **rete** di co-investitori, **mercato**. La risposta sono i pesi che il modello migliore dà alle
 fonti con una storia, persona, fondo e rete (il gate dell'AttentionMoE; il mercato vi entra come
 popolarità comune, e quanto conta lo dice la sua ablazione), letti per tipo d'investitore e per
-esperienza, e controllati sui **mover**, le persone che investono per un fondo nuovo.
+esperienza.
 
 ## Principi
 
@@ -59,14 +59,16 @@ Il contratto tra adattatori e resto della pipeline (`schema.SCHEMA`, controllato
 | Tabella | Una riga è |
 |---|---|
 | `rounds` | un round VC completato e datato: `stage` (Angel, Seed, Early, Later), `amount` (vuoto se non dichiarato), `date_quality` (declared, jan1, repaired) |
-| `companies` | un'azienda con almeno un round: settore, gruppo e codice, verticali, paese, anno di fondazione |
+| `uncompleted_rounds` | un round VC mai chiuso (fallito, rimandato, in corso) ma aperto in un trimestre noto, stesse colonne di `rounds`: solo un candidato, mai una scelta |
+| `uncompleted_people` | una persona collegata a un round non completato (era in trattativa): per lei quel round non è un candidato |
+| `companies` | un'azienda con almeno un round, completato o no: settore, gruppo e codice, verticali, paese, anno di fondazione |
 | `people` | una persona che investe, con i suoi round da angel e per un'organizzazione |
 | `orgs` | un investitore: tipo e categoria PitchBook, anno di fondazione |
 | `person_rounds` | una persona in un round: l'entità che rappresenta, il fondo (vuoto per gli angel), `is_angel`, `is_lead` |
 | `org_rounds` | un investitore in un round, con i fondi usati e `is_lead` |
 | `affiliations` | una persona in un'organizzazione da un anno, con il ruolo dichiarato |
 | `org_years` | la dimensione di un investitore alla fine di un anno, ricostruita dai deal datati |
-| `startups` | la startup di un round com'era l'anno prima: percorso di finanziamento e team |
+| `startups` | la startup di un round (completato o no) com'era l'anno prima: percorso di finanziamento e team |
 
 Prodotte dalla pipeline, uguali per ogni dataset: `events` (una scelta da prevedere),
 `person_features` (le caratteristiche della persona al taglio). Candidati e storie non sono
@@ -78,9 +80,15 @@ tabelle: si calcolano un trimestre o un blocco di eventi alla volta.
 
 - Round VC = `DealType` in `pitchbook.round_types` con `DealStatus = Completed`; importo ignoto
   vuoto, mai zero.
-- Date dei round: si ripara solo per interpolazione tra round datati (`dates.repair_steps: [4]`).
-  Il passo 3 (primo round all'anno di fondazione) solo con `year_rule: lenient`; i passi 1–2
-  mai, perché prendono la data di un esito.
+- **Round non completati** (`build_uncompleted_rounds`, tabella `uncompleted_rounds`): stati di
+  `pitchbook.uncompleted_statuses` (falliti, in corso, rimandati), la cui data è quella in cui il round era in
+  trattativa o annunciato; fuori `Upcoming` (una data prevista) e le voci di mercato. Solo con una data dichiarata
+  diversa dal 1° gennaio (senza, il trimestre non è noto), con un importo (la cifra cercata: manca nel 63% dei falliti
+  contro il 19% dei completati, e "importo mancante" direbbe al modello "mai scelto") e se l'azienda non ha un round
+  completato nello stesso trimestre (quasi sempre la stessa raccolta). Stanno in una tabella a parte perché storie,
+  mercato, portafogli e tagli di riferimento leggono `rounds`: nessuno ci ha investito.
+- Date dei round: si ripara solo per interpolazione tra round datati (`deals.repair_deal_dates`). Mai
+  l'anno di fondazione (metterebbe i primi round a età zero) né la data di un esito.
 - Persone: solo chi rappresenta un investitore di `Investor`, o un angel; una sola
   rappresentanza per persona e round.
 - **Angel** = l'entità rappresentata ha `PrimaryInvestorType` in `pitchbook.angel_types`
@@ -88,8 +96,8 @@ tabelle: si calcolano un trimestre o un blocco di eventi alla volta.
   angel e il gruppo è un suo co-investitore nella rete (con `org`, il gruppo è il suo fondo).
 - Ruoli e affiliazioni dalle posizioni datate (`PersonPositionRelation`) e dai fondi (anno =
   il più tardo tra vintage e arrivo nella società di gestione). `IsCurrent` non si legge mai.
-- Dimensione degli investitori ricostruita anno per anno dai deal datati
-  (`investor_participations(timed=True)`), mai le misure dichiarate di `Investor`.
+- Dimensione degli investitori ricostruita anno per anno dai deal completati e datati
+  (`build_org_years`), mai le misure dichiarate di `Investor`.
 - Startup: percorso e team all'anno prima del round (`startups.py`, regole in
   [features.md](features.md), sezione B.1).
 
@@ -115,36 +123,34 @@ tabelle: si calcolano un trimestre o un blocco di eventi alla volta.
   validazione = l'anno T−1; training = i 5 anni prima (`events.past_years: 6`). Dopo la scelta
   delle impostazioni, `evaluation.run` addestra una volta sola su training + validazione (nessun modello
   legge la validazione mentre si addestra).
-- Finestra mobile della RQ3: un modello per anno valutato 2020–2024, addestrato sui 6 anni prima
-  (l'ultimo è la validazione; il modello del test si addestra su tutti e 6), con gli iperparametri già scelti; valuta
-  le unità di quell'anno una volta sola. 2020, 2021 e 2023 sono le finestre `R2020`, `R2021`, `R2023`
-  (T = l'anno, test = l'anno); 2022 e 2024 sono gli anni di test di W1 e W2, letti con i loro modelli
-  sulle sole unità di quell'anno. Il 2025 (gennaio–giugno) resta fuori. Il primo modello impara dal
-  2014–2019, con storie dal 2011.
 - `min_history: 1`: il primo investimento di una persona nei dati non è un evento (non c'è una
   storia della persona da cui misurare l'autonomia).
 - `exclude_jan1_rounds`: i round datati al 1° gennaio o riparati non sono né eventi né
   candidati, perché il loro trimestre non è noto; restano nelle storie.
-- `events.movers` dà il tipo di ogni scelta per il test sui mover: `stayer` (per il fondo al
-  taglio), `mover` (per un fondo con cui la persona non ha mai investito, da chi ha un fondo al
-  taglio), `twin` (un mover verso un fondo che era in almeno `events.twin_share` dei round del fondo
-  al taglio nei 3 anni prima: due fondi dello stesso gestore), `other` (da angel, per un altro fondo
-  già usato, o senza fondo al taglio). Solo per l'analisi, mai una colonna vista dai modelli.
 
 ### 3. Candidati (`candidates.py`)
 
 - Tutti i round VC del trimestre, tutte le scelte dell'evento comprese una volta, tranne gli altri
-  round della stessa persona nel trimestre che non sono scelte (follow-on, ...), quelli delle aziende
+  round della stessa persona nel trimestre che non sono scelte (follow-on, un round non completato per cui era in
+  trattativa, ...), quelli delle aziende
   già nel suo portafoglio o in quello del suo fondo al taglio (prima del `cut`: come negli eventi,
   dove un investimento lì non è mai una scelta; se restassero, "il fondo ha già investito"
   separerebbe i negativi dai round scelti per costruzione). Il fondo è quello al taglio, non
-  quello del round scelto: per un mover, per quale fondo investirà si sa solo dalla risposta, e
+  quello del round scelto: per chi cambia fondo, per quale fondo investirà si sa solo dalla risposta, e
   togliere il portafoglio del fondo nuovo toglierebbe, sapendo la risposta, negativi simili alla
   scelta (in W1 validazione sono 296 candidati su 14,9 milioni). Fuori anche gli altri round di
   un'azienda scelta nello stesso trimestre: sono doppioni, altre chiusure della stessa raccolta o
   il round successivo a poche settimane, mai alternative indipendenti (0,5% delle
   aziende-trimestre). Hanno tutti data ≥ `cut`, quindi nessuno è in una storia.
-- **Valutazione su tutti i candidati del trimestre** (`eval_sampler.n_candidates: null`, D2), gli
+- **Anche i round non completati** (`candidates.uncompleted: true`), in addestramento, validazione e test: erano
+  aperti nel trimestre, quindi chi investiva poteva sceglierli; sempre negativi. Sono 89 nella validazione di W1
+  (+0,7%, circa 22 per evento), 137 nel test di W1 (+0,6%), 69 e 244 in W2 (+0,7% e +1,9%), 161 e 274 negli
+  addestramenti (+0,4% e +0,5%). La quota cresce alla fine dell'estrazione, dove molti round erano ancora in corso.
+  `false` li toglie, per il confronto. Limiti: PitchBook registra pochi fallimenti; restano fuori i round
+  completati con il trimestre ignoto (l'8% nel 2021–23) e un round si vede solo nel trimestre in cui si chiude, anche
+  se era già aperto prima (tra i completati con una data d'annuncio, il 13%, il 70% era stato annunciato in un
+  trimestre precedente).
+- **Valutazione su tutti i candidati del trimestre** (D2), gli
   stessi per ogni modello, ricerca degli iperparametri compresa: 1.800–3.700 per evento.
   L'addestramento usa una lista di 1.000 candidati per evento (`train_sampler.n_candidates`): le n
   scelte e 1.000 − n negativi uniformi, tutti i candidati se il trimestre ne ha meno, estratti per
@@ -167,8 +173,8 @@ fondo arriverebbe a 7,5 anni in mediana e la rete a 16,5.
 **Cosa leggono i modelli** (`features.history`, uguale per tutti: LightGBM tramite le colonne di
 corrispondenza, i transformer round per round, il gate tramite le dimensioni delle storie): tutto il
 passato, al più i 128 round più recenti, lo stesso tetto per persona, fondo e rete. La regola dei 3
-anni (`histories.history_years`) resta per gli eventi (almeno un round nei 3 anni prima) e per i
-mover. Quanto taglia (validazione W1 / W2): la persona quasi mai (sotto il 2% / 4%), il fondo il 9% /
+anni (`histories.history_years`) resta per gli eventi (almeno un round nei 3 anni prima).
+Quanto taglia (validazione W1 / W2): la persona quasi mai (sotto il 2% / 4%), il fondo il 9% /
 11% degli eventi (tiene comunque tutti i round dei 3 anni prima), la rete il 24% / 27% (di questi resta
 circa metà dei round dei 3 anni prima). Da riportare nel paper, con metriche e pesi per fascia di storia.
 
@@ -247,13 +253,17 @@ conteggi. Misure: [features.md](features.md), sezione B.3.
   prima scelta); AUC (quota dei negativi sotto una scelta, in media sulle scelte; 0,5 per il caso);
   HR@1% e Recall@1% (una scelta, e la quota delle scelte, nel primo 1% della lista): non dipendono
   dalla lunghezza della lista, per gruppi e finestre. Errore standard dal bootstrap a cluster per
-  persona; confronti appaiati con intervallo al 95% e il p-value del test di Wilcoxon a ranghi
-  con segno sulle differenze mediate per persona (`evaluation.wilcoxon_by_person`): gli eventi della
-  stessa persona non sono indipendenti, le persone sì; chi ha differenza media nulla esce dal test. Per gruppo (`groups`, `metrics_by_group`,
+  persona; confronti appaiati con intervallo al 95% e il p-value di un t-test appaiato
+  con errori raggruppati per persona (`evaluation.paired_t_test`): gli eventi della stessa persona non sono
+  indipendenti, le persone sì. Il t-test verifica la differenza media che si riporta e tiene le differenze nulle
+  (con l'NDCG@10 la maggioranza delle persone); un test a ranghi non fa né l'uno né l'altro. Con più confronti il
+  p-value si corregge con Holm (`evaluation.holm`) dentro ogni famiglia: i confronti della stessa domanda e della
+  stessa metrica, W1 e W2 insieme (i modelli tra loro; le ablazioni di un modello; un confronto tra modelli in tutti i
+  tipi d'investitore; il modello diviso per angel). Per gruppo (`groups`, `metrics_by_group`,
   `compare_by_group`): dell'evento (tipo d'investitore, fascia di storia e ruolo nel fondo al taglio, `no fund` per chi
   non ha un fondo) o della scelta
   (angel o no, stadio, lead, sindacato); un gruppo di scelte tiene solo quelle, le altre dell'evento
-  non sono né positivi né negativi (come per i mover, D5). Ruolo ed esperienza si sovrappongono (i
+  non sono né positivi né negativi. Ruolo ed esperienza si sovrappongono (i
   partner hanno storie più lunghe): i pesi per ruolo si leggono anche dentro la stessa fascia
   di storia, tra i VC (figure 16, una per peso, sullo stesso asse 0–1); il peso del fondo degli angel è 0 per costruzione, non un risultato.
 - **Semi.** Ogni modello, il casuale compreso, si addestra e si valuta una volta per seme di
@@ -281,18 +291,19 @@ conteggi. Misure: [features.md](features.md), sezione B.3.
   le ablazioni di `sweeps.experiments.ablations` (`active_sources`: senza una di quelle fonti alla
   volta) sui modelli di `sweeps.experiments.ablation_models`, AttentionMoE e LightGBM: la RQ2 si legge
   sull'AttentionMoE, e LightGBM, che non ha gate né esperti, dice se la classifica delle fonti dipende dalla
-  miscela; Attention no (serve alla RQ1, il tetto). La RQ3 gira sulle finestre `R2020`, `R2021`, `R2023` con LightGBM e AttentionMoE, completi,
-  senza persona e senza fondo (il comando in `config/pipeline.yaml`, `sweeps`).
+  miscela; Attention no (serve alla RQ1, il tetto).
   Ogni run dell'AttentionMoE salva anche i pesi del gate per evento (`weights.parquet`), l'AUC di g e di ogni
   esperto da solo (`alone.parquet`) e di ogni esperto con le storie della sua fonte mescolate tra gli eventi
   dello stesso trimestre (`placebo.parquet`: se l'AUC non cala, l'esperto legge il candidato e non la storia);
   le figure (`scripts/run.py figures`, `figures.py`) si fanno solo da
   `results/`, con gli stessi intervalli dei confronti (bootstrap per persona), escludendo i gruppi con meno
-  di `evaluation.min_group_events` eventi.
+  di `evaluation.min_group_events` eventi. I confronti appaiati disegnati escono anche in `figures/tests.csv`
+  (`figures.tests_table`): differenza, intervallo, p-value e p-value corretto (`p_holm`), per NDCG@10 e AUC.
 
 ### 8. Controlli di leakage (`checks.py`)
 
 A ogni run: nessun round delle storie con data ≥ `cut`; un round scelto mai in una storia;
+un round non completato mai scelto né in una storia;
 nessun candidato prima del `cut`; caratteristiche della persona e riferimenti delle feature
 senza informazione dal taglio in poi; nessuna colonna di esito o etichetta tra quelle che un
 modello vede quando dà i punteggi; nessuna scelta e nessun candidato in un'azienda del
@@ -300,8 +311,8 @@ portafoglio del fondo al taglio. Un controllo nuovo va in `checks.py` con il suo
 
 ## Regole temporali
 
-**Si usano:** misure annuali lette all'anno `cut.year − 1`; anni dei ruoli solo dichiarati
-(`year_rule: strict`); dimensione degli investitori ricostruita dai deal datati; affiliazione a
+**Si usano:** misure annuali lette all'anno `cut.year − 1`; anni dei ruoli solo dichiarati;
+dimensione degli investitori ricostruita dai deal datati; affiliazione a
 un fondo = il più tardo tra vintage e arrivo; la startup all'anno prima del round.
 
 **Non si usano mai:** `IsCurrent`, `BusinessStatus`, `TotalRaised`, `LastFinancing*`,
@@ -319,12 +330,10 @@ o scartata, con il motivo, è in `adapters/pitchbook/columns.py`.
 Stanno in configurazione e hanno un REMINDER nei notebook:
 
 - `pitchbook.angel_group` (network | org): come trattare i membri dei gruppi di angel.
-- `histories.org_includes_person` (oggi false): se la storia del fondo contiene anche i round
-  della persona.
 - `person_features.role_groups`: come si raggruppano i livelli delle posizioni.
 
 ## Codice copiato
 
-`common/` e `adapters/pitchbook/{deals,people,team}.py` vengono da
+`common/` e `adapters/pitchbook/{deals,people}.py` vengono da
 `tail-unica/the-future-is-not-a-feature` (`src/panel/`), con un commento in testa che dice
 l'origine e gli adattamenti; `config/rules.yaml` tiene i blocchi di dominio che usano.

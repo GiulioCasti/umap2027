@@ -27,7 +27,7 @@ def test_make_model_split():
 
 
 def gated():
-    """A small AttentionMoE: the model with a gate, whose weights and responsibilities the split must keep."""
+    """A small AttentionMoE: the model with a gate, whose weights the split must keep."""
     return make_model("AttentionMoE", {}, RANDOM_PIPELINE)
 
 
@@ -65,5 +65,3 @@ def test_split_validate_and_weights(fitted, d):
     w = fitted.source_weights(d[("W1", "val")])
     assert w.height == d[("W1", "val")].events.height
     assert (w.select(pl.sum_horizontal("w_person", "w_org", "w_network")).to_series() - 1).abs().max() < 1e-5
-    r = fitted.responsibilities(d[("W1", "val")])
-    assert r.height == d[("W1", "val")].events["choices"].list.len().sum()  # one row per chosen round

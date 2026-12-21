@@ -19,7 +19,7 @@ From the ``sweeps`` section of the configuration:
   those sources at a time. ``test`` only at closed
   configuration: :func:`pipeline.evaluation.run` (refit on train + validation).
 
-Every run is scored on all the candidates of the quarter (``candidates.eval_sampler``).
+Every run is scored on all the candidates of the quarter.
 
 :func:`execute` does one run: fit, positions, :func:`pipeline.evaluation.save_run` in
 ``<out>/<stage>/<window>/<run>_seed=<seed>/`` and its row in ``<out>/<stage>/summary.csv``;
@@ -159,7 +159,7 @@ def experiment_runs(pipeline: dict[str, Any], stage: str = "val") -> list[dict[s
 # ---------------------------------------------------------------- one run
 
 
-def _row(run: dict[str, Any], pos: pl.DataFrame, pipeline: dict[str, Any], **extra: Any) -> dict[str, Any]:
+def _row(run: dict[str, Any], pos: pl.DataFrame, pipeline: dict[str, Any]) -> dict[str, Any]:
     m = {r["metric"]: r for r in V.metrics(pos, pipeline).iter_rows(named=True)}
     return {
         "window": run["window"],
@@ -169,15 +169,14 @@ def _row(run: dict[str, Any], pos: pl.DataFrame, pipeline: dict[str, Any], **ext
         "chosen_rounds": pos.height,
         **{f"{k} {q}": m[k][q] for k in V.METRICS for q in ("mean", "se")},
         "settings": json.dumps(run["settings"]),
-        **extra,
     }
 
 
 def _write_summary(rows: list[dict[str, Any]], path: Path) -> None:
-    """Add ``rows`` to ``path``, replacing the rows already there with the same window, model, seed and
-    evaluation. Under a lock: several agents on one machine (screens) may finish at the same time."""
+    """Add ``rows`` to ``path``, replacing the rows already there with the same window, model and
+    seed. Under a lock: several agents on one machine (screens) may finish at the same time."""
     new = pl.DataFrame(rows)
-    keys = [k for k in ("window", "model", "seed", "evaluation") if k in new.columns]
+    keys = [k for k in ("window", "model", "seed") if k in new.columns]
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path.with_suffix(".lock"), "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -198,9 +197,7 @@ def execute(
     """Fit and score one run, save its positions (with a ``seed`` column), for a model with a gate its weights per
     event (``weights.parquet``), the AUC of g and of each expert alone (``alone.parquet``) and of each expert with
     its source's histories shuffled (``placebo.parquet``), and its summary row; ``log(pos, model,
-    data, extra)`` (a W&B run) receives the result, with the candidates it was scored on (``evaluation``). Every
-    stage, the search too, is scored on the candidates of ``candidates.eval_sampler`` (all of them). Returns the
-    summary rows."""
+    data, extra)`` (a W&B run) receives the result. Returns the summary rows."""
     stage, window, seed = run["stage"], run["window"], run["seed"]
     model = make_model(run["model"], run["settings"], pipeline, seed)
     active = tuple(s for s in pipeline["sources"] if s != run["without"])
@@ -223,9 +220,7 @@ def execute(
     if hasattr(model, "placebo"):  # each expert with its source's histories shuffled: does it read the history?
         placebo = [{"source": s, **model.placebo(scored, s)} for s in model.experts]
         pl.DataFrame(placebo).with_columns(pl.lit(seed).alias("seed")).write_parquet(path / "placebo.parquet")
-    n = pipeline["candidates"]["eval_sampler"]["n_candidates"]
-    extra["evaluation"] = "all candidates" if n is None else f"{n} candidates"
-    rows = [_row(run, pos, pipeline, evaluation=extra["evaluation"])]
+    rows = [_row(run, pos, pipeline)]
     _write_summary(rows, Path(out) / stage / "summary.csv")
     if log:
         log(pos, model, scored, extra)

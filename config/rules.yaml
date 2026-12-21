@@ -1,7 +1,6 @@
 # Domain rules copied from tail-unica/the-future-is-not-a-feature, config/config.yaml
 # (section `panel:`), keeping only the blocks used by the copied functions:
-#   investor_categories -> deals.investor_participations and the org category (adapters/pitchbook)
-#   date_repair -> deals.repair_deal_dates
+#   investor_categories -> the org category (adapters/pitchbook)
 #   venture_types -> deals.companies_losing_rounds
 
 # Investor types collapsed into seven categories. Anything not listed here,
@@ -31,15 +30,5 @@ investor_categories:
   "University": "Public Investor"
   "Sovereign Wealth Fund": "Public Investor"
   "Mutual Fund": "Public Investor"
-
-# Repairing a round that carries no date. The first two steps read the company's
-# ownership status, the third the founding year; a round with no dated round
-# beside it keeps no date and leaves the panel.
-date_repair:
-  bankruptcy_types: ["Bankruptcy: Admin/Reorg", "Bankruptcy: Liquidation", "Out of Business"]
-  out_of_business_status: "Out of Business"
-  acquisition_type: "Merger/Acquisition"
-  acquired_status: ["Acquired/Merged", "Acquired/Merged (Operating Subsidiary)"]
-  first_round_types: ["Accelerator/Incubator", "Angel (individual)", "Grant", "Capitalization", "Early Stage VC", "Seed Round", "Spin-Off"]
 
 venture_types: ["Early Stage VC", "Later Stage VC", "Seed Round"]

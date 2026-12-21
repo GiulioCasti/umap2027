@@ -36,7 +36,6 @@ from typing import Any
 import polars as pl
 
 SOURCES = ("person", "org", "network", "market")
-#: How the person's org at the cut is read (``histories.org_at_t``).
 HISTORY_COLUMNS = ["event_id", "round_id", "date", "is_lead"]
 BATCH = 5000  # events per call when going through all of them: the network of all events at once does not fit in RAM
 

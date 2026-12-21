@@ -5,7 +5,7 @@ features; never read from the chosen rounds). Angels have no fund: in a single m
 shape the parameters shared with everyone (in the AttentionMoE, the experts' weights, mostly the person's), so
 for a VC the person expert may describe how an angel chooses. Here each group has its own copy, fitted
 on its own training events; the angels' copy runs without the ``org`` source (always empty for them).
-Every event is scored, weighted and explained by the copy of its group.
+Every event is scored and weighted by the copy of its group.
 """
 
 from __future__ import annotations
@@ -61,6 +61,3 @@ class SplitByAngel:
 
     def source_weights(self, data: ChoiceData) -> pl.DataFrame:
         return self._each(data, "source_weights").sort("event_id")
-
-    def responsibilities(self, data: ChoiceData) -> pl.DataFrame:
-        return self._each(data, "responsibilities").sort("event_id")

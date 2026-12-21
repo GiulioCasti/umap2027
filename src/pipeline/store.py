@@ -28,7 +28,7 @@ from pipeline.person_features import build_person_features
 #: Where the processed data go (inside ``data/``, which git ignores).
 PROCESSED_DIR = PROJECT_ROOT / "data" / "processed"
 #: The configuration sections the saved tables depend on.
-KEY_SECTIONS = ("dataset", "data_dir", "pitchbook", "dates", "windows", "events", "histories", "person_features")
+KEY_SECTIONS = ("dataset", "data_dir", "pitchbook", "windows", "events", "histories", "person_features")
 #: The code that builds them (files or folders under ``src/pipeline/``).
 KEY_CODE = ("adapters", "common", "config.py", "schema.py", "events.py", "histories.py", "person_features.py")
 _SRC = Path(__file__).resolve().parent

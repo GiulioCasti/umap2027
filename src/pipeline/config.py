@@ -45,14 +45,12 @@ class PanelConfig:
 class PanelRules:
     """The domain rules, as ``config/rules.yaml`` declares them.
 
-    They are research choices, which investor types count as venture capital, how a round
-    without a date is repaired, so they live in the configuration and are
+    They are research choices, which investor types count as venture capital, so they live in the configuration and are
     passed to the functions that apply them. A test can therefore state a rule of
     its own instead of depending on the project's.
     """
 
     investor_categories: dict[str, str]
-    date_repair: dict[str, Any]
     venture_types: list[str]
 
     @classmethod
@@ -65,7 +63,6 @@ class PanelRules:
         panel = config.get("panel", config)
         return cls(
             investor_categories=dict(panel["investor_categories"]),
-            date_repair=dict(panel["date_repair"]),
             venture_types=list(panel["venture_types"]),
         )
 
@@ -137,7 +134,7 @@ def apply_override(pipeline: dict[str, Any], override: dict[str, Any] | str | Pa
 def parse_override(items: list[str]) -> dict[str, Any]:
     """The nested dict of ``key.sub=value`` items, each value read as YAML (``0.5``, ``[15, 31]``, ``null``).
 
-    :param items: Items such as ``features.match.prior=market``.
+    :param items: Items such as ``features.match.alpha=5``.
     :return: A dict for :func:`apply_override`; later items win.
     :raises ValueError: If an item has no ``=``.
     """

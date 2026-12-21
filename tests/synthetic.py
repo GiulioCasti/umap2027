@@ -93,13 +93,13 @@ def make_tables() -> dict[str, pl.DataFrame]:
             "round_id": ["R1", "R2", "R3", "R4"],
             "path": ["first", "first", "other", "non_vc"],
             "team_size": [2, None, 3, 1],
-            "team_experience": [0.1, None, 0.4, -0.5],
-            "team_women": [True, None, False, False],
         },
         schema=S["startups"],
     )
     return {
         "rounds": rounds,
+        "uncompleted_rounds": rounds.clear(),
+        "uncompleted_people": pl.DataFrame(schema=S["uncompleted_people"]),
         "companies": companies,
         "people": people,
         "orgs": orgs,
@@ -117,7 +117,7 @@ def make_random_tables(seed: int = 0) -> dict[str, pl.DataFrame]:
     80 companies (industry groups A-D, three countries), 400 rounds in 2018-2024 (never on
     1 January), 6 VC funds, 30 people: 25 partners of a fund (person i -> fund i % 6), 5 angels.
     Each person has a favourite group and ~25 rounds, 80% of them in it; a fund takes part in
-    its partners' rounds plus 30 random ones (the co-investors of the network).
+    its partners' rounds plus 30 random ones (the co-investors of the network). 40 uncompleted rounds.
     """
     S = schema.SCHEMA
     rng = np.random.default_rng(seed)
@@ -225,16 +225,30 @@ def make_random_tables(seed: int = 0) -> dict[str, pl.DataFrame]:
             "round_id": rounds["round_id"],
             "path": rng.choice(list(schema.PATHS), n_rounds).tolist(),
             "team_size": [None if rng.random() < 0.1 else int(x) for x in size],
-            "team_experience": np.round(rng.normal(0, 1, n_rounds), 3).tolist(),
-            "team_women": (rng.random(n_rounds) < 0.3).tolist(),
         },
         schema=S["startups"],
-    ).with_columns(
-        pl.when(pl.col("team_size").is_null()).then(None).otherwise(pl.col(c)).alias(c)
-        for c in ("team_experience", "team_women")
+    )
+    # 40 uncompleted rounds: copies of rounds one quarter later, where the company closed nothing in that quarter
+    uncompleted = (
+        rounds.filter(pl.col("amount").is_not_null() & (pl.col("date") < date(2024, 9, 1)))
+        .with_columns(pl.format("U{}", "round_id").alias("round_id"), pl.col("date").dt.offset_by("3mo"))
+        .with_columns(schema.quarter_of(pl.col("date")).alias("quarter"))
+        .filter(~((pl.col("date").dt.month() == 1) & (pl.col("date").dt.day() == 1)))
+        .join(rounds, on=["company_id", "quarter"], how="anti")
+        .head(40)
+    )
+    startups = pl.concat(
+        [
+            startups,
+            startups.with_columns(pl.format("U{}", "round_id").alias("round_id")).join(
+                uncompleted, on="round_id", how="semi"
+            ),
+        ]
     )
     t = {
         "rounds": rounds,
+        "uncompleted_rounds": uncompleted,
+        "uncompleted_people": pl.DataFrame({"person_id": ["P0"], "round_id": [uncompleted["round_id"][0]]}),
         "companies": companies,
         "people": people,
         "orgs": orgs,
@@ -265,7 +279,7 @@ def _random_pipeline() -> dict:
                 "exclude_jan1_rounds": True,
             },
             "features": {"history": {"years": None, "max_len": {"person": 6, "org": 6, "network": 6}}},
-            "candidates": {"eval_sampler": {"n_candidates": 9}, "train_sampler": {"n_candidates": 9}},
+            "candidates": {"train_sampler": {"n_candidates": 9}},
             "evaluation": {"bootstrap": 100},
             "models": {
                 "LightGBM": {

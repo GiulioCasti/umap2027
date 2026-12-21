@@ -4,7 +4,8 @@ Three drawing functions cover every figure: :func:`points` (a value with its 95%
 differences, ablations, metrics by group), :func:`lines` (a value along ordered categories: history bands,
 quarters) and :func:`shares` (the gate's weights as 100% bars). :func:`hit_curve` draws HR@k for every k.
 :func:`make_all` computes the tables from the runs present and writes each figure they allow as PNG and PDF;
-the ablation and gate figures appear once those runs are there. Labels are in English, for the paper.
+the ablation and gate figures appear once those runs are there. The paired comparisons drawn are also written
+in ``tests.csv``, with their p-values (:func:`tests_table`). Labels are in English, for the paper.
 """
 
 from __future__ import annotations
@@ -207,6 +208,22 @@ def _ci(d: pl.DataFrame) -> pl.DataFrame:
     return d.rename({"diff": "value", "ci_low": "lo", "ci_high": "hi"})
 
 
+#: The metrics of the paired comparisons drawn and tested.
+TESTED = ("NDCG@10", "AUC")
+
+
+def tests_table(parts: list[pl.DataFrame]) -> pl.DataFrame:
+    """The paired comparisons of ``parts`` (:func:`_ci`, with ``family``, ``comparison``, ``window`` and, within
+    groups, ``group``) on :data:`TESTED`, with ``p_holm``: the Holm correction over the comparisons of the same
+    ``family`` and ``metric``, both windows together."""
+    d = pl.concat(parts, how="diagonal_relaxed").filter(pl.col("metric").is_in(TESTED))
+    if "group" not in d.columns:
+        d = d.with_columns(pl.lit(None, pl.String).alias("group"))
+    d = V.holm(d.rename({"value": "diff", "lo": "ci_low", "hi": "ci_high"}), ["family", "metric"])
+    return d.select("family", "metric", "window", "comparison", "group", "diff", "ci_low", "ci_high", "p_value",
+                    "p_holm").sort("family", "metric", "window", maintain_order=True)  # fmt: skip
+
+
 def _mean_se(d: pl.DataFrame) -> pl.DataFrame:
     """``mean``, ``se`` as ``value``, ``lo``, ``hi`` (95%)."""
     return d.with_columns(
@@ -222,7 +239,8 @@ def _per_event(root: Path, window: str, model: str, file: str) -> pl.DataFrame |
 
 
 def make_all(out: Path | str, stage: str, pipeline: dict[str, Any], event_groups: pl.DataFrame) -> list[Path]:
-    """Every figure the runs in ``<out>/<stage>/`` allow, in ``<out>/<stage>/figures/`` (PNG and PDF);
+    """Every figure the runs in ``<out>/<stage>/`` allow, in ``<out>/<stage>/figures/`` (PNG and PDF), and there
+    ``tests.csv``, the paired comparisons with their p-values (:func:`tests_table`);
     ``event_groups``: :func:`.evaluation.groups`. Returns the files written."""
     root = Path(out) / stage
     dest = root / "figures"
@@ -235,6 +253,7 @@ def make_all(out: Path | str, stage: str, pipeline: dict[str, Any], event_groups
     models = [m for m in base if m != "random"]
     colors = {label: c for label, c in MODELS.values()} | {label: c for label, c in SOURCES.values()} | WINDOW_COLORS
     written: list[Path] = []
+    tests: list[pl.DataFrame] = []
 
     def save(fig, name: str) -> None:
         for ext in ("png", "pdf"):
@@ -264,7 +283,9 @@ def make_all(out: Path | str, stage: str, pipeline: dict[str, Any], event_groups
         for a, b in pairs
     ]
     if rows:
-        d = pl.concat(rows).filter(pl.col("metric").is_in(["NDCG@10", "AUC"]))
+        d = pl.concat(rows).filter(pl.col("metric").is_in(TESTED))
+        split = pl.col("comparison").str.starts_with(MODELS["AttentionMoE split"][0])  # the robustness check
+        tests.append(d.with_columns(pl.when(split).then(pl.lit("split")).otherwise(pl.lit("models")).alias("family")))
         save(points(d, "comparison", "window", "metric", colors, "Paired difference (95% CI)"), "02_model_differences")
 
     # ablations: what is lost without each source (full − without), and the gate's weights next to it
@@ -279,7 +300,13 @@ def make_all(out: Path | str, stage: str, pipeline: dict[str, Any], event_groups
     ]
     drops = pl.concat(drops) if drops else None
     if drops is not None:
-        for metric in ("NDCG@10", "AUC"):
+        tests.append(
+            drops.with_columns(
+                pl.format("ablations, {}", "model").alias("family"),
+                pl.format("full − without {}", pl.col("source").str.to_lowercase()).alias("comparison"),
+            ).drop("source", "model")
+        )
+        for metric in TESTED:
             d = drops.filter(pl.col("metric") == metric)
             save(points(d, "source", "model", "window", colors, f"Loss without the source, {metric}"),
                  f"03_ablations_{metric.replace('@', '')}")  # fmt: skip
@@ -427,6 +454,8 @@ def make_all(out: Path | str, stage: str, pipeline: dict[str, Any], event_groups
     if diffs:
         d = pl.concat(diffs).filter(pl.col("events") >= min_events)
         d = d.sort(pl.col("investor_type").replace_strict(type_rank), maintain_order=True)
+        by_type = d.with_columns(pl.format("{}, by investor type", "comparison").alias("family"))
+        tests.append(by_type.rename({"investor_type": "group"}))
         cmp_colors = dict(
             zip(d["comparison"].unique(maintain_order=True), ("#CC79A7", "#0072B2", "#009E73"), strict=False)
         )
@@ -442,10 +471,15 @@ def make_all(out: Path | str, stage: str, pipeline: dict[str, Any], event_groups
         ]  # fmt: skip
         d = (
             pl.concat(rows)
-            .filter(pl.col("metric").is_in(["NDCG@10", "AUC"]))
+            .filter(pl.col("metric").is_in(TESTED))
             .with_columns(pl.col("angel_at_cut").replace_strict({True: "Angels", False: "With a fund"}).alias("group"))
         )
         save(points(d, "group", "window", "metric", colors, "Split − single model (95% CI)"), "11_split_by_angel")
+        family, comparison = "split, by angel", f"{MODELS['AttentionMoE split'][0]} − {MODELS['AttentionMoE'][0]}"
+        tests.append(d.with_columns(pl.lit(family).alias("family"), pl.lit(comparison).alias("comparison")))
+
+    if tests:
+        tests_table(tests).write_csv(dest / "tests.csv")
 
     rows = []
     for w in windows:

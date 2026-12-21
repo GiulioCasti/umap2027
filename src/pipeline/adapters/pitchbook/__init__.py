@@ -15,7 +15,7 @@ from pipeline.adapters.pitchbook import deals as _deals
 from pipeline.adapters.pitchbook import people as _people
 from pipeline.adapters.pitchbook import startups as _startups
 from pipeline.common.expressions import MISSING_TOKENS, nullify, parse_date
-from pipeline.common.io import read_raw
+from pipeline.common.io import read_raw, to_num
 from pipeline.config import PanelConfig, PanelRules, load_rules, panel_config
 
 
@@ -24,29 +24,21 @@ def _read(cfg: PanelConfig, table: str, columns: list[str]) -> pl.DataFrame:
 
 
 def setup(pipeline: dict[str, Any]) -> tuple[PanelConfig, PanelRules, dict[str, Any]]:
-    options = pipeline["pitchbook"]
-    steps = pipeline["dates"]["repair_steps"]
-    if {1, 2} & set(steps):
-        raise ValueError("repair steps 1-2 date a round by an outcome: never allowed")
-    if 3 in steps and pipeline["dates"]["year_rule"] != "lenient":
-        raise ValueError("repair step 3 (first round at founding year) only with year_rule: lenient")
-    return panel_config(pipeline), load_rules(), options
+    return panel_config(pipeline), load_rules(), pipeline["pitchbook"]
 
 
 # --------------------------------------------------------------------------- rounds
 
 
-def repair_dates(raw: pl.DataFrame, rules: PanelRules, pipeline: dict[str, Any]) -> pl.DataFrame:
-    """The deals of :func:`deals.read_deals` after the date repair (``dates.repair_steps``),
+def repair_dates(raw: pl.DataFrame) -> pl.DataFrame:
+    """The deals of :func:`deals.read_deals` after the date repair (:func:`deals.repair_deal_dates`),
     with ``_declared`` = the date as read."""
-    return _deals.repair_deal_dates(raw, rules, steps=pipeline["dates"]["repair_steps"]).join(
-        raw.select("DealID", pl.col("DealDate").alias("_declared")), on="DealID"
-    )
+    return _deals.repair_deal_dates(raw).join(raw.select("DealID", pl.col("DealDate").alias("_declared")), on="DealID")
 
 
-def deals_with_dates(cfg: PanelConfig, rules: PanelRules, pipeline: dict[str, Any]) -> pl.DataFrame:
+def deals_with_dates(cfg: PanelConfig) -> pl.DataFrame:
     """Every deal after the date repair: :func:`deals.read_deals` then :func:`repair_dates`."""
-    return repair_dates(_deals.read_deals(cfg), rules, pipeline)
+    return repair_dates(_deals.read_deals(cfg))
 
 
 def _vc(deals: pl.DataFrame, options: dict[str, Any]) -> pl.DataFrame:
@@ -55,10 +47,47 @@ def _vc(deals: pl.DataFrame, options: dict[str, Any]) -> pl.DataFrame:
 
 def build_rounds(deals: pl.DataFrame, options: dict[str, Any]) -> pl.DataFrame:
     """Completed VC rounds with a date (declared or repaired)."""
+    return _round_rows(_vc(deals, options), options)
+
+
+def build_uncompleted_rounds(deals: pl.DataFrame, rounds: pl.DataFrame, options: dict[str, Any]) -> pl.DataFrame:
+    """The VC rounds that never closed and were open in a known quarter (table ``uncompleted_rounds``):
+    ``DealStatus`` in ``uncompleted_statuses``, whose ``DealDate`` is when the round was in talks or announced.
+
+    Out: no declared date, or 1 January (the quarter is not known); no amount (it is missing far more often than
+    in the completed rounds, so a model could read it as "never chosen"); the company has a completed round
+    (``rounds``) in the same quarter (most likely the same raise).
+    """
+    rows = deals.filter(
+        pl.col("DealType").is_in(list(options["round_types"])),
+        pl.col("DealStatus").is_in(options["uncompleted_statuses"]),
+    )
+    closed = rounds.filter(pl.col("date_quality") == "declared")
+    return (
+        _round_rows(rows, options)
+        .filter((pl.col("date_quality") == "declared") & pl.col("amount").is_not_null())
+        .join(closed, on=["company_id", "quarter"], how="anti")
+        .sort("date", "round_id")
+    )
+
+
+def build_uncompleted_people(cfg: PanelConfig, uncompleted: pl.DataFrame, people: pl.DataFrame) -> pl.DataFrame:
+    """The people of ``people`` linked to an uncompleted round (table ``uncompleted_people``)."""
+    return (
+        _read(cfg, "PersonAffiliatedDealRelation", ["PersonID", "DealID"])
+        .select(pl.col("PersonID").alias("person_id"), pl.col("DealID").alias("round_id"))
+        .unique()
+        .join(uncompleted, on="round_id", how="semi")
+        .join(people, on="person_id", how="semi")
+        .sort("person_id", "round_id")
+    )
+
+
+def _round_rows(deals: pl.DataFrame, options: dict[str, Any]) -> pl.DataFrame:
+    """The dated ``deals`` in the columns of ``schema.SCHEMA["rounds"]``."""
     date = pl.col("DealDate")
     return (
-        _vc(deals, options)
-        .drop_nulls("DealDate")
+        deals.drop_nulls("DealDate")
         .select(
             pl.col("DealID").alias("round_id"),
             pl.col("CompanyID").alias("company_id"),
@@ -377,32 +406,36 @@ def build_affiliations(cfg: PanelConfig, people: pl.DataFrame, orgs: pl.DataFram
     )
 
 
-def build_org_years(cfg: PanelConfig, rules: PanelRules, orgs: pl.DataFrame) -> pl.DataFrame:
-    """Size of each org year by year, from :func:`deals.investor_participations` (``timed=True``).
+def build_org_years(cfg: PanelConfig, orgs: pl.DataFrame) -> pl.DataFrame:
+    """Size of each org year by year: one row per (org, year in which it invested), with the number of its
+    investments and the median amount of its rounds up to and including that year.
 
-    The copied function gives each participation the measures its investor had in
-    the year of the round (cumulated up to and including that year, over every
-    dated deal of the extraction, not only VC rounds). Here they are read back as
-    one row per (org, year in which it invested).
+    Every dated completed deal of the extraction counts, not only the VC rounds, with the date as declared (no
+    repair); an investor in a round through two funds counts twice (one row of ``DealInvestorRelation`` each).
+    The measures ``Investor`` declares are snapshots at extraction time and are never read. The extraction only
+    holds the rounds of the companies in the sample, so the large funds come out smaller than they are.
     """
-    years = _read(cfg, "Deal", ["DealID", "DealDate"]).select(
-        "DealID", parse_date(pl.col("DealDate")).dt.year().cast(pl.Int64).alias("year")
+    dated = (
+        _read(cfg, "Deal", ["DealID", "DealDate", "DealSize", "DealStatus"])
+        .filter(pl.col("DealStatus") == "Completed")  # no one invested in a deal that never closed
+        .select("DealID", parse_date(pl.col("DealDate")).dt.year().cast(pl.Int64).alias("year"), to_num("DealSize"))
+        .drop_nulls("year")
     )
-    rows = (
-        _deals.investor_participations(cfg, rules, timed=True)
+    history = (
+        _read(cfg, "DealInvestorRelation", ["DealID", "InvestorID"])
         .filter(pl.col("InvestorID").is_in(orgs["org_id"].implode()))
-        .join(years, on="DealID")
-        .drop_nulls("TotalInvestments")
-        .group_by(pl.col("InvestorID").alias("org_id"), "year")
-        .agg(
-            pl.col("TotalInvestments").n_unique().alias("_n"),
-            pl.col("TotalInvestments").first().cast(pl.Int64).alias("n_investments"),
-            pl.col("MedianRoundAmount").first().alias("median_round_amount"),
-        )
+        .join(dated, on="DealID")
+        .select(pl.col("InvestorID").alias("org_id"), "year", "DealSize")
     )
-    if (rows["_n"] > 1).any():
-        raise ValueError("org_years: an investor has two different measures in the same year")
-    return rows.drop("_n").sort("org_id", "year")
+    return (
+        history.select("org_id", "year")
+        .unique()
+        .join(history.rename({"year": "_deal_year"}), on="org_id")
+        .filter(pl.col("_deal_year") <= pl.col("year"))
+        .group_by("org_id", "year")
+        .agg(pl.len().cast(pl.Int64).alias("n_investments"), pl.col("DealSize").median().alias("median_round_amount"))
+        .sort("org_id", "year")
+    )
 
 
 # --------------------------------------------------------------------------- entry point
@@ -416,23 +449,27 @@ def load(pipeline: dict[str, Any]) -> dict[str, pl.DataFrame]:
         frames prefixed with ``_``: ``_companies_losing_rounds`` and ``_report``.
     """
     cfg, rules, options = setup(pipeline)
-    deals = deals_with_dates(cfg, rules, pipeline)
+    deals = deals_with_dates(cfg)
     rounds = build_rounds(deals, options)
+    uncompleted = build_uncompleted_rounds(deals, rounds, options)
+    candidates = pl.concat([rounds, uncompleted])
     person_rounds, duplicates = build_person_rounds(cfg, rounds, options)
     org_rounds = build_org_rounds(cfg, rounds)
     orgs = build_orgs(cfg, rules, pl.concat([org_rounds["org_id"], person_rounds["org_id"].drop_nulls()]))
     people = build_people(person_rounds)
-    companies = build_companies(cfg, rounds["company_id"].unique())
+    companies = build_companies(cfg, candidates["company_id"].unique())
     tables = {
         "rounds": rounds,
+        "uncompleted_rounds": uncompleted,
+        "uncompleted_people": build_uncompleted_people(cfg, uncompleted, people),
         "companies": companies,
         "people": people,
         "orgs": orgs,
         "person_rounds": person_rounds,
         "org_rounds": org_rounds,
         "affiliations": build_affiliations(cfg, people, orgs),
-        "org_years": build_org_years(cfg, rules, orgs),
-        "startups": _startups.build_startups(cfg, rounds, companies, deals, options),
+        "org_years": build_org_years(cfg, orgs),
+        "startups": _startups.build_startups(cfg, candidates, companies, deals, options),
     }
     schema.validate(tables)
     tables["_companies_losing_rounds"] = _deals.companies_losing_rounds(deals, rules)
@@ -443,8 +480,8 @@ def load(pipeline: dict[str, Any]) -> dict[str, pl.DataFrame]:
 def population_counts(pipeline: dict[str, Any]) -> pl.DataFrame:
     """From everyone in PersonAffiliatedDealRelation on a completed VC round (dated or
     not, advisors included) down to the people the pipeline keeps, one filter at a time."""
-    cfg, rules, options = setup(pipeline)
-    deals = deals_with_dates(cfg, rules, pipeline)
+    cfg, _, options = setup(pipeline)
+    deals = deals_with_dates(cfg)
     vc = _vc(deals, options).rename({"DealDate": "date"})
     rows = person_deal_rows(cfg, vc, options).join(vc.select("DealID", "date", "_declared"), on="DealID")
     kept = pl.col("in_investor")

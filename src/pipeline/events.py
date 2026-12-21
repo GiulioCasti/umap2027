@@ -23,9 +23,6 @@ Follow-on is decided on the event's own date, whatever the cut: it defines which
 choices are new, it is not information handed to a model. A choice must also be new for the
 person's org at the cut (:func:`drop_org_portfolio`): the org is read at the cut, never from the
 chosen round, and the candidates leave out the same companies.
-
-:func:`movers` marks the choices made for an org the person never invested with (the mover
-test of the analysis; not a column of ``events``).
 """
 
 from __future__ import annotations
@@ -256,75 +253,4 @@ def with_investor_type(events: pl.DataFrame, tables: dict[str, pl.DataFrame], pi
             .alias("investor_type")
         )
         .drop("_org", "org_category")
-    )
-
-
-#: The kinds of a choice for the mover test (:func:`movers`).
-MOVER_KINDS = ("mover", "twin", "stayer", "other")
-
-
-def movers(events: pl.DataFrame, tables: dict[str, pl.DataFrame], pipeline: dict[str, Any]) -> pl.DataFrame:
-    """The kind of each choice for the mover test: for the analysis only (it reads the answer).
-
-    - ``stayer``: made for the person's org at the cut (:func:`pipeline.histories.represented_org`);
-    - ``mover``: made for another org, with which the person never invested before the cut, by a person with
-      an org at the cut;
-    - ``twin``: a mover whose new org joined at least ``events.twin_share`` of the rounds of the org at the cut
-      in the ``histories.history_years`` years before the cut (two funds of one manager: not a real move);
-    - ``other``: an angel choice, a choice for another org already used, or a person without an org at the cut.
-
-    :return: ``event_id``, ``round_id``, ``kind``, ``prev_org_id`` (the org at the cut), ``prev_shared`` (the
-        share above; null for an angel choice and when the org at the cut has no round in the window), one row
-        per choice.
-    """
-    years = pipeline["histories"]["history_years"]
-    c = chosen(events).join(
-        events.select("event_id").with_columns(represented_org(events, tables, pipeline).alias("prev_org_id")),
-        on="event_id",
-        how="left",
-    )
-    used = (
-        c.select("event_id", "round_id", "person_id", "cut", "org_id")
-        .drop_nulls("org_id")
-        .join(tables["person_rounds"].select("person_id", pl.col("org_id"), pl.col("date")), on=["person_id", "org_id"])
-        .filter(pl.col("date") < pl.col("cut"))
-        .select("event_id", "round_id")
-        .unique()
-        .with_columns(pl.lit(True).alias("_used"))
-    )
-    start = pl.col("cut").dt.offset_by(f"-{int(years)}y") if years is not None else pl.lit(None, dtype=pl.Date)
-    in_window = (pl.col("date") < pl.col("cut")) & (start.is_null() | (pl.col("date") >= start))
-    org_rounds = tables["org_rounds"].select("org_id", "round_id", "date")
-    shared = (
-        c.select("event_id", "round_id", "cut", "org_id", "prev_org_id")
-        .drop_nulls(["prev_org_id", "org_id"])
-        .join(org_rounds.rename({"org_id": "prev_org_id", "round_id": "_r"}), on="prev_org_id")
-        .filter(in_window)
-        .join(
-            org_rounds.select(pl.col("org_id"), pl.col("round_id").alias("_r"), pl.lit(True).alias("_both")),
-            on=["org_id", "_r"],
-            how="left",
-        )
-        .group_by("event_id", "round_id")
-        .agg(pl.col("_both").fill_null(False).mean().alias("prev_shared"))
-    )
-    new_org = pl.col("org_id").is_not_null() & pl.col("prev_org_id").is_not_null() & pl.col("_used").is_null()
-    new_org = new_org & (pl.col("org_id") != pl.col("prev_org_id"))
-    twin = new_org & (pl.col("prev_shared") >= pipeline["events"]["twin_share"]).fill_null(False)
-    kind = (
-        pl.when(pl.col("org_id").is_not_null() & (pl.col("org_id") == pl.col("prev_org_id")))
-        .then(pl.lit("stayer"))
-        .when(twin)
-        .then(pl.lit("twin"))
-        .when(new_org)
-        .then(pl.lit("mover"))
-        .otherwise(pl.lit("other"))
-    )
-    return (
-        c.join(used, on=["event_id", "round_id"], how="left")
-        .join(shared, on=["event_id", "round_id"], how="left")
-        .select(
-            "event_id", "round_id", kind.cast(pl.Enum(list(MOVER_KINDS))).alias("kind"), "prev_org_id", "prev_shared"
-        )
-        .sort("event_id", "round_id")
     )

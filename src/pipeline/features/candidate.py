@@ -17,6 +17,8 @@ from typing import Any
 import numpy as np
 import polars as pl
 
+from pipeline.schema import all_rounds
+
 
 def prior_network(candidates: pl.DataFrame, tables: dict[str, pl.DataFrame], histories) -> np.ndarray:
     """For each row of ``candidates`` (``event_id``, ``round_id``, ``cut``): how many of the event's person's
@@ -43,7 +45,7 @@ def _held_by(candidates: pl.DataFrame, tables: dict[str, pl.DataFrame], investor
     held = (
         candidates.select("event_id", "round_id", "cut")
         .unique()
-        .join(rounds.select("round_id", "company_id"), on="round_id")
+        .join(all_rounds(tables).select("round_id", "company_id"), on="round_id")
         .join(
             rounds.select("company_id", pl.col("round_id").alias("prev"), pl.col("date").alias("prev_date")),
             on="company_id",
@@ -64,13 +66,13 @@ def _held_by(candidates: pl.DataFrame, tables: dict[str, pl.DataFrame], investor
 
 
 def round_cells(tables: dict[str, pl.DataFrame], pipeline: dict[str, Any]) -> pl.DataFrame:
-    """Every round's own cells: ``round_id``, ``date``, sector, stage, country, path (strings), amount
+    """Every candidate round's own cells (the uncompleted ones with ``candidates.uncompleted``): ``round_id``, ``date``, sector, stage, country, path (strings), amount
     (log1p of millions), company_age (years at the round), team_size (as of the year before the round),
     stage_rank (the stage's place in ``pitchbook.round_types``)."""
     order = list(dict.fromkeys(pipeline["pitchbook"]["round_types"].values()))
     rank = {v: float(i) for i, v in enumerate(order)}
     return (
-        tables["rounds"]
+        (all_rounds(tables) if pipeline["candidates"]["uncompleted"] else tables["rounds"])
         .select("round_id", "company_id", "date", "stage", "amount")
         .join(
             tables["companies"].select("company_id", "industry_group", "country", "year_founded"),

@@ -68,7 +68,7 @@ round di `features.history`.
 
 **`org_size`, `org_median_round_amount`** (tabella `org_years`).
 
-- Sono ricostruite anno per anno dai deal datati (`deals.investor_participations(timed=True)`).
+- Sono ricostruite anno per anno dai deal datati (`build_org_years`).
   Non sono le misure che PitchBook dichiara (`TotalInvestments`, `MedianRoundAmount`), che
   sono uno snapshot al momento dell'estrazione.
 - Si legge l'anno `cut.year − 1`, o l'ultimo anno precedente in cui il fondo ha investito.
@@ -174,16 +174,6 @@ taglio nell'anno Y, quindi la startup è sempre nota prima del taglio.
 | `team_size` (tutti i round, grezzo) | 3 | 3,5 | 2,8 |
 
 `path` su tutti i round: first 42,0% · non_vc 35,9% · other 22,1%.
-
-**Altre due colonne della tabella, non usate dai modelli:**
-
-- `team_experience` è l'indice di esperienza medio del team. Per ogni persona contano i ruoli
-  iniziati entro Y−1 con data dichiarata (`year_rule="strict"`). Ogni gruppo di ruoli entra
-  come log(1 + numero), standardizzato sulle persone presenti nei team di quell'anno o prima.
-- `team_women` vale vero se nel team c'è almeno una donna.
-
-Non sono attributi dei candidati: sulla validazione di W1 avevano un peso ≈ 0 e senza di esse
-LightGBM non cambiava.
 
 ### B.2 Distribuzioni
 
@@ -353,5 +343,4 @@ definiti da lei (il fondo del suo ultimo round, i suoi co-investitori abituali):
    no: la rarità di un valore nel mercato sta solo nella colonna del mercato. Nel gate una
    categoria rara ha un peso stimato su pochi eventi.
 5. **Snapshot.** `investor_type` viene dal tipo di oggi dell'investitore (`PrimaryInvestorType`).
-   Tutto il resto è datato. Il genere (in `team_women`, non usato) è un attributo fisso della
-   persona.
+   Tutto il resto è datato.

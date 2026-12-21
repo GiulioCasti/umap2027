@@ -6,14 +6,13 @@ Codice della pipeline e degli esperimenti per un articolo a UMAP 2027.
 (partner VC o angel)?
 
 **Compito.** Per ogni persona e trimestre in cui investe, i suoi nuovi investimenti sono le scelte
-tra i round VC dello stesso trimestre (tutti i candidati del trimestre, 1.800–3.700). Un
+tra i round VC dello stesso trimestre, completati o no (tutti i candidati del trimestre, 1.800–3.700). Un
 modello ordina i candidati usando le storie di quattro **fonti**: la **persona**, il **fondo**
 che rappresenta, la **rete** dei suoi co-investitori abituali, il **mercato**. Il modello
 principale è un **mixture of experts** con un esperto per ognuna delle tre fonti con una storia
 (il mercato entra in tutti come popolarità del candidato): i pesi del suo gate dicono quanto
 persona, fondo e rete contano, per tipo d'investitore e per esperienza. LightGBM LambdaRank è il tetto
-tabellare; un punteggio casuale è il riferimento. I pesi del gate si controllano sui
-**mover**, le persone che investono per un fondo nuovo.
+tabellare; un punteggio casuale è il riferimento.
 
 **Il tempo prima di tutto.** Tutto ciò che un modello vede ha data precedente al primo giorno
 del trimestre della scelta (`cut`); nessuna fotografia del database al momento dell'estrazione
@@ -52,7 +51,7 @@ vecchia. Per far girare gli esperimenti su un'altra macchina basta copiare
 │   ├── design.md            # la specifica: passaggi, regole, regole temporali, scelte aperte
 │   ├── features.md          # tutte le feature: calcolo, distribuzioni, uso nei modelli
 │   ├── attention_moe.md     # l'AttentionMoE, il modello principale
-│   ├── test_mover.md        # i mover e il controllo dei pesi del gate (con l'analisi congelata)
+│   ├── naive_bayes.md       # analisi congelata: ogni fonte da sola con un naive Bayes
 │   └── dati.md              # le tabelle PitchBook
 ├── notebooks/
 │   ├── 01_dati.ipynb        # dai CSV alle tabelle comuni, passaggio per passaggio, e i controlli
@@ -62,7 +61,7 @@ vecchia. Per far girare gli esperimenti su un'altra macchina basta copiare
 ├── src/pipeline/            # il pacchetto, un modulo per passaggio
 │   ├── adapters/pitchbook/  # 1  dai CSV allo schema comune (l'unico codice che legge i dati grezzi)
 │   ├── schema.py            #    lo schema comune e la sua validazione
-│   ├── events.py            # 2  eventi, split, taglio, mover
+│   ├── events.py            # 2  eventi, split, taglio
 │   ├── candidates.py        # 3  candidati e campionatori
 │   ├── histories.py         # 4  storie delle quattro fonti
 │   ├── person_features.py   # 5  caratteristiche della persona al taglio
@@ -128,7 +127,8 @@ uv run python scripts/run.py figures                           # le figure di re
 ```
 
 Le figure (`pipeline/figures.py`) si fanno solo da `results/`: ognuna appare quando ci sono le run
-che le servono (le ablazioni, i pesi del gate e gli esperti da soli dopo gli esperimenti con le ablazioni).
+che le servono (le ablazioni, i pesi del gate e gli esperti da soli dopo gli esperimenti con le ablazioni). Insieme esce `figures/tests.csv`: i confronti appaiati con
+intervallo, p-value (t-test appaiato, errori raggruppati per persona) e p-value corretto con Holm.
 
 La ricerca non cambia la configurazione: il punto migliore (l'NDCG@10 più alto,
 stampato alla fine) si copia a mano in `models.<famiglia>.params`, e gli esperimenti usano quello.
@@ -238,5 +238,5 @@ Regole per chi aggiunge codice:
 
 Parte del codice di lettura e di riparazione delle date viene da
 [`tail-unica/the-future-is-not-a-feature`](https://github.com/tail-unica/the-future-is-not-a-feature)
-(`src/pipeline/common/`, `src/pipeline/adapters/pitchbook/{deals,people,team}.py`): ogni file
+(`src/pipeline/common/`, `src/pipeline/adapters/pitchbook/{deals,people}.py`): ogni file
 copiato lo dice in testa, con gli adattamenti.

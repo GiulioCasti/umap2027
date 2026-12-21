@@ -3,8 +3,7 @@
 A model gets :class:`ChoiceData` objects and never reads a raw table. Candidates
 are built **one quarter at a time** (:meth:`ChoiceData.batches`): all the test
 candidates of a window together would not fit in memory. Each event (a person in a quarter)
-keeps its chosen rounds and the uniform sample of ``candidates.eval_sampler`` (all the others by
-default), the same for every model. A training set can ask for the candidates of
+keeps all of them, the same for every model. A training set can ask for the candidates of
 ``candidates.train_sampler`` (:meth:`ChoiceData.sampled_batches`).
 
 Ablations are the ``active_sources`` passed to :meth:`Ranker.fit`, the same for
@@ -86,22 +85,15 @@ class ChoiceData:
         return ChoiceData(events, self.tables, self.pipeline, self.histories, self.person_features, cands)
 
     def batches(self) -> Iterator[ChoiceData]:
-        """One :class:`ChoiceData` per quarter, with its candidates."""
-        yield from self._quarters(C.sample_eval)
-
-    def _quarters(self, sample) -> Iterator[ChoiceData]:
-        """One :class:`ChoiceData` per quarter, its candidates drawn by ``sample`` from all of the quarter's
-        (or from the candidates already held)."""
+        """One :class:`ChoiceData` per quarter, with all its candidates."""
         if self._candidates is not None:
             for _, ev in self.events.group_by("quarter", maintain_order=True):
-                held = self._candidates.filter(pl.col("event_id").is_in(ev["event_id"].implode()))
-                # a scoring view has no labels: its candidates were sampled already
-                yield self.subset(ev, sample(held, self.pipeline) if "is_chosen" in held.columns else held)
+                yield self.subset(ev)
             return
         pool = C.candidate_pool(self.tables, self.pipeline)
         for quarter in sorted(self.events["quarter"].unique()):
             ev = self.events.filter(pl.col("quarter") == quarter)
-            yield self.subset(ev, sample(C.build_candidates(ev, self.tables, self.pipeline, pool), self.pipeline))
+            yield self.subset(ev, C.build_candidates(ev, self.tables, self.pipeline, pool))
 
     def for_scoring(self) -> ChoiceData:
         """The same data without the answer (:data:`LABEL_COLUMNS`): what :meth:`Ranker.score` receives.
@@ -121,8 +113,9 @@ class ChoiceData:
 
     def sampled_batches(self) -> Iterator[ChoiceData]:
         """One :class:`ChoiceData` per quarter with the candidates of ``candidates.train_sampler``, drawn from
-        all of the quarter's candidates (not from the evaluation sample): what a model trains on."""
-        yield from self._quarters(C.sample_train)
+        all of the quarter's: what a model trains on."""
+        for b in self.batches():
+            yield b.subset(b.events, C.sample_train(b.candidates, self.pipeline))
 
 
 @runtime_checkable

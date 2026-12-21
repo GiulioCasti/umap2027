@@ -15,6 +15,20 @@ SCHEMA: dict[str, dict[str, pl.DataType]] = {
     # One completed, dated VC round. amount is null when undeclared, never zero.
     # date_quality: declared | jan1 (declared on 1 January, often year only) | repaired.
     "rounds": {"round_id": S, "company_id": S, "date": D, "quarter": S, "stage": S, "amount": F, "date_quality": S},
+    # A VC round that never closed (failed, postponed, still open at the extraction), dated by when it was open:
+    # only a candidate, never a choice. Not in rounds, so the histories, the market and the portfolios, which read
+    # rounds, cannot hold it. amount = the amount sought, never null.
+    "uncompleted_rounds": {
+        "round_id": S,
+        "company_id": S,
+        "date": D,
+        "quarter": S,
+        "stage": S,
+        "amount": F,
+        "date_quality": S,
+    },
+    # The people linked to an uncompleted round (in talks for it): not a candidate for them.
+    "uncompleted_people": {"person_id": S, "round_id": S},
     "companies": {
         "company_id": S,
         "sector": S,
@@ -51,13 +65,15 @@ SCHEMA: dict[str, dict[str, pl.DataType]] = {
     # amount up to and including that year (rebuilt from dated rounds, never a
     # snapshot). Only years in which the org invested; use the latest year < t.year.
     "org_years": {"org_id": S, "year": I, "n_investments": I, "median_round_amount": F},
-    # The startup of a round as of the year before the round (every value dated by then):
+    # The startup of a round (uncompleted ones included) as of the year before the round (every value dated by then):
     # path = first | other | non_vc (earlier deals); team_* null = team unknown.
-    "startups": {"round_id": S, "path": S, "team_size": I, "team_experience": F, "team_women": B},
+    "startups": {"round_id": S, "path": S, "team_size": I},
 }
 
 KEYS: dict[str, list[str]] = {
     "rounds": ["round_id"],
+    "uncompleted_rounds": ["round_id"],
+    "uncompleted_people": ["person_id", "round_id"],
     "companies": ["company_id"],
     "people": ["person_id"],
     "orgs": ["org_id"],
@@ -73,6 +89,9 @@ PATHS = ("first", "other", "non_vc")
 # (child table, column, parent table, parent key)
 REFERENCES = [
     ("rounds", "company_id", "companies", "company_id"),
+    ("uncompleted_rounds", "company_id", "companies", "company_id"),
+    ("uncompleted_people", "person_id", "people", "person_id"),
+    ("uncompleted_people", "round_id", "uncompleted_rounds", "round_id"),
     ("person_rounds", "person_id", "people", "person_id"),
     ("person_rounds", "round_id", "rounds", "round_id"),
     ("person_rounds", "org_id", "orgs", "org_id"),
@@ -81,13 +100,20 @@ REFERENCES = [
     ("affiliations", "person_id", "people", "person_id"),
     ("affiliations", "org_id", "orgs", "org_id"),
     ("org_years", "org_id", "orgs", "org_id"),
-    ("startups", "round_id", "rounds", "round_id"),
+    ("startups", "round_id", "all_rounds", "round_id"),  # all_rounds: rounds and uncompleted_rounds
 ]
 
 
 def quarter_of(date: pl.Expr) -> pl.Expr:
     """``2022Q1``-style label; every adapter uses this so quarters compare across datasets."""
     return pl.format("{}Q{}", date.dt.year(), date.dt.quarter())
+
+
+def all_rounds(tables: dict[str, pl.DataFrame]) -> pl.DataFrame:
+    """``rounds`` and ``uncompleted_rounds`` together: every round that can be a candidate. Only to look a candidate
+    up; what describes the past (histories, market, portfolios, reference cuts) reads ``rounds``."""
+    columns = list(SCHEMA["rounds"])
+    return pl.concat([tables["rounds"].select(columns), tables["uncompleted_rounds"].select(columns)])
 
 
 def validate(tables: dict[str, pl.DataFrame]) -> None:
@@ -117,19 +143,26 @@ def validate(tables: dict[str, pl.DataFrame]) -> None:
         if df.select(key).is_duplicated().any():
             errors.append(f"{name}: duplicated key {key}")
 
+    parents = {**tables, "all_rounds": all_rounds(tables)}
     for child, col, parent, key in REFERENCES:
         dangling = (
-            tables[child].filter(pl.col(col).is_not_null() & ~pl.col(col).is_in(tables[parent][key].implode())).height
+            tables[child].filter(pl.col(col).is_not_null() & ~pl.col(col).is_in(parents[parent][key].implode())).height
         )
         if dangling:
             errors.append(f"{child}.{col}: {dangling} rows not in {parent}.{key}")
 
-    r = tables["rounds"]
+    r, u, both = tables["rounds"], tables["uncompleted_rounds"], parents["all_rounds"]
     rules = {
-        "rounds: null date": r["date"].is_null().sum(),
-        "rounds: amount <= 0 (unknown must be null)": (r["amount"] <= 0).sum(),
-        "rounds: stage outside STAGES": (~r["stage"].is_in(STAGES)).sum(),
-        "rounds: quarter inconsistent with date": r.filter(pl.col("quarter") != quarter_of(pl.col("date"))).height,
+        "uncompleted_rounds: round also in rounds": u.join(r, on="round_id", how="semi").height,
+        "uncompleted_rounds: null amount": u["amount"].is_null().sum(),
+        "uncompleted_rounds: date not declared": (u["date_quality"] != "declared").sum(),
+        "uncompleted_rounds: company with a completed round in the quarter": u.join(
+            r.filter(pl.col("date_quality") == "declared"), on=["company_id", "quarter"], how="semi"
+        ).height,
+        "rounds: null date": both["date"].is_null().sum(),
+        "rounds: amount <= 0 (unknown must be null)": (both["amount"] <= 0).sum(),
+        "rounds: stage outside STAGES": (~both["stage"].is_in(STAGES)).sum(),
+        "rounds: quarter inconsistent with date": both.filter(pl.col("quarter") != quarter_of(pl.col("date"))).height,
         "person_rounds: date differs from the round's": tables["person_rounds"]
         .join(r.select("round_id", pl.col("date").alias("_d")), on="round_id")
         .filter(pl.col("date") != pl.col("_d"))
@@ -152,7 +185,6 @@ def validate(tables: dict[str, pl.DataFrame]) -> None:
         .height,
         "startups: path outside PATHS": (~tables["startups"]["path"].is_in(PATHS)).sum(),
         "startups: team_size <= 0 (unknown must be null)": (tables["startups"]["team_size"] <= 0).sum(),
-        "startups: team_experience NaN (unknown must be null)": tables["startups"]["team_experience"].is_nan().sum(),
         "affiliations: start_year null but not undated": tables["affiliations"]
         .filter(pl.col("start_year").is_null() != (pl.col("date_quality") == "undated"))
         .height,

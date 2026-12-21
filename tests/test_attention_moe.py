@@ -55,9 +55,6 @@ def test_gate_weights(d, fitted):
     assert (w.select(pl.sum_horizontal(W)).to_series() - 1).abs().max() < 1e-5
     assert w.filter(pl.col("n_org") == 0)["w_org"].max() == 0
     assert w.filter(pl.col("n_person") == 0)["w_person"].max() in (0, None)
-    r = fitted.responsibilities(val)
-    assert r.height == val.events["choices"].list.len().sum()  # one row per chosen round
-    assert (r.select(pl.sum_horizontal("^r_.*$")).to_series() - 1).abs().max() < 1e-5
 
 
 def test_inactive_source_and_single_source(d):
@@ -67,8 +64,7 @@ def test_inactive_source_and_single_source(d):
     assert (w.select("w_org", "w_network").to_numpy() == 0).all()
     one = small()
     one.fit(d[("W1", "train")], None, ("person",))
-    b = next(d[("W1", "val")].batches()).for_scoring()
-    assert np.allclose(one.score(b)["score"], one.expert_scores(b, "person")["score"], atol=1e-5)
+    assert np.allclose(one.source_weights(d[("W1", "val")])["w_person"], 1)  # the mixture is that expert
 
 
 def test_no_market_expert(d, fitted):

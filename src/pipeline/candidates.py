@@ -1,7 +1,9 @@
 """Step 3: the choice set of every event.
 
-The candidates of an event (a person in a quarter) are every VC round of that quarter,
-except the person's other rounds of the quarter that are not choices (follow-ons, ...),
+The candidates of an event (a person in a quarter) are every VC round of that quarter, the uncompleted ones
+included (``candidates.uncompleted``: rounds that were open but never closed, always negatives, table
+``uncompleted_rounds``), except the person's other rounds of the quarter that are not choices (follow-ons, uncompleted rounds
+they were in talks for, ...),
 the rounds of companies already in the portfolio of the person or of their org at the cut
 (:func:`pipeline.histories.represented_org`, never the org of a chosen round, which is the
 answer), before the cut (as in :mod:`pipeline.events`, where an investment there is never a
@@ -13,8 +15,7 @@ All events of all windows times ~3,000 rounds per quarter would be ~90M rows, to
 many to hold at once, so the set is built **one quarter at a time**
 (:func:`iter_candidates`); :func:`candidate_stats` summarises it the same way.
 
-Every model is scored, per event, on all the candidates of the quarter (:func:`sample_eval`;
-a number = a uniform sample of that size, the chosen rounds included). Training uses
+Every model is scored, per event, on all the candidates of the quarter. Training uses
 :func:`sample_train`: one list per event of ``candidates.train_sampler.n_candidates`` (1,000), its
 n chosen rounds and 1,000 − n uniform negatives, all the candidates when the quarter has fewer.
 """
@@ -30,15 +31,17 @@ import polars as pl
 
 from pipeline.events import chosen
 from pipeline.histories import represented_org
+from pipeline.schema import all_rounds
 
 
 def candidate_pool(tables: dict[str, pl.DataFrame], pipeline: dict[str, Any]) -> pl.DataFrame:
     """The rounds that can be candidates, with their quarter and company.
 
     With ``events.exclude_jan1_rounds`` the rounds dated 1 January or repaired are
-    not candidates either (their quarter is not known).
+    not candidates either (their quarter is not known). With ``candidates.uncompleted`` the
+    uncompleted rounds are candidates too.
     """
-    pool = tables["rounds"]
+    pool = all_rounds(tables) if pipeline["candidates"]["uncompleted"] else tables["rounds"]
     if pipeline["events"]["exclude_jan1_rounds"]:
         pool = pool.filter(pl.col("date_quality") == "declared")
     return pool.select("quarter", "round_id", "company_id")
@@ -61,8 +64,11 @@ def build_candidates(
     picks = chosen(events).select("event_id", "round_id", "company_id")
     company = tables["rounds"].select("round_id", "company_id")
     pr = tables["person_rounds"].join(tables["rounds"].select("round_id", "company_id", "quarter"), on="round_id")
-    # The person's other rounds of that quarter (follow-ons, ...): neither chosen nor alternatives.
-    own = pr.select("person_id", "quarter", "round_id").unique().with_columns(pl.lit(True).alias("_own"))
+    # The person's other rounds of that quarter (follow-ons, uncompleted rounds in talks, ...): neither chosen nor
+    # alternatives.
+    talks = tables["uncompleted_people"].join(tables["uncompleted_rounds"].select("round_id", "quarter"), on="round_id")
+    keys = ["person_id", "quarter", "round_id"]
+    own = pl.concat([pr.select(keys), talks.select(keys)]).unique().with_columns(pl.lit(True).alias("_own"))
     # The portfolio before the cut of the person and of their org at the cut (never read from the choices).
     org = (
         events.select("event_id", "cut")
@@ -166,11 +172,4 @@ def sample_candidates(candidates: pl.DataFrame, n_candidates: int | None, seed: 
 def sample_train(candidates: pl.DataFrame, pipeline: dict[str, Any]) -> pl.DataFrame:
     """The training candidates: :func:`sample_candidates` with ``candidates.train_sampler``."""
     n = pipeline["candidates"]["train_sampler"]["n_candidates"]
-    return sample_candidates(candidates, n, pipeline["seeds"]["candidates"])
-
-
-def sample_eval(candidates: pl.DataFrame, pipeline: dict[str, Any]) -> pl.DataFrame:
-    """The candidates every model is scored on: :func:`sample_candidates` with ``candidates.eval_sampler``
-    (``n_candidates`` null = all the quarter's candidates)."""
-    n = pipeline["candidates"]["eval_sampler"]["n_candidates"]
     return sample_candidates(candidates, n, pipeline["seeds"]["candidates"])

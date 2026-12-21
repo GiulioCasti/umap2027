@@ -25,4 +25,8 @@ def test_every_figure_from_a_full_set_of_runs(tmp_path):
     assert {"01_hit_curve", "02_model_differences", "03_ablations_NDCG10", "04_gate_by_investor_type",
             "06_weights_and_ablations", "07_experts_alone", "11_split_by_angel", "14_gate_by_role",
             "15_AUC_by_role_group"} <= names  # fmt: skip
+    tests = pl.read_csv(tmp_path / "val" / "figures" / "tests.csv")
+    assert {"models", "split", "split, by angel", "ablations, LightGBM", "ablations, Attention MoE",
+            "Attention MoE − LightGBM, by investor type"} <= set(tests["family"])  # fmt: skip
+    assert set(tests["metric"]) == {"NDCG@10", "AUC"} and (tests["p_holm"] >= tests["p_value"]).all()
     assert all(f.exists() and f.with_suffix(".pdf").exists() for f in written)
