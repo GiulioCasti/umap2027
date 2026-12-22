@@ -224,19 +224,10 @@ solo i round prima del 1° gennaio dell'anno del taglio. Formula, kernel, distri
 [features.md](features.md).
 
 Il candidato da solo (`features/candidate.py`), con gli stessi valori per LightGBM e per i transformer:
-le sue celle (`round_cells`) e due **conteggi d'accesso** (`PRIORS`), ognuno della sua fonte e presente
-solo quando la fonte è attiva:
-
-- `prior_network`: quanti co-investitori abituali della persona hanno investito nell'azienda candidata in
-  un round con data < `cut`;
-- `prior_org`: quanti co-investitori abituali del fondo della persona al taglio lo hanno fatto. I
-  co-investitori del fondo seguono la regola della rete (passaggio 4) applicata ai round del fondo: almeno
-  `histories.network.min_shared_rounds` round in comune nei `window_years` anni prima del taglio, mai il fondo
-  stesso (`Histories.org_coinvestors`); 0 senza fondo al taglio. Il fondo stesso non ha un conteggio: le
-  aziende del suo portafoglio non sono candidati (passaggio 3).
-
-Il round candidato non conta mai (data ≥ `cut`); un investitore nelle due reti conta in entrambi i
-conteggi. Misure: [features.md](features.md), sezione B.3.
+le sue celle (`round_cells`), solo attributi. Nessun modello vede l'identità dell'azienda o dei suoi
+investitori, né quanti co-investitori abituali della persona o del fondo ci hanno già investito: un conteggio così lega il
+candidato per identità di azienda e investitori, è un segnale collaborativo, fuori da un approccio content-based.
+Misure di quel segnale: [features.md](features.md), sezione B.3.
 
 ### 7. Modelli e valutazione (`models/`, `evaluation.py`, `experiments.py`)
 
@@ -249,9 +240,8 @@ conteggi. Misure: [features.md](features.md), sezione B.3.
   l'NDCG@10 sugli ultimi trimestri dell'addestramento, la stessa metrica della ricerca. Le tabelle restano intere per i modelli a grafo, che devono rispettare
   `date < cut` da sé.
 - **Modelli.** Il punteggio casuale (riferimento), LightGBM LambdaRank (il tetto
-  tabellare: colonne di corrispondenza, caratteristiche della persona, il candidato da solo e i
-  conteggi d'accesso `prior_network` e `prior_org` delle fonti attive, con gli stessi valori dei
-  transformer, `features/candidate.py`), `SplitByAngel`
+  tabellare: colonne di corrispondenza, caratteristiche della persona, il candidato da solo, con gli
+  stessi valori dei transformer, `features/candidate.py`), `SplitByAngel`
   (una copia del modello per gli angel e una per gli altri: controllo di robustezza in appendice;
   negli esperimenti `AttentionMoE split`, con i `params` dell'AttentionMoE), `AttentionMoE`
   (un mixture of experts con un esperto transformer sulla storia di ogni fonte, attenzione alternata sulla riga e
@@ -263,13 +253,12 @@ conteggi. Misure: [features.md](features.md), sezione B.3.
   (`models/attention.py`, il modello B: gli **stessi ingressi** dell'`AttentionMoE` e gli stessi pezzi di
   `models/tokens.py`: righe di celle, valore più identità della colonna, come in FT-Transformer e
   TabPFN; settore, stadio, paese, percorso; importo, età dell'azienda, team, stadio come numero, anni
-  prima del taglio con il *piecewise linear encoding*; niente lead né identificativi degli investitori;
-  quanti co-investitori abituali della persona e del fondo sono già nell'azienda candidata; colonne del mercato; la riga della
+  prima del taglio con il *piecewise linear encoding*; niente lead né identificativi degli investitori; colonne del mercato; la riga della
   persona con gli ingressi del gate dell'`AttentionMoE`. Diverso solo nell'architettura: le righe di
   persona, fondo e rete stanno in un contesto unico con l'etichetta della fonte, attenzione alternata
   sulla colonna e sulla riga, cross-attention del candidato colonna per colonna e un punteggio libero:
   un MLP di [media della cross-attention a | media di a ⊙ q | persona], più la popolarità g(c) del candidato
-  (`tokens.Popularity`: un MLP sul token [ROW] del candidato più il mercato, senza accesso, storie né
+  (`tokens.Popularity`: un MLP sul token [ROW] del candidato più il mercato, senza storie né
   persona). Il mercato entra solo in g(c): il resto del modello legge il [ROW] senza m. Il candidato da
   solo entra solo in g(c), un numero per candidato. Storie: `features.history`, come ogni modello; l'epoca si
   sceglie sugli ultimi trimestri

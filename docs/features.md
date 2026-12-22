@@ -7,14 +7,14 @@ Le feature sono di tre gruppi:
 | Gruppo | Unità | Quante | Dove nel codice |
 |---|---|---|---|
 | A. caratteristiche dell'investitore | una riga per evento | 9 (7 numeriche, 2 categoriche) | `person_features.py`, `features/event.py` |
-| B. attributi del candidato | una riga per round; i conteggi d'accesso per (evento, candidato) | 7 categorici per le corrispondenze (5 del round, 2 della startup); 8 celle del candidato da solo (4 categoriche, 4 numeriche); 2 conteggi d'accesso | `features/match.round_attributes`, `features/candidate.py`, tabella `startups` |
+| B. attributi del candidato | una riga per round | 7 categorici per le corrispondenze (5 del round, 2 della startup); 8 celle del candidato da solo (4 categoriche, 4 numeriche) | `features/match.round_attributes`, `features/candidate.py`, tabella `startups` |
 | C. colonne di corrispondenza | una riga per (evento, candidato) | 28 numeriche | `features/match.match_features` |
 
 Il candidato entra nei modelli in due modi. Attraverso le colonne di corrispondenza (C), che
 confrontano i suoi sette attributi con le storie delle fonti; e da solo (`features/candidate.py`,
 gli stessi valori per tutti i modelli): le sue celle (`round_cells`: settore, stadio, paese, percorso;
 importo, età dell'azienda, team, stadio come numero), che LightGBM legge come colonne `cand_*` e i
-transformer come celle della riga del candidato, e i conteggi d'accesso (B.3).
+transformer come celle della riga del candidato. Nessun conteggio di chi ha già investito nell'azienda (B.3).
 
 **Regola temporale.** Tutto ciò che un modello vede ha data < `cut` (1° giorno del trimestre
 della scelta). Le misure annuali si leggono all'anno `cut.year − 1`; paesi e quintili usano i
@@ -117,7 +117,7 @@ qualunque tipo.
 | Modello | Numeriche | Categoriche |
 |---|---|---|
 | AttentionMoE (gate) | `n_person`, `n_org`, `n_network`, `org_size` in log(1+x); `years_since_last`; indicatore 0/1 di mancante per `org_size` e `years_since_last` (il mancante vale 0); `org_median_round_amount` in log(1+x) con il suo indicatore di mancante; tutte standardizzate sull'addestramento (`attention_moe.GateInputs`). Attention riceve le stesse caratteristiche nella riga della persona. **Non usa** `n_past_rounds` (gli stessi round di `n_person`). | one-hot: una colonna 0/1 per categoria vista in addestramento; `null` (la fascia di ruolo degli angel, che non hanno un fondo: lo dice già il tipo d'investitore) e una categoria mai vista valgono tutti zeri |
-| LightGBM | tutte tranne `n_past_rounds`, grezze (i mancanti restano mancanti); in più gli attributi del candidato da soli (`cand_*`: settore, stadio, paese, percorso come categorie; importo, età, team, stadio come numero) e i conteggi d'accesso `prior_network` e `prior_org` (sezione B.3), con gli stessi valori che i transformer leggono come celle (`features/candidate.py`) | categoriche native di LightGBM: codici interi del vocabolario dell'addestramento, gli alberi raggruppano le categorie da soli; null o mai vista = mancante |
+| LightGBM | tutte tranne `n_past_rounds`, grezze (i mancanti restano mancanti); in più gli attributi del candidato da soli (`cand_*`: settore, stadio, paese, percorso come categorie; importo, età, team, stadio come numero) con gli stessi valori che i transformer leggono come celle (`features/candidate.py`) | categoriche native di LightGBM: codici interi del vocabolario dell'addestramento, gli alberi raggruppano le categorie da soli; null o mai vista = mancante |
 
 Il gate dell'AttentionMoE dà a ogni fonte con una storia un logit `W x + b`, quindi ogni categoria ha
 un peso proprio verso ogni fonte. Una fonte con la storia vuota (dimensione 0) è mascherata: per quell'evento
@@ -189,26 +189,15 @@ Quote tra i candidati della validazione di W1 e, tra parentesi, tra i round scel
 | `country` | United Kingdom 30,5 (31,7) · France 11,5 (12,2) · Germany 10,1 (14,4) · Spain 6,1 (3,9) · Sweden 5,3 (6,3) · Netherlands 4,1 (3,9) · Switzerland 4,1 (3,5) · Denmark 3,1 (3,0) · Ireland 2,9 (1,4) · Finland 2,9 (2,9) · Belgium 2,6 (2,2) · Italy 2,5 (2,1) · Norway 2,0 (1,6) · Poland 2,0 (1,6) · other 2,0 (1,5) · Estonia 1,4 (2,8) · Austria 1,1 (1,3) · Hungary 1,1 (0,2) · Portugal 1,0 (0,9) · Russia 0,9 (0,5) · Bulgaria 0,7 (0,3) · Lithuania 0,6 (1,0) · Czech Republic 0,6 (0,4) · Luxembourg 0,4 (0,3) · Iceland 0,2 (0,2) · Greece 0,2 (0,1) |
 | `sector` | Software 38,9 (49,1) · Commercial Services 9,2 (7,5) · Pharmaceuticals and Biotechnology 5,3 (5,6) · Consumer Non-Durables 4,7 (3,4) · Healthcare Devices and Supplies 4,4 (2,9) · Services (Non-Financial) 3,8 (3,5) · Commercial Products 3,5 (2,4) · Computer Hardware 3,3 (2,5) · Healthcare Technology Systems 3,1 (3,4) · Media 2,6 (1,9) · Other Financial Services 2,4 (2,4) · Transportation 2,1 (1,5) · Healthcare Services 2,0 (2,6) · Consumer Durables 1,9 (1,3) · Retail 1,6 (1,6) · Restaurants, Hotels and Leisure 1,6 (1,1) · Apparel and Accessories 1,2 (0,9) · Energy Equipment 1,0 (0,8) · Insurance 0,8 (1,0) · Agriculture 0,8 (0,5) · IT Services 0,7 (0,5) · Commercial Transportation 0,6 (0,3) · Energy Services 0,6 (0,5) · Chemicals and Gases 0,5 (0,3) · Capital Markets/Institutions 0,5 (0,4) · Communications and Networking 0,5 (0,3) · Exploration, Production and Refining 0,4 (0,2) · Semiconductors 0,4 (0,4) · Containers and Packaging 0,4 (0,3) · Other Materials 0,3 (0,2) · Commercial Banks 0,2 (0,1) · Other Business Products and Services 0,2 (0,2) · Utilities 0,2 (0,2) · Textiles 0,1 (0,1) · Metals, Minerals and Mining 0,1 (0,2) · Construction (Non-Wood) 0,1 (0,1) · Other Energy, Forestry, Other Consumer Products and Services, Other Healthcare < 0,1 |
 
-### B.3 Chi ha già investito nell'azienda: `prior_network`, `prior_org`
+### B.3 Chi ha già investito nell'azienda: non usato
 
-Due conteggi d'accesso per (evento, candidato), in `features/candidate.py` (`PRIORS`):
+Nessun modello vede quanti co-investitori abituali della persona (la rete) o del suo fondo al taglio hanno già
+investito nell'azienda candidata prima del taglio. Un conteggio così lega il candidato per identità di azienda e
+investitori: è un segnale collaborativo, fuori da un approccio content-based. Il fondo e la rete restano fonti di contenuto:
+i loro round entrano solo come attributi (settore, stadio, paese, importo…), mai come identità.
 
-- **`prior_network`**: quanti co-investitori abituali della persona (la rete, `Histories.coinvestors`) hanno
-  investito nell'azienda candidata in un round con data < `cut`.
-- **`prior_org`**: quanti co-investitori abituali del **fondo della persona al taglio** (`histories.org_at_t`)
-  hanno investito nell'azienda candidata in un round con data < `cut`. Co-investitori del fondo = gli
-  investitori di `org_rounds` con almeno `histories.network.min_shared_rounds` (2) round in comune con il fondo
-  nei `histories.network.window_years` (3) anni prima del taglio, mai il fondo stesso: la regola della rete
-  della persona applicata ai round del fondo (`Histories.org_coinvestors`). Vale 0 senza fondo al taglio.
-- Il round candidato non conta mai (ha data ≥ `cut`). I due conteggi sono indipendenti: un investitore che sta
-  in entrambe le reti conta in entrambi.
-
-**Perché.** Chi ha già investito nell'azienda è una via d'accesso al round. Il fondo stesso non ha un
-conteggio, perché le aziende del suo portafoglio non sono candidati (passaggio 3 di [design.md](design.md));
-i suoi co-investitori abituali sì, e sono la via d'accesso del fondo, come la rete lo è della persona. Ogni
-conteggio appartiene alla sua fonte: c'è solo quando la fonte è attiva, e l'ablazione della fonte lo toglie.
-
-**Quanto separa** (validazione di W1, tutti i candidati): quota di scelte e di non scelti con il conteggio > 0.
+**Quanto separava** (validazione di W1, tutti i candidati): quota di scelte e di non scelti con il conteggio > 0,
+per il conteggio della rete (`prior_network`) e del fondo (`prior_org`).
 
 | | Scelte | Non scelti |
 |---|---|---|
@@ -216,15 +205,8 @@ conteggio appartiene alla sua fonte: c'è solo quando la fonte è attiva, e l'ab
 | `prior_org` > 0 e `prior_network` = 0 | 3,4% | 0,53% |
 | almeno uno dei due > 0 | 7,1% | 0,68% |
 
-Tre quarti delle scelte con `prior_org` > 0 non hanno co-investitori della persona nell'azienda: il fondo porta
-un accesso che la rete della persona non vede.
-
-**Nei modelli.** LightGBM li legge grezzi, come colonne (il guadagno di `prior_network` va alla rete, quello di
-`prior_org` al fondo in `importance_by_source`). I transformer li leggono come celle numeriche, log(1 + conteggio)
-con il *piecewise linear encoding*; i confini sono lo 0 e i quantili dei candidati d'addestramento con un
-conteggio positivo (`RoundTokenizer.learn_priors`). `Attention` somma le celle delle fonti attive al token [ROW] del
-candidato; l'AttentionMoE somma ognuna solo alla copia del candidato dell'esperto della sua fonte
-([attention_moe.md](attention_moe.md)).
+Un segnale forte ma raro: riguarda il 7% delle scelte. Sulle run provvisorie della validazione di W1, gli eventi
+con una scelta così (7,7%) avevano un NDCG@10 di 0,17–0,21 contro 0,07–0,09 degli altri.
 
 ---
 
@@ -309,15 +291,14 @@ all'inizio).
 
 **LightGBM LambdaRank** (`models/lgbm.py`). Le 28 colonne di corrispondenza, 8 caratteristiche
 dell'investitore (tutte tranne `n_past_rounds`: 6 numeriche e 2 categoriche), le 8 celle del
-candidato da solo (`cand_*`) e i 2 conteggi d'accesso sono le 46 colonne di un modello che ordina
+candidato da solo (`cand_*`) sono le 44 colonne di un modello che ordina
 i candidati dell'evento. È il tetto: non dice quale fonte governa la scelta.
 
 **AttentionMoE e Attention** leggono le storie round per round e non le colonne di persona, fondo
 e rete; delle colonne di corrispondenza usano solo le 7 del mercato, e solo nella popolarità g(c) del
 candidato ([attention_moe.md](attention_moe.md)).
 
-**Ablazioni** (`sources:` in configurazione). Senza una fonte un modello non vede nulla che venga da lei: non le sue righe, non il suo conteggio d'accesso,
-non le sue celle della persona (`models.base.SOURCE_CELLS`). Le celle sono: persona → `n_person` e anni dall'ultimo
+**Ablazioni** (`sources:` in configurazione). Senza una fonte un modello non vede nulla che venga da lei: non le sue righe, non le sue celle della persona (`models.base.SOURCE_CELLS`). Le celle sono: persona → `n_person` e anni dall'ultimo
 round (calcolati dai suoi round); fondo → `n_org`, `org_size`, importo mediano del fondo; rete → `n_network`;
 mercato → nessuna (le sue quote stanno sul candidato). Non valgono 0 (che vorrebbe dire «storia vuota»): non ci
 sono. In LightGBM escono le colonne, nella riga della persona dei transformer le celle si spengono con la maschera,

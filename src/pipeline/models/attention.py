@@ -1,7 +1,7 @@
 """One transformer over the rounds of every source: the prediction model (B).
 
-The same inputs as the AttentionMoE (:mod:`.tokens`: the same history rows, candidate rows, person row,
-access counts and market columns) and the same pieces, but no source is kept apart and the score is
+The same inputs as the AttentionMoE (:mod:`.tokens`: the same history rows, candidate rows, person row
+and market columns) and the same pieces, but no source is kept apart and the score is
 free: B - AttentionMoE is what keeping the sources apart costs.
 
 - **Context**: the rows of person, org and network together (each token plus its source's embedding),
@@ -10,10 +10,8 @@ free: B - AttentionMoE is what keeping the sources apart costs.
   others'.
 - **Candidate**: its cells (``row_layers``, shared with the history rows). The popularity g(c) is read from
   its ``[ROW]`` token plus the market shares m (:class:`.tokens.Popularity`): what the round is and the
-  market, never the access, the histories or the person. The market enters only g. The access counts of the
-  active sources (``prior_network`` with the network, ``prior_org`` with the org) are added to the ``[ROW]``
-  token (without m), and every cell passes through an
-  MLP, q; each cell of q attends to the same column of the context (:func:`.tokens.column_readout`), never
+  market, never the histories or the person. The market enters only g. The ``[ROW]`` token (without m) and
+  every cell pass through an MLP, q; each cell of q attends to the same column of the context (:func:`.tokens.column_readout`), never
   to the other candidates: a.
 - **Score**: an MLP (3d -> d -> 1, GELU) of [mean a | mean a * q | u] (the means over the candidate's cells,
   u the person) plus g(c). The only term of the candidate alone is g(c), one number per candidate; q
@@ -24,7 +22,7 @@ chosen round, the event's other chosen rounds left out, weighted 1/n so that eve
 count is chosen by NDCG@10 on the last ``early_stopping_quarters`` quarters of the training events (trained on the
 others), then the model is trained again on all of them for that many epochs: the validation set is
 never seen. Ablations drop the rows of a source (the market: its share cells, so g reads
-the ``[ROW]`` token alone; the network: also ``prior_network``; the org: also ``prior_org``). Runs on the GPU
+the ``[ROW]`` token alone). Runs on the GPU
 when there is one.
 """
 
@@ -38,7 +36,6 @@ import polars as pl
 import torch
 from torch import nn
 
-from pipeline.features.candidate import PRIORS
 from pipeline.histories import SOURCES
 from pipeline.models.base import ChoiceData
 from pipeline.models.tokens import (
@@ -67,7 +64,6 @@ class _Net(nn.Module):
     def __init__(self, tok: RoundTokenizer, active, d, layers, row_layers, heads, dropout):
         super().__init__()
         self.categorical, self.numeric = tok.categorical, tok.numeric
-        self.priors = [s for s in PRIORS if s in active]  # the access counts of the active sources
         T = 1 + len(self.categorical) + len(self.numeric)
         self.cells = Cells(tok.cat_sizes, tok.edges, d, row_layers, heads, dropout)
         self.src = nn.Embedding(len(TOKEN_SOURCES), d)
@@ -87,8 +83,6 @@ class _Net(nn.Module):
         x, bias = self.context(h, years, b["H_mask"], self.cells.edges_years_before, extra=user)
         c, on = candidate_tokens(self.cells, b, self.categorical, self.numeric)
         row, g = c[:, :, 0], self.popularity(self.cells, c[:, :, 0], b["C_mkt"])  # the market only in g
-        for s in self.priors:
-            row = row + self.cells.numeric_cell(f"prior_{s}", b[f"C_prior_{s}"])
         q = self.cand(torch.cat([row.unsqueeze(2), c[:, :, 1:]], 2))
         a = column_readout(self.read, q, x, bias)
         w = on.unsqueeze(-1).float()

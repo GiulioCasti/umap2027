@@ -6,7 +6,6 @@ import torch
 from pipeline import evaluation as V
 from pipeline import events as E
 from pipeline.experiments import make_model
-from pipeline.features.candidate import prior_network
 from pipeline.features.event import event_features
 from pipeline.models.base import SourceWeighted
 from synthetic import RANDOM_PIPELINE, make_random_tables
@@ -89,12 +88,10 @@ def changed_experts(m, b, other) -> list[bool]:
 
 
 def test_popularity_is_shared_and_sees_only_the_round_and_the_market(d, fitted):
-    """g(c) is the same in every expert: it moves with the market, never with the access counts, the histories or the
-    person. The market enters only g: no expert's q moves with it. The market shares are PLE cells; without the market g reads none."""
+    """g(c) is the same in every expert: it moves with the market, never with the histories or the person. The market enters only g: no expert's q moves with it. The market shares are PLE cells; without the market g reads none."""
     t = fitted._arrays(next(d[("W1", "val")].batches()).for_scoring(), with_label=False)
     b = fitted._batch(t, np.arange(len(t["C_mask"])))
     changes = {
-        "access": dict(b, C_prior_network=b["C_prior_network"] + 2.0, C_prior_org=b["C_prior_org"] + 2.0),
         "history": dict(b, H_num=b["H_num"] + 1.0),
         "person": dict(b, U_num=b["U_num"] + 1.0),
         "market": dict(b, C_mkt=b["C_mkt"] - 1.0),
@@ -109,7 +106,7 @@ def test_popularity_is_shared_and_sees_only_the_round_and_the_market(d, fitted):
     on = b["C_mask"]
     assert len(got) == 1 + len(changes)  # one g per pass, shared by the three experts
     same = {k: torch.equal(g[on], got[0][on]) for k, g in zip(changes, got[1:], strict=True)}
-    assert same == {"access": True, "history": True, "person": True, "market": False}
+    assert same == {"history": True, "person": True, "market": False}
     assert changed_experts(fitted, b, changes["market"]) == [True] * 3  # the market reaches every expert, through g
     q = []
     hooks = [c.register_forward_hook(lambda mod, inp, out: q.append(out)) for c in fitted.net.cand.values()]
@@ -147,14 +144,9 @@ def test_each_expert_reads_only_its_cells_of_the_person_row(d, fitted):
     assert changed_experts(fitted, b, dict(b, U_cat=role)) == [True] * 3
 
 
-def test_no_investor_ids_and_access_counts_only_in_their_expert(d, fitted):
+def test_no_ids_and_no_access_counts(d, fitted):
     t = fitted._arrays(next(d[("W1", "val")].batches()).for_scoring(), with_label=False)
-    assert not [k for k in t if k.endswith("_inv")]
-    b = fitted._batch(t, np.arange(len(t["C_mask"])))
-    for source in ("network", "org"):
-        k = f"C_prior_{source}"
-        other = dict(b, **{k: torch.rand_like(b[k]) * 3})
-        assert changed_experts(fitted, b, other) == [s == source for s in fitted.experts], source
+    assert not [k for k in t if k.endswith("_inv") or "prior" in k]
 
 
 def test_deterministic(d, fitted):
@@ -200,28 +192,6 @@ def test_placebo_shuffles_the_history_cells():
         assert out["U_num"][0, col[c]] == t["U_num"][1, col[c]]
     for c in ("n_person", "n_network", "years_since_last"):
         assert out["U_num"][0, col[c]] == t["U_num"][0, col[c]]
-
-
-def test_prior_network_only_before_cut(d, t):
-    h = d[("W1", "val")].histories
-    ev = d[("W1", "val")].events
-    co = h.coinvestors(ev["event_id"])
-    e = co.row(0, named=True)
-    cut = ev.filter(pl.col("event_id") == e["event_id"])["cut"][0]
-    rounds = t["rounds"].join(t["org_rounds"].filter(pl.col("org_id") == e["org_id"]), on="round_id")
-    company = rounds["company_id"][0]
-    cand = t["rounds"].filter(pl.col("company_id") == company).sort("date")
-    rows = pl.DataFrame(
-        {"event_id": [e["event_id"]] * cand.height, "round_id": cand["round_id"], "cut": [cut] * cand.height}
-    )
-    got = prior_network(rows, t, h)
-    coinv = co.filter(pl.col("event_id") == e["event_id"])["org_id"]
-    before = (
-        t["org_rounds"]
-        .join(t["rounds"].select("round_id", "company_id", pl.col("date").alias("d")), on="round_id")
-        .filter(pl.col("company_id") == company, pl.col("d") < cut, pl.col("org_id").is_in(coinv.implode()))
-    )
-    assert (got == before["org_id"].n_unique()).all()  # every round of the company: the same rounds before the cut
 
 
 def test_candidates_do_not_look_at_each_other(d, fitted):

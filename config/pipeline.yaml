@@ -151,9 +151,8 @@ models:
     # A mixture of experts: one transformer expert per source with a history (person, org, network) over its
     # own rounds and the person row, the market in the candidate's popularity g shared by every expert, and a
     # gate over the three experts
-    # (src/pipeline/models/attention_moe.py, docs/attention_moe.md). Rows carry attributes only (no investor
-    # ids); the network expert also sees how many of the person's usual co-investors already invested in the
-    # company (prior_network), the org expert how many of the org's did (prior_org).
+    # (src/pipeline/models/attention_moe.py, docs/attention_moe.md). Rows carry attributes only (no ids of
+    # investors or companies).
     # row_layers = attention inside a round (shared); layers = blocks of attention on the column then on
     # the row over each source's history.
     # max_epochs = joint epochs (chosen on the last early_stopping_quarters training quarters), after

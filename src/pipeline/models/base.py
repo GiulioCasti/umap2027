@@ -8,7 +8,7 @@ keeps all of them, the same for every model. A training set can ask for the cand
 
 Ablations are the ``active_sources`` passed to :meth:`Ranker.fit`, the same for
 every model (``sources:`` in ``pipeline.yaml``). Without a source a model sees nothing that comes from it:
-its history, its access count and its person cells (:data:`SOURCE_CELLS`) are not there, not 0.
+its history and its person cells (:data:`SOURCE_CELLS`) are not there, not 0.
 """
 
 from __future__ import annotations

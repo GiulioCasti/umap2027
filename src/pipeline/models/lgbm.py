@@ -2,9 +2,7 @@
 
 Every candidate is a row with the match columns of the active sources (step 6; the market columns
 when the market is active), the candidate's own attributes (:mod:`pipeline.features.candidate`, the
-same values the transformers read as cells: ``cand_*``), ``prior_network`` and ``prior_org`` (how many of
-the usual co-investors of the person, and of the person's org at the cut, already invested in the candidate's
-company; each not there without its source) and the
+same values the transformers read as cells: ``cand_*``) and the
 event's features (:func:`pipeline.features.event.event_features`, without ``n_past_rounds``: the same
 rounds as ``n_person``; without a source, its cells :data:`pipeline.models.base.SOURCE_CELLS`). One query group per event, label = chosen. It learns from the
 training candidates of ``candidates.train_sampler`` (1,000 per event, its chosen rounds and uniform negatives), a quarter at
@@ -20,7 +18,7 @@ import numpy as np
 import polars as pl
 
 from pipeline.config import apply_override
-from pipeline.features.candidate import PRIORS, round_cells
+from pipeline.features.candidate import round_cells
 from pipeline.features.event import EVENT_CATEGORICAL, EVENT_NUMERIC, event_features
 from pipeline.features.match import match_features
 from pipeline.histories import SOURCES
@@ -80,13 +78,6 @@ class LambdaRank:
             *[pl.col(c).cast(pl.Float32).alias(f"cand_{c}") for c in CANDIDATE_NUMERIC],
         )
         f = f.join(ev, on="event_id", how="left").join(cells, on="round_id", how="left")
-        c = data.candidates.select("event_id", "round_id").join(
-            data.events.select("event_id", "cut"), on="event_id", maintain_order="left"
-        )
-        for s, count in PRIORS.items():
-            if s in self.active:
-                prior = pl.Series(f"prior_{s}", count(c, data.tables, data.histories), dtype=pl.Float32)
-                f = f.join(c.select("event_id", "round_id", prior), on=["event_id", "round_id"], how="left")
         return f.sort("event_id", "round_id")
 
     def _matrix(self, df: pl.DataFrame) -> np.ndarray:
@@ -116,7 +107,6 @@ class LambdaRank:
             [c for c in parts[0].columns if c.startswith("match_")]
             + [c for c in EVENT_NUMERIC if c in parts[0].columns]
             + [f"cand_{c}" for c in CANDIDATE_NUMERIC]
-            + [f"prior_{s}" for s in PRIORS if f"prior_{s}" in parts[0].columns]
             + CATEGORICAL
         )
         X, label, group = [], [], []
@@ -142,11 +132,10 @@ class LambdaRank:
         )
 
     def importance_by_source(self) -> dict[str, float]:
-        """Total gain of the features of each source (``match_<source>_*``, ``n_<source>``, ``prior_<source>``: the
-        network's and the org's), of the candidate alone (``cand_*``); the rest is ``event``."""
+        """Total gain of the features of each source (``match_<source>_*``, ``n_<source>``), of the candidate alone (``cand_*``); the rest is ``event``."""
         out: dict[str, float] = {}
         for name, gain in zip(self.feature_names, self.booster.feature_importance("gain"), strict=True):
-            source = next((s for s in SOURCES if name.startswith((f"match_{s}_", f"n_{s}", f"prior_{s}"))), None)
+            source = next((s for s in SOURCES if name.startswith((f"match_{s}_", f"n_{s}"))), None)
             source = source or ("candidate" if name.startswith("cand_") else "event")
             out[source] = out.get(source, 0.0) + float(gain)
         return out

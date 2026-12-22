@@ -17,8 +17,8 @@ expert: it is the popularity g(c), the same in every expert and outside the gate
   invested" and take the network's weight.
 - **Candidate** (one copy for every expert): its cells attend to each other (``row_layers``, shared,
   :class:`.tokens.Cells`). g(c) is read from the ``[ROW]`` token plus, with the market active, its shares m
-  as numeric cells (PLE, as every number; :class:`.tokens.Popularity`): what the round is and the market, never the access,
-  the histories or the person. The market enters only g: the experts read the ``[ROW]`` token without m, so
+  as numeric cells (PLE, as every number; :class:`.tokens.Popularity`): what the round is and the market, never the
+  histories or the person. The market enters only g: the experts read the ``[ROW]`` token without m, so
   a person who follows the market does not raise a source's weight.
 - **Person, org, network experts** (as TabPFN v2 / TabICL, every cell stays a token): the source's own
   ``layers`` pre-norm blocks over ``[SUM_s]`` and its rows (``features.history``) alternate the
@@ -39,10 +39,6 @@ expert: it is the popularity g(c), the same in every expert and outside the gate
   for the org also the org's size and median round, the years since the person's last round, investor type
   and role group); its ``[ROW]`` token is added to every token of ``[SUM_s]``. An expert knows how large
   its history is and whose it is, and never how large the other sources' are.
-- **Access counts**: the network expert's copy of the candidate also gets ``prior_network`` (how many of the
-  person's usual co-investors invested in the company before the cut), the org expert's ``prior_org`` (how
-  many of the org's did), each added to the ``[ROW]`` token after g is read. The person has no such count:
-  the companies of the person's (and of the org's) portfolio are not candidates (:mod:`pipeline.candidates`).
 - **Gate**: over the active sources with a history only, on the person's features x (:class:`GateInputs`);
   a source with an empty history has weight 0, and an event where no active source has one (an ablation)
   keeps them all, each reading only its ``[SUM_s]``. ``w(x) = softmax(W x + b)``, starting uniform (W = 0).
@@ -70,7 +66,6 @@ import polars as pl
 import torch
 from torch import nn
 
-from pipeline.features.candidate import PRIORS
 from pipeline.features.event import EVENT_CATEGORICAL, event_features
 from pipeline.histories import SOURCES
 from pipeline.models.base import SOURCE_CELLS, ChoiceData, inactive_cells
@@ -204,11 +199,7 @@ class _Net(nn.Module):
         out = []
         for s in self.history:
             x, bias = self._history(h, b, s)
-            q = c
-            if s in PRIORS:  # network, org: the source's own access count, on its copy of the candidate only
-                prior = self.cells.numeric_cell(f"prior_{s}", b[f"C_prior_{s}"])
-                q = torch.cat([q[:, :, :1] + prior.unsqueeze(2), q[:, :, 1:]], 2)
-            q = self.cand[s](q)
+            q = self.cand[s](c)
             a = column_readout(self.read[s], q, x, bias)
             per_column = (q * a).sum(-1) / math.sqrt(self.d)  # (B, K, T); W_s is read[s]'s output projection
             score = (per_column * c_on).sum(-1) / c_on.sum(-1) + g
@@ -428,7 +419,7 @@ class AttentionMoE:
         """AUC of expert ``source`` alone (the share of the other candidates scored below each chosen round, the
         RQ2 metric, mean over the chosen rounds) with the true histories and with the histories shuffled among the
         events of the same quarter that have one (seed ``seed``), together with the person-row cells that describe
-        that history (:func:`shuffle_history`); the rest of the person row, the access counts and g stay the
+        that history (:func:`shuffle_history`); the rest of the person row and g stay the
         event's. A small drop: the expert reads the candidate, not the history, and its weight says little.
         Reads the answer: analysis only."""
         rng = np.random.default_rng(self.seed)

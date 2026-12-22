@@ -147,31 +147,8 @@ def test_candidates_do_not_look_at_each_other(d):
     assert torch.allclose(s[:, 1:][on], z[:, 1:][on], atol=1e-5)
 
 
-def test_access_counts_go_with_their_source(d):
-    """prior_network only with the network, prior_org only with the org: in the arrays and in the scores."""
-    import torch
-
-    b = next(d[("W1", "val")].batches()).for_scoring()
-    for active, gone, kept in (
-        (("person", "org", "market"), "network", "org"),
-        (("person", "network"), "org", "network"),
-    ):
-        m = small()
-        m.fit(d[("W1", "train")], None, active)
-        x = m.tok.encode(b, m.active, with_label=False)
-        assert not x[f"C_prior_{gone}"].any() and x[f"C_prior_{kept}"].any()
-        t = m._batch(x, np.arange(len(x["C_mask"])))
-        m.net.eval()
-        with torch.no_grad():
-            s = m.net(t)
-            changed = {k: m.net(dict(t, **{k: t[k] + 2.0})) for k in (f"C_prior_{gone}", f"C_prior_{kept}")}
-        on = t["C_mask"]
-        assert torch.equal(changed[f"C_prior_{gone}"][on], s[on])
-        assert not torch.allclose(changed[f"C_prior_{kept}"][on], s[on])
-
-
 def test_popularity_sees_only_the_round_and_the_market(d):
-    """g(c) moves with the market, never with the access counts, the histories or the person; the market enters only
+    """g(c) moves with the market, never with the histories or the person; the market enters only
     g (q never moves with it); the market shares are PLE cells (edges from the training candidates); without the market g reads none. The combiner reads
     [mean a | mean a*q | u]."""
     import torch
@@ -181,7 +158,6 @@ def test_popularity_sees_only_the_round_and_the_market(d):
     t = m.tok.encode(next(d[("W1", "val")].batches()).for_scoring(), m.active, with_label=False)
     b = m._batch(t, np.arange(len(t["C_mask"])))
     changes = {
-        "access": dict(b, C_prior_network=b["C_prior_network"] + 2.0, C_prior_org=b["C_prior_org"] + 2.0),
         "history": dict(b, H_num=b["H_num"] + 1.0),
         "person": dict(b, U_num=b["U_num"] + 1.0),
         "market": dict(b, C_mkt=b["C_mkt"] - 1.0),
@@ -196,10 +172,10 @@ def test_popularity_sees_only_the_round_and_the_market(d):
     hook.remove()
     hook_q.remove()
     on = b["C_mask"]
-    assert torch.equal(q[0][on], q[4][on])  # the market change: q is the same
+    assert torch.equal(q[0][on], q[3][on])  # the market change: q is the same
     assert q[0].shape[2] == len(m.net.categorical) + len(m.net.numeric)  # [ROW] and the cells, no years before the cut
     same = {k: torch.equal(g[on], got[0][on]) for k, g in zip(changes, got[1:], strict=True)}
-    assert same == {"access": True, "history": True, "person": True, "market": False}
+    assert same == {"history": True, "person": True, "market": False}
     assert m.net.out[0].in_features == 3 * m.d
     no_market = small()
     no_market.fit(d[("W1", "train")], None, ("person", "org", "network"))

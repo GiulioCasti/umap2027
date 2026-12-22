@@ -13,9 +13,7 @@ For an event (person, ``cut``) the four sources are:
   referent for only ~38% of participations);
 - **market**: every round in the ``market_months`` before the cut.
 
-:meth:`Histories.coinvestors` gives the person's usual co-investors, :meth:`Histories.org_coinvestors` those of
-the org at the cut (the same rule on the org's rounds): :mod:`pipeline.features.candidate` counts how many of
-them already invested in a candidate's company.
+:meth:`Histories.coinvestors` gives the person's usual co-investors.
 
 Every round of a history has a date strictly before ``cut`` and a role
 (``is_lead``; null for the market, where there is no one to be lead). The person,
@@ -161,15 +159,6 @@ class Histories:
         """``event_id``, ``org_id``: the usual co-investors of each event's person (the orgs of the network)."""
         ev = self.events.filter(pl.col("event_id").is_in(pl.Series(event_ids).implode()))
         return self._coinvestors(ev).select("event_id", pl.col("other_id").alias("org_id"))
-
-    def org_coinvestors(self, event_ids: pl.Series | list[str]) -> pl.DataFrame:
-        """``event_id``, ``org_id``: the usual co-investors of each event's org at the cut, by the network's rule
-        applied to the org's rounds (at least ``min_shared_rounds`` in common in the ``window_years`` before the
-        cut), never the org itself; none without an org at the cut."""
-        ev = self.events.filter(pl.col("event_id").is_in(pl.Series(event_ids).implode())).drop_nulls("org_at_t")
-        shared = ev.join(self.org_rounds, left_on="org_at_t", right_on="org_id")
-        usual = self._usual(shared, pl.col("other_id") != pl.col("org_at_t"))
-        return usual.select("event_id", pl.col("other_id").alias("org_id"))
 
     def _coinvestors(self, ev: pl.DataFrame) -> pl.DataFrame:
         """``event_id``, ``other_id``, ``cut``: the orgs with at least ``min_shared_rounds`` of the person's rounds
