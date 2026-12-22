@@ -127,6 +127,9 @@ d è `d_model` (64); T = 10 è il numero di token di una riga (il [ROW] e le nov
   ablazioni) restano tutte attive, e ognuna legge solo il suo [SUM_s]. La miscela è log Σ_s w_s P_s.
 - **Perché.** Il gate sulle sole caratteristiche della persona dà a ogni evento un peso a priori,
   prima di vedere i candidati.
+- **Gate uguale per tutti** (`gate: shared`, la run `AttentionMoE shared gate`): w = softmax(b), gli stessi pesi
+  per ogni persona, con la stessa maschera delle storie vuote. È il controllo che dice se i pesi per persona
+  servono anche alla previsione o descrivono soltanto le persone.
 - **Ingressi e uscite.** `G_x` (B × dim x), `G_mask` (B × |S|) → log w (B × |S|); con log P_s → log P(c)
   (B × K).
 
@@ -176,6 +179,11 @@ d è `d_model` (64); T = 10 è il numero di token di una riga (il [ROW] e le nov
    confrontato con il suo peso medio. Il calo di AUC misura quanto la fonte serve; i pesi sono la
    lettura per persona. Il mercato ha solo il calo di AUC. Gruppi, placebo e ablazioni in AUC, la metrica
    della RQ2 (D3).
+3. **Stabilità tra semi** (`analysis.weight_stability`): per ogni coppia di semi e fonte, la correlazione dei pesi
+   evento per evento e la differenza media, sugli eventi in cui la fonte ha una storia. Pesi che cambiano con il
+   seme descriverebbero l'inizializzazione, non i dati.
+4. **Gate uguale per tutti** (blocco `robustness`): AttentionMoE − `AttentionMoE shared gate`, appaiata. Se è zero,
+   i pesi per persona non migliorano la previsione e si leggono solo come descrizione.
 
 ## Test
 

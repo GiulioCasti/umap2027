@@ -42,6 +42,8 @@ expert: it is the popularity g(c), the same in every expert and outside the gate
 - **Gate**: over the active sources with a history only, on the person's features x (:class:`GateInputs`);
   a source with an empty history has weight 0, and an event where no active source has one (an ablation)
   keeps them all, each reading only its ``[SUM_s]``. ``w(x) = softmax(W x + b)``, starting uniform (W = 0).
+  ``gate="shared"``: ``w = softmax(b)``, the same learned weights for every person (the same mask): the control
+  that says whether the weights by person also help the prediction (``AttentionMoE shared gate``).
 
 **Fit**: one example per chosen round, the event's other chosen rounds left out (neither positives nor
 negatives), weighted 1/n so that every event weighs 1; the mixture is per chosen round. ``warmup_epochs`` with each expert alone (its cross-entropy, g included, on the events where
@@ -146,9 +148,9 @@ class GateInputs:
 
 
 class _Net(nn.Module):
-    def __init__(self, tok: RoundTokenizer, sources, n_gate, d, layers, row_layers, heads, dropout):
+    def __init__(self, tok: RoundTokenizer, sources, n_gate, d, layers, row_layers, heads, dropout, shared=False):
         super().__init__()
-        self.d = d
+        self.d, self.shared = d, shared
         self.categorical, self.numeric, self.max_len = tok.categorical, tok.numeric, tok.max_len
         T = 1 + len(self.categorical) + len(self.numeric)
         self.history = [s for s in sources if s in TOKEN_SOURCES]
@@ -208,7 +210,8 @@ class _Net(nn.Module):
 
     def log_weights(self, b: dict) -> torch.Tensor:
         """log w_s(x): (B, sources with a history), -inf where masked."""
-        z = self.gate(b["G_x"]).masked_fill(~b["G_mask"], float("-inf"))
+        z = self.gate.bias.expand(len(b["G_x"]), -1) if self.shared else self.gate(b["G_x"])
+        z = z.masked_fill(~b["G_mask"], float("-inf"))
         return torch.log_softmax(z, -1)
 
     def forward(self, b: dict) -> torch.Tensor:
@@ -232,12 +235,16 @@ class AttentionMoE:
         warmup_epochs: int,
         early_stopping_quarters: int,
         ple_bins: int,
+        gate: str = "personal",
         seed: int = 0,
         name: str = "AttentionMoE",
         device: str | None = None,
     ):
         if d_model % heads:
             raise ValueError("d_model must be a multiple of heads")
+        if gate not in ("personal", "shared"):
+            raise ValueError(f"gate must be personal or shared, not {gate!r}")
+        self.gate = gate
         self.d, self.layers, self.row_layers, self.heads, self.dropout = d_model, layers, row_layers, heads, dropout
         self.lr, self.weight_decay, self.batch_size = lr, weight_decay, batch_size
         self.max_epochs, self.warmup_epochs, self.early_stopping_quarters = (
@@ -324,7 +331,15 @@ class AttentionMoE:
         torch.manual_seed(self.seed)
         rng = np.random.default_rng(self.seed)
         self.net = _Net(
-            self.tok, self.sources, t["G_x"].shape[1], self.d, self.layers, self.row_layers, self.heads, self.dropout
+            self.tok,
+            self.sources,
+            t["G_x"].shape[1],
+            self.d,
+            self.layers,
+            self.row_layers,
+            self.heads,
+            self.dropout,
+            shared=self.gate == "shared",
         ).to(self.device)
         opt = torch.optim.AdamW(self.net.parameters(), lr=self.lr, weight_decay=self.weight_decay)
         curve = []

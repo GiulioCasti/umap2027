@@ -31,6 +31,7 @@ MODELS = {
     "AttentionMoE": ("Attention MoE", "#0072B2"),
     "Attention": ("Single-context transformer", "#CC79A7"),
     "AttentionMoE split": ("Attention MoE split by angel", "#56B4E9"),
+    "AttentionMoE shared gate": ("Attention MoE, one gate for all", "#F0E442"),
 }
 #: Source → (label, colour).
 SOURCES = {

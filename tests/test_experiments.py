@@ -36,6 +36,9 @@ def test_models_come_from_the_configuration():
     r0, r1 = (X.make_model("random", {}, RANDOM_PIPELINE, seed=k).rng.random() for k in (0, 1))
     assert r0 != r1  # the random score changes with the seed
     assert X.run_name("AttentionMoE", {"lr": 0.0005}) == "AttentionMoE lr=0.0005"
+    shared = X.make_model("AttentionMoE shared gate", {}, RANDOM_PIPELINE)
+    assert shared.gate == "shared" and shared.name == "AttentionMoE shared gate"
+    assert X.make_model("AttentionMoE", {}, RANDOM_PIPELINE).gate == "personal"
 
 
 def test_the_lists_of_runs():
@@ -46,7 +49,7 @@ def test_the_lists_of_runs():
     assert names() == [*blocks["rq1"], *blocks["rq2"], *blocks["robustness"]]  # the names of the configuration
     assert names("test", ["rq1"]) == blocks["rq1"]
     assert names(families=["random", "LightGBM"]) == [n for n in names() if n.startswith(("random", "LightGBM"))]
-    assert names(blocks=["robustness"], families=["AttentionMoE"]) == ["AttentionMoE split"]
+    assert names(blocks=["robustness"], families=["AttentionMoE"]) == ["AttentionMoE split", "AttentionMoE shared gate"]
     runs = X.experiment_runs(RANDOM_PIPELINE)
     assert all(r["settings"] == {} for r in runs)  # experiments use the params
     assert [r["seed"] for r in runs] == sorted(r["seed"] for r in runs) and {r["seed"] for r in runs} == {0, 1}
@@ -142,7 +145,7 @@ def test_every_model_runs_once_per_seed():
     seeds = RANDOM_PIPELINE["seeds"]["models"]
     exp = X.experiment_runs(RANDOM_PIPELINE)
     models = {X.name(r) for r in exp}
-    assert len(models) == 5 + 8 + 1 and len(exp) == len(models) * len(seeds)  # rq1, rq2, robustness
+    assert len(models) == 5 + 8 + 2 and len(exp) == len(models) * len(seeds)  # rq1, rq2, robustness
     assert sorted((X.name(r), r["seed"]) for r in exp) == sorted((m, k) for m in models for k in seeds)
     quick = apply_override(RANDOM_PIPELINE, parse_override(["seeds.models=[0]"]))
     assert len(X.experiment_runs(quick)) == len(models)
@@ -211,7 +214,7 @@ def test_execute_test_stage(d, tmp_path):
 
 def test_sweeps_hand_back_the_runs():
     exp = X.experiment_sweep(RANDOM_PIPELINE, "val", "main", X.experiment_runs(RANDOM_PIPELINE))
-    assert exp["method"] == "grid" and len(exp["parameters"]["run"]["values"]) == 14 * 2  # every run, both seeds
+    assert exp["method"] == "grid" and len(exp["parameters"]["run"]["values"]) == 15 * 2  # every run, both seeds
     config = {k: v.get("value") for k, v in exp["parameters"].items() if "value" in v}
     for value, run in zip(exp["parameters"]["run"]["values"], X.experiment_runs(RANDOM_PIPELINE), strict=True):
         assert X.run_from_sweep({**config, "run": value}, RANDOM_PIPELINE) == run

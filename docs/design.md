@@ -327,7 +327,11 @@ Misure di quel segnale: [features.md](features.md), sezione B.3.
     fondo con una storia. L'ipotesi: chi ha un solo round alle spalle segue il fondo più di chi ne ha dieci o più, nel peso
     del gate e nell'AUC persa senza il fondo (`analysis.contrast`, `evaluation.group_difference`: differenza tra due
     gruppi di eventi, non appaiata, con lo stesso bootstrap e lo stesso t-test raggruppati per persona).
-  - `robustness`: l'AttentionMoE diviso per angel. Con `--stage test_train_only` girano invece le run di `train_only`.
+  - `robustness`: l'AttentionMoE diviso per angel, e l'AttentionMoE con un gate uguale per tutti (`gate: shared`: gli
+    stessi pesi per ogni persona; se prevede come il gate personale, i pesi per persona descrivono le persone ma non
+    servono alla previsione). Con `--stage test_train_only` girano invece le run di `train_only`.
+  I pesi si leggono sempre accanto alle ablazioni e al placebo, e con la loro stabilità tra i semi
+  (`analysis.weight_stability`).
   Ogni run dell'AttentionMoE salva anche i pesi del gate per evento (`weights.parquet`), l'AUC di g e di ogni
   esperto da solo (`alone.parquet`) e di ogni esperto con le storie della sua fonte mescolate tra gli eventi
   dello stesso trimestre (`placebo.parquet`: se l'AUC non cala, l'esperto legge il candidato e non la storia);

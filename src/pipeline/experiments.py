@@ -57,6 +57,8 @@ from pipeline.models.split import SplitByAngel
 FAMILIES = ("LightGBM", "AttentionMoE", "Attention")
 #: ``<family> split``: one copy of the family for the angels, one for the others (:class:`.models.split.SplitByAngel`).
 SPLIT = " split"
+#: ``AttentionMoE shared gate``: the same weights of the gate for every person (``gate: shared``).
+SHARED_GATE = " shared gate"
 #: ``<model> without <what>`` in the name of a run; ``history``: without every source with a history.
 WITHOUT, HISTORY = " without ", "history"
 #: The stages of the experiments: the validation, the test, the test without the refit on the validation year.
@@ -66,8 +68,13 @@ STAGES = ("val", "test", "test_train_only")
 def make_model(family: str, settings: dict[str, Any], pipeline: dict[str, Any], seed: int | None = None) -> Any:
     """``random``, or LightGBM / AttentionMoE / Attention with ``models.<family>.params`` updated by ``settings`` (a
     point of the search), with ``seed`` (None = the first of ``seeds.models``); ``<family> split`` the same family
-    split by angel (:class:`.models.split.SplitByAngel`, a robustness check for the appendix)."""
+    split by angel (:class:`.models.split.SplitByAngel`, a robustness check for the appendix); ``AttentionMoE shared
+    gate`` with ``gate: shared``."""
     seed = pipeline["seeds"]["models"][0] if seed is None else seed
+    if family == "AttentionMoE" + SHARED_GATE:
+        model = make_model("AttentionMoE", {**settings, "gate": "shared"}, pipeline, seed)
+        model.name = family
+        return model
     if family.endswith(SPLIT):
         base = family.removesuffix(SPLIT)
         return SplitByAngel(lambda: make_model(base, settings, pipeline, seed), name=family)
@@ -146,7 +153,7 @@ def experiment_runs(
     families: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     """The runs of the ``blocks`` of ``sweeps.experiments.blocks`` (default: all) on every window, only those of the
-    models in ``families`` (default: all; ``AttentionMoE`` includes its split); at stage ``test_train_only`` the runs
+    models in ``families`` (default: all; ``AttentionMoE`` includes its split and its shared gate); at stage ``test_train_only`` the runs
     of ``sweeps.experiments.train_only`` instead. Every run once per seed of ``seeds.models``, seed by seed.
 
     :raises ValueError: If a block, a model or what a run leaves out is unknown.
@@ -162,11 +169,11 @@ def experiment_runs(
     parts = []
     for n in names:
         model, _, without = n.partition(WITHOUT)
-        if model not in ("random", *FAMILIES, *(f + SPLIT for f in FAMILIES)):
+        if model not in ("random", *FAMILIES, *(f + SPLIT for f in FAMILIES), "AttentionMoE" + SHARED_GATE):
             raise ValueError(f"sweeps.experiments: unknown model in {n!r}")
         if without not in ("", HISTORY, *pipeline["sources"]):
             raise ValueError(f"sweeps.experiments: unknown source in {n!r}")
-        if families is None or model.removesuffix(SPLIT) in families:
+        if families is None or model.removesuffix(SPLIT).removesuffix(SHARED_GATE) in families:
             parts.append((model, without or "none"))
     return [
         _run(stage, w, m, without=x, seed=k)

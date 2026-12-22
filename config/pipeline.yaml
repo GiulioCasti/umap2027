@@ -170,6 +170,9 @@ models:
       warmup_epochs: 2
       early_stopping_quarters: 4
       ple_bins: 8
+      # personal: the weights depend on the person (w = softmax(W x + b)); shared: the same for everyone
+      # (softmax(b)), only in the run "AttentionMoE shared gate".
+      gate: personal
     # The same space for the two transformers (same inputs and pieces): width, blocks, learning rate,
     # dropout, weight decay; the epoch count chosen by early stopping. The widest and deepest point is close to
     # the memory of one GPU (48 GB) with batch_size 64.
@@ -232,7 +235,7 @@ sweeps:
   # a list of runs named as in summary.csv, with models.<family>.params, on these windows. "<model> without <source>"
   # leaves one source out (an ablation); "without history" leaves out person, org and network: only the market, the
   # candidate itself and what describes the person. "AttentionMoE split": one AttentionMoE for the angels, one for the
-  # others (models.split.SplitByAngel).
+  # others (models.split.SplitByAngel); "AttentionMoE shared gate": the same weights of the gate for every person.
   experiments:
     windows: [W1, W2]
     blocks:
@@ -247,8 +250,9 @@ sweeps:
         LightGBM without person, LightGBM without org, LightGBM without network, LightGBM without market,
       ]
       # RQ3 (for whom does it change?) has no run of its own: the runs of rq1 and rq2, read within groups of people.
-      # Does one model for everyone change the weights?
-      robustness: [AttentionMoE split]
+      # Does one model for everyone change the weights? Do the weights by person help the prediction, or would the
+      # same weights for everyone ("AttentionMoE shared gate", gate: shared) predict as well?
+      robustness: [AttentionMoE split, AttentionMoE shared gate]
     # The test without the refit on the validation year (--stage test_train_only), the other robustness check: does
     # the order of the models depend on it? The main result is the test with the refit (--stage test).
     train_only: [LightGBM, AttentionMoE, Attention]

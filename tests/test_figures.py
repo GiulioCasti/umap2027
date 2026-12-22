@@ -1,3 +1,5 @@
+import shutil
+
 import matplotlib.pyplot as plt
 import polars as pl
 import pytest
@@ -74,9 +76,27 @@ def test_missing_runs_are_named(run_all):
     R, _ = run_all
     two = apply_override(R.pipeline, {"seeds": {"models": [0, 1]}})
     less = A.Results(R.out, "val", two, R.groups)
-    assert "W1 AttentionMoE split seed 1" in less.missing(["robustness"]) and len(less.missing(["robustness"])) == 1
+    assert less.missing(["robustness"]) == ["W1 AttentionMoE split seed 1", "W1 AttentionMoE shared gate seed 1"]
     with pytest.raises(FileNotFoundError, match="Neural"):
         R.positions("W1", "Neural")
+
+
+def test_the_weights_of_two_seeds_and_the_shared_gate(run_all, tmp_path):
+    R, _ = run_all
+    out = tmp_path / "results"
+    shutil.copytree(R.out, out)
+    root = out / "val" / "W1"
+    (root / X.folder("AttentionMoE", 1)).mkdir()
+    w = pl.read_parquet(root / X.folder("AttentionMoE", 0) / "weights.parquet")
+    w.with_columns(pl.lit(1, w.schema["seed"]).alias("seed")).write_parquet(
+        root / X.folder("AttentionMoE", 1) / "weights.parquet"
+    )
+    same = A.weight_stability(A.Results(out, "val", R.pipeline, R.groups)).filter(pl.col("window") == "W1")
+    assert set(same["source"]) == set(A.GATED) and (same["seed_a"] == 0).all() and (same["seed_b"] == 1).all()
+    assert same["mean_abs_diff"].max() == 0 and same.filter(pl.col("events") > 1)["corr"].drop_nulls().min() > 0.999
+    assert A.weight_stability(R).is_empty()  # one seed: no pair
+    gate = A.differences(R, [("AttentionMoE shared gate", "AttentionMoE")])
+    assert set(gate["window"]) == set(R.windows) and set(A.TESTED) <= set(gate["metric"])
 
 
 def test_without_history_only_the_market_is_left(run_all):

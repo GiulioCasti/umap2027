@@ -5,7 +5,8 @@
 
 - RQ1, do the histories hold signals about the next investment? :func:`metrics_table`, :func:`differences` between
   the models, :func:`experts_alone` (each expert against the popularity of the round and against its placebo).
-- RQ2, how much does each source count? :func:`weights` of the gate and :func:`ablations`.
+- RQ2, how much does each source count? :func:`weights` of the gate (:func:`weight_stability`: do the seeds agree?)
+  and :func:`ablations`.
 - RQ3, for whom does it change? The same two within groups of people (``by``) and :func:`contrast`, the difference
   between two groups. Only the people with a fund history (:func:`with_fund`): the others have no fund to follow.
 
@@ -157,6 +158,29 @@ def weights(R: Results, by: list[str] | None = None, only: pl.DataFrame | None =
         return d
     d = d.with_columns(pl.col(c).cast(R.groups.schema[c]) for c in by)  # the bands and the roles in their order
     return _large(R, d).sort("window", *by, maintain_order=True)
+
+
+def weight_stability(R: Results, model: str = GATE_MODEL) -> pl.DataFrame:
+    """Do the seeds give the same weights? For every pair of seeds and source, on the events where the source has a
+    history (its weight is 0 elsewhere, whatever the seed): ``window``, ``source``, ``seed_a``, ``seed_b``,
+    ``events``, ``corr`` (Pearson, event by event), ``mean_a``, ``mean_b``, ``mean_abs_diff``."""
+    rows = []
+    for w in R.windows:
+        d = R.saved(w, "weights", model)
+        seeds = sorted(d["seed"].unique())
+        for i, a in enumerate(seeds):
+            for b in seeds[i + 1 :]:
+                pair = d.filter(pl.col("seed") == a).join(d.filter(pl.col("seed") == b), on="event_id", suffix="_b")
+                for s in GATED:
+                    x = pair.filter(pl.col(f"w_{s}") > 0).select(
+                        pl.col(f"w_{s}").alias("a"), pl.col(f"w_{s}_b").alias("b")
+                    )
+                    rows.append({
+                        "window": w, "source": s, "seed_a": a, "seed_b": b, "events": x.height,
+                        "corr": x.select(pl.corr("a", "b")).item() if x.height > 1 else None,
+                        "mean_a": x["a"].mean(), "mean_b": x["b"].mean(), "mean_abs_diff": (x["a"] - x["b"]).abs().mean(),
+                    })  # fmt: skip
+    return pl.DataFrame(rows)
 
 
 def contrast(R: Results, source: str, by: str, first: str, last: str, only: pl.DataFrame | None = None, models=()):

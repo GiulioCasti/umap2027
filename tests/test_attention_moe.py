@@ -56,6 +56,17 @@ def test_gate_weights(d, fitted):
     assert w.filter(pl.col("n_person") == 0)["w_person"].max() in (0, None)
 
 
+def test_shared_gate_gives_everyone_the_same_weights(d):
+    """gate: shared: the weights do not depend on the person, only on which sources have a history."""
+    m = small(gate="shared")
+    m.fit(d[("W1", "train")], None)
+    w = m.source_weights(d[("W1", "val")])
+    full = w.filter(pl.all_horizontal(pl.col(W) > 0)).select(W)
+    assert full.height > 1 and (full.max() - full.min()).max_horizontal().item() < 1e-6
+    with pytest.raises(ValueError, match="gate"):
+        small(gate="by type")
+
+
 def test_inactive_source_and_single_source(d):
     m = small()
     m.fit(d[("W1", "train")], None, ("person", "market"))
