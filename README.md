@@ -23,7 +23,8 @@ del trimestre della scelta (`cut`); nessuna fotografia del database al momento d
 entra nei modelli. I controlli di leakage girano a ogni run e fermano tutto se una regola è
 violata.
 
-Il disegno completo, con le regole e i loro motivi, è in [docs/design.md](docs/design.md).
+Il disegno completo, con le regole e i loro motivi, è in [docs/design.md](docs/design.md); il contesto per
+scrivere l'articolo (tesi, domande, dati, numeri, limiti) in [docs/paper.md](docs/paper.md).
 
 ## Dati
 
@@ -52,6 +53,7 @@ vecchia. Per far girare gli esperimenti su un'altra macchina basta copiare
 │   │                        #   storie, feature, modelli (parametri e griglie), valutazione, seed
 │   └── rules.yaml           # regole di dominio (categorie d'investitore, riparazione delle date)
 ├── docs/
+│   ├── paper.md             # contesto per scrivere l'articolo: tesi, RQ, dati, numeri, limiti
 │   ├── design.md            # la specifica: passaggi, regole, regole temporali, scelte aperte
 │   ├── features.md          # tutte le feature: calcolo, distribuzioni, uso nei modelli
 │   ├── attention_moe.md     # l'AttentionMoE, il modello principale

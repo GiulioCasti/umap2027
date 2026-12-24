@@ -131,8 +131,8 @@ models:
   # values, or a distribution (int_uniform, uniform, log_uniform_values) between min and max.
   LightGBM:
     params: {
-      n_estimators: 500, num_leaves: 15, learning_rate: 0.05, min_data_in_leaf: 50, feature_fraction: 1.0,
-      lambda_l2: 0.0, objective: lambdarank,
+      n_estimators: 722, num_leaves: 28, learning_rate: 0.0244254, min_data_in_leaf: 4903, feature_fraction: 0.520606,
+      lambda_l2: 1.00183, objective: lambdarank,
     }
     # objective: lambdarank (pairs chosen-negative weighted by NDCG) or rank_xendcg (a cross-entropy over the
     # list, the closest to the transformers' softmax): searched, so that the gap with the transformers does not
@@ -159,12 +159,12 @@ models:
     # warmup_epochs of each expert alone.
     params:
       d_model: 64
-      layers: 2
+      layers: 1
       row_layers: 1
       heads: 4
-      dropout: 0.1
-      lr: 0.001
-      weight_decay: 0.0001
+      dropout: 0.25246
+      lr: 0.00181057
+      weight_decay: 0.0872639
       batch_size: 64
       max_epochs: 20
       warmup_epochs: 2
@@ -190,13 +190,13 @@ models:
     # and the person, plus the candidate's popularity g, models/tokens.Popularity). row_layers =
     # attention inside a round; layers = blocks over the context. The histories: features.history.
     params:
-      d_model: 64
-      layers: 2
+      d_model: 32
+      layers: 3
       row_layers: 1
       heads: 4
-      dropout: 0.1
-      lr: 0.001
-      weight_decay: 0.0001
+      dropout: 0.0595505
+      lr: 0.00137104
+      weight_decay: 0.0385416
       batch_size: 64
       max_epochs: 20
       early_stopping_quarters: 4

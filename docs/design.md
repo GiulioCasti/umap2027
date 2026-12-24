@@ -1,14 +1,16 @@
 # Disegno della pipeline
 
 Che cosa fa la pipeline, con quali regole e perché. Descrive il codice com'è: chi cambia una
-regola aggiorna questo file. Dettagli: le feature in [features.md](features.md), l'AttentionMoE in
+regola aggiorna questo file. Il contesto per l'articolo è in [paper.md](paper.md). Dettagli: le feature in [features.md](features.md), l'AttentionMoE in
 [attention_moe.md](attention_moe.md), un'analisi congelata in [naive_bayes.md](naive_bayes.md), le tabelle PitchBook
 in [dati.md](dati.md).
 
 ## Domanda e compito
 
-**Domanda.** Quanto è autonoma dal fondo e dalla rete di co-investitori la persona che investe
-(partner VC o angel)?
+**Domanda.** Chi investe in un contesto professionale non decide da solo: ha una storia propria, un fondo e una rete
+di co-investitori. Le preferenze di chi deve rappresentare il modello dell'utente? RQ1: le storie contengono segnali
+sul prossimo investimento? RQ2: quanto contano persona, fondo e rete? RQ3: per chi cambia, e quando il fondo prende il
+posto della storia della persona? Ipotesi e misure, per chi scrive l'articolo: [paper.md](paper.md).
 
 **Compito.** Per ogni nuovo investimento persona → azienda, i candidati sono i round VC dello
 stesso trimestre. Un modello li ordina usando le storie di quattro fonti: **persona**, **fondo**,
