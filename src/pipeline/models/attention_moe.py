@@ -44,6 +44,14 @@ expert: it is the popularity g(c), the same in every expert and outside the gate
   keeps them all, each reading only its ``[SUM_s]``. ``w(x) = softmax(W x + b)``, starting uniform (W = 0).
   ``gate="shared"``: ``w = softmax(b)``, the same learned weights for every person (the same mask): the control
   that says whether the weights by person also help the prediction (``AttentionMoE shared gate``).
+  ``gate="mlp"``: ``w(x) = softmax(W2 GELU(W1 x) + b)``, one hidden layer ``d_model`` wide with the model's dropout,
+  the same inputs and mask, starting uniform (W2 = 0, b = 0): the weights need not be linear in x (in the log1p of
+  the history sizes).
+  ``gate="row"``: ``w = softmax(W u + b)``, u the ``[ROW]`` token of the person row with every cell on (the
+  cells of an inactive source off, :data:`.base.SOURCE_CELLS`), through the same shared cells and row attention as
+  the experts' u_s (the person representation of :class:`.attention.AttentionRanker`); W (d_model x sources) starts
+  at 0. Its gradient reaches the shared layers. It reads the person's descriptors only, never the histories or the
+  candidates.
 
 **Fit**: one example per chosen round, the event's other chosen rounds left out (neither positives nor
 negatives), weighted 1/n so that every event weighs 1; the mixture is per chosen round. ``warmup_epochs`` with each expert alone (its cross-entropy, g included, on the events where
@@ -53,7 +61,8 @@ the weights are the answer. The number of joint epochs is chosen by NDCG@10 on t
 quarters of the training events (trained on the others), then the model is trained again on all of them
 (warm-up included): the validation set is never seen. Runs on the GPU when there is one.
 
-:meth:`source_weights` gives ``w_s(x)``, :meth:`alone` the AUC of g and of each expert alone, :meth:`placebo`
+:meth:`source_weights` gives ``w_s(x)``, :meth:`responsibilities` log P_s of each chosen round next to w_s (the
+posterior responsibilities), :meth:`alone` the AUC of g and of each expert alone, :meth:`placebo`
 each expert with true and shuffled histories (both read the answer: analysis only).
 """
 
@@ -91,6 +100,10 @@ from pipeline.models.tokens import (
 )
 
 log = logging.getLogger(__name__)
+
+#: The gates: linear in the person's features, the same weights for everyone, an MLP of the features, linear in the
+#: person row after the attention inside it.
+GATES = ("personal", "shared", "mlp", "row")
 
 #: The numeric cells of the person row each expert reads (u_s); investor type and role group always.
 PERSON_CELLS = {
@@ -148,9 +161,9 @@ class GateInputs:
 
 
 class _Net(nn.Module):
-    def __init__(self, tok: RoundTokenizer, sources, n_gate, d, layers, row_layers, heads, dropout, shared=False):
+    def __init__(self, tok: RoundTokenizer, sources, n_gate, d, layers, row_layers, heads, dropout, gate="personal"):
         super().__init__()
-        self.d, self.shared = d, shared
+        self.d, self.shared, self.row = d, gate == "shared", gate == "row"
         self.categorical, self.numeric, self.max_len = tok.categorical, tok.numeric, tok.max_len
         T = 1 + len(self.categorical) + len(self.numeric)
         self.history = [s for s in sources if s in TOKEN_SOURCES]
@@ -161,9 +174,10 @@ class _Net(nn.Module):
         self.context = nn.ModuleDict({s: History(T, d, heads, layers, dropout, n_years) for s in hs})
         self.cand = nn.ModuleDict({s: nn.Sequential(nn.Linear(d, d), nn.GELU(), nn.Linear(d, d)) for s in hs})
         self.read = nn.ModuleDict({s: MultiHead(d, heads, dropout) for s in hs})
-        self.gate = nn.Linear(n_gate, len(hs))
-        nn.init.zeros_(self.gate.weight)
-        nn.init.zeros_(self.gate.bias)
+        last = nn.Linear(d if gate in ("mlp", "row") else n_gate, len(hs))
+        nn.init.zeros_(last.weight)  # uniform weights at the start
+        nn.init.zeros_(last.bias)
+        self.gate = nn.Sequential(nn.Linear(n_gate, d), nn.GELU(), nn.Dropout(dropout), last) if gate == "mlp" else last
 
     def _person(self, b: dict, s: str) -> torch.Tensor:
         """u_s: the ``[ROW]`` token of the person row with only the cells of source ``s`` on (:data:`PERSON_CELLS`):
@@ -172,6 +186,13 @@ class _Net(nn.Module):
         u = {"U_cat": b["U_cat"][:, None], "U_num": b["U_num"][:, None], "U_num_on": (b["U_num_on"] & on)[:, None]}
         one = torch.ones(len(b["U_cat"]), 1, dtype=torch.bool, device=on.device)
         return row_tokens(self.cells, u, "U_", one, PERSON_CATEGORICAL, PERSON_NUMERIC)[0][:, :, 0]
+
+    def person_row(self, b: dict) -> torch.Tensor:
+        """u: the ``[ROW]`` token of the person row with all its cells on (those of an inactive source are off in
+        ``U_num_on``): (B, d)."""
+        u = {k: b[k][:, None] for k in ("U_cat", "U_num", "U_num_on")}
+        one = torch.ones(len(b["U_cat"]), 1, dtype=torch.bool, device=b["U_cat"].device)
+        return row_tokens(self.cells, u, "U_", one, PERSON_CATEGORICAL, PERSON_NUMERIC)[0][:, 0, 0]
 
     def _history(self, h: torch.Tensor, b: dict, s: str):
         """The rows of source ``s`` (packed after the earlier sources) through its :class:`.tokens.History`, u_s
@@ -210,7 +231,10 @@ class _Net(nn.Module):
 
     def log_weights(self, b: dict) -> torch.Tensor:
         """log w_s(x): (B, sources with a history), -inf where masked."""
-        z = self.gate.bias.expand(len(b["G_x"]), -1) if self.shared else self.gate(b["G_x"])
+        if self.shared:
+            z = self.gate.bias.expand(len(b["G_x"]), -1)
+        else:
+            z = self.gate(self.person_row(b) if self.row else b["G_x"])
         z = z.masked_fill(~b["G_mask"], float("-inf"))
         return torch.log_softmax(z, -1)
 
@@ -242,8 +266,8 @@ class AttentionMoE:
     ):
         if d_model % heads:
             raise ValueError("d_model must be a multiple of heads")
-        if gate not in ("personal", "shared"):
-            raise ValueError(f"gate must be personal or shared, not {gate!r}")
+        if gate not in GATES:
+            raise ValueError(f"gate must be one of {GATES}, not {gate!r}")
         self.gate = gate
         self.d, self.layers, self.row_layers, self.heads, self.dropout = d_model, layers, row_layers, heads, dropout
         self.lr, self.weight_decay, self.batch_size = lr, weight_decay, batch_size
@@ -339,24 +363,33 @@ class AttentionMoE:
             self.row_layers,
             self.heads,
             self.dropout,
-            shared=self.gate == "shared",
+            gate=self.gate,
         ).to(self.device)
         opt = torch.optim.AdamW(self.net.parameters(), lr=self.lr, weight_decay=self.weight_decay)
         curve = []
         for epoch in range(self.warmup_epochs + epochs):
             warmup = epoch < self.warmup_epochs
             self.net.train()
-            total = 0.0
+            total, weights = 0.0, torch.zeros(len(self.experts), device=self.device)
             for b in np.array_split(rng.permutation(idx), max(1, len(idx) // self.batch_size)):
                 y = torch.from_numpy(P[b]).to(self.device)
-                loss = self._loss(self._batch(t, E[b], P[b]), y, torch.from_numpy(w[b]).to(self.device), warmup)
+                batch = self._batch(t, E[b], P[b])
+                loss = self._loss(batch, y, torch.from_numpy(w[b]).to(self.device), warmup)
                 opt.zero_grad()
                 loss.backward()
                 opt.step()
                 total += loss.item() * len(b)
+                if not warmup:  # the gate's mean weights, to see a collapse on one source (eval: no dropout draw)
+                    self.net.eval()
+                    with torch.no_grad():
+                        weights += self.net.log_weights(batch).exp().sum(0)
+                    self.net.train()
             if not warmup and check is not None and len(check):
                 curve.append(self._ndcg(t, check))
             msg = f", NDCG@10 {curve[-1]:.4f}" if curve and not warmup else ""
+            if not warmup:
+                mean = (weights / max(len(idx), 1)).tolist()
+                msg += ", gate " + " ".join(f"{s} {v:.3f}" for s, v in zip(self.experts, mean, strict=True))
             phase = "warm-up" if warmup else "joint"
             log.info("%s epoch %d (%s): loss %.4f%s", self.name, epoch + 1, phase, total / max(len(idx), 1), msg)
         return curve
@@ -421,6 +454,10 @@ class AttentionMoE:
     def source_weights(self, data: ChoiceData) -> pl.DataFrame:
         """``event_id``, ``person_id``, ``w_person``, ``w_org``, ``w_network``: the gate's weights (0 for masked and
         inactive sources)."""
+        if self.gate == "row":  # the gate reads the person row: the tokenizer's arrays
+            parts = [(t["event_id"], self._apply(t, lambda net, x: net.log_weights(x).exp()))
+                     for t in (self._arrays(q, with_label=False) for q in data.for_scoring().batches())]  # fmt: skip
+            return self._frame(data, np.concatenate([w for _, w in parts]), pl.concat([i for i, _ in parts]), "w")
         ids, X, mask = self.gate_inputs(data, self.experts)
         b = {
             "G_x": torch.from_numpy(X.astype(np.float32)).to(self.device),
@@ -429,6 +466,35 @@ class AttentionMoE:
         with torch.no_grad():
             w = self.net.log_weights(b).exp().cpu().numpy()
         return self._frame(data, w, ids, "w")
+
+    def responsibilities(self, data: ChoiceData) -> pl.DataFrame:
+        """One row per chosen round c* of every event: ``event_id``, ``round_id``, ``log_p_<s>`` = log P_s(c*) of each
+        expert (the event's other chosen rounds left out, as in the fit: the mixture is per chosen round) and ``w_<s>``
+        the gate's weights; both null for a source without a history or inactive. The posterior responsibility of s
+        is w_s P_s(c*) / sum_s' w_s' P_s'(c*). Reads the answer: analysis only."""
+        parts = []
+        for b in data.batches():
+            t = self._arrays(b, with_label=True)
+            E, P = chosen_pairs(t)
+            if not len(E):
+                continue
+            logp = self._apply(t, lambda net, x: net.experts(x), E, P)[np.arange(len(E)), P]  # (chosen, experts)
+            w = self._apply(t, lambda net, x: net.log_weights(x).exp(), E, P)
+            on = t["G_mask"][E]
+            r = t["rows"]
+            rid = (
+                pl.DataFrame({"e": E, "pos": P})
+                .join(r.with_columns(b.candidates["round_id"].gather(r["row"]).alias("round_id")), on=["e", "pos"],
+                      how="left", maintain_order="left")["round_id"]
+            )  # fmt: skip
+            cols = {"event_id": t["event_id"].gather(E), "round_id": rid}
+            for prefix, v in (("log_p", logp), ("w", w)):
+                for s in TOKEN_SOURCES:
+                    j = self.experts.index(s) if s in self.experts else None
+                    x = np.full(len(E), np.nan) if j is None else np.where(on[:, j], v[:, j], np.nan)
+                    cols[f"{prefix}_{s}"] = pl.Series(x, dtype=pl.Float64).fill_nan(None)
+            parts.append(pl.DataFrame(cols))
+        return pl.concat(parts).sort("event_id", "round_id") if parts else pl.DataFrame()
 
     def placebo(self, data: ChoiceData, source: str) -> dict[str, float]:
         """AUC of expert ``source`` alone (the share of the other candidates scored below each chosen round, the

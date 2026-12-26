@@ -194,6 +194,23 @@ d'accesso: solo la direzione conta): le storie aggiungono molto alla popolarità
 tutti gli eventi, ma tra chi ha un fondo con una storia persona e fondo contano quasi uguale; il peso del fondo scende
 con l'esperienza (da circa 0,53 con 1 round a circa 0,19 con 10 o più). Fonte: `../docs/DECISIONI.md`, punto 44.
 
+**Controllo sulla forma del gate** (validazione di W1, configurazione attuale, un seme, tetto 128; resoconto sul
+server in `results/variants/gate_report.md`). Stessi iperparametri, tre gate: lineare (quello del paper), MLP con
+uno strato nascosto, lineare sul token [ROW] della riga della persona (`gate: row`).
+
+| Gate | NDCG@10 | AUC | Pesi persona / fondo / rete (tutti) | Chi ha un fondo con storia | Peso del fondo: 1 round → 10+ |
+|---|---|---|---|---|---|
+| lineare | 0,0900 | 0,919 | 0,745 / 0,221 / 0,033 | 0,613 / 0,370 / 0,018 | 0,513 → 0,147 |
+| MLP | 0,0923 | 0,920 | 0,751 / 0,229 / 0,020 | 0,605 / 0,381 / 0,014 | 0,540 → 0,143 |
+| row | 0,0946 | 0,922 | 0,787 / 0,199 / 0,015 | 0,660 / 0,331 / 0,009 | 0,414 → 0,179 |
+
+Con tutti e tre l'ordine delle fonti è lo stesso e il peso del fondo scende a ogni fascia d'esperienza: la forma
+lineare non crea l'andamento della RQ3. Cambiano i livelli dei pesi, quindi il paper si appoggia all'ordine e
+all'andamento, non ai valori esatti. Le differenze di NDCG@10 (+0,0023 e +0,0045) sono vicine allo scarto tra due semi
+del lineare (0,003): il gate resta lineare, più semplice da leggere (un logit multinomiale sui descrittori della
+persona) e separato dagli esperti. Con questi numeri, tra chi ha un fondo con una storia la persona pesa più del
+fondo: la frase "contano quasi uguale" dei risultati provvisori non vale più, da rileggere sul test.
+
 ## 9. Limiti da dichiarare
 
 - **Fotografie:** paese e settore dell'azienda sono i valori di oggi (PitchBook non ne dà le date); il tipo
@@ -229,6 +246,7 @@ con l'esperienza (da circa 0,53 con 1 round a circa 0,19 con 10 o più). Fonte: 
 | La baseline è regolata meno | Stesso budget (30 punti) e spazio con la regolarizzazione per tutti. |
 | Un seme solo | Tre semi per ogni run, metriche mediate per evento. |
 | La RQ3 è meccanica | Formulazione descrittiva; conferma su W2. |
+| Il gate lineare impone la forma dei pesi | Controllo sulla validazione con un gate MLP e uno sulla riga della persona: stesso ordine delle fonti, stesso calo del fondo con l'esperienza (sezione 8). |
 
 **Temi del related work** (le citazioni vanno verificate una per una; un primo elenco già controllato è in
 [attention_moe.md](attention_moe.md), "Riferimenti"): raccomandazione a gruppi e social recommendation; mixture of

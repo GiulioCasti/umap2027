@@ -331,12 +331,16 @@ Misure di quel segnale: [features.md](features.md), sezione B.3.
     gruppi di eventi, non appaiata, con lo stesso bootstrap e lo stesso t-test raggruppati per persona).
   - `robustness`: l'AttentionMoE diviso per angel, e l'AttentionMoE con un gate uguale per tutti (`gate: shared`: gli
     stessi pesi per ogni persona; se prevede come il gate personale, i pesi per persona descrivono le persone ma non
-    servono alla previsione). Con `--stage test_train_only` girano invece le run di `train_only`.
+    servono alla previsione). Il gate dell'AttentionMoE è lineare negli ingressi (`gate: personal`); `gate: mlp`
+    (uno strato nascosto) e `gate: row` (lineare sul token [ROW] della riga della persona) sono un controllo sulla validazione di W1, non una scelta: l'andamento dei pesi
+    con l'esperienza non viene dalla forma lineare, il gate resta lineare (docs/attention_moe.md, 6). Con `--stage test_train_only` girano invece le run di `train_only`.
   I pesi si leggono sempre accanto alle ablazioni e al placebo, e con la loro stabilità tra i semi
   (`analysis.weight_stability`).
   Ogni run dell'AttentionMoE salva anche i pesi del gate per evento (`weights.parquet`), l'AUC di g e di ogni
   esperto da solo (`alone.parquet`) e di ogni esperto con le storie della sua fonte mescolate tra gli eventi
-  dello stesso trimestre (`placebo.parquet`: se l'AUC non cala, l'esperto legge il candidato e non la storia);
+  dello stesso trimestre (`placebo.parquet`: se l'AUC non cala, l'esperto legge il candidato e non la storia) e,
+  per ogni scelta, log P_s del round scelto accanto ai pesi (`responsibilities.parquet`: le responsabilità a
+  posteriori ρ_s = w_s P_s(c*) / Σ w_s' P_s'(c*));
   tabelle (`analysis.py`) e figure (`figures.py`) si fanno solo da `results/`, nel notebook `02_modelli`, con gli
   stessi intervalli dei confronti (bootstrap per persona), escludendo i gruppi con meno
   di `evaluation.min_group_events` eventi. I confronti escono anche in `figures/tests.csv`

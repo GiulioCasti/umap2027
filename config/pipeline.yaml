@@ -171,7 +171,9 @@ models:
       early_stopping_quarters: 4
       ple_bins: 8
       # personal: the weights depend on the person (w = softmax(W x + b)); shared: the same for everyone
-      # (softmax(b)), only in the run "AttentionMoE shared gate".
+      # (softmax(b)), only in the run "AttentionMoE shared gate"; mlp: one hidden layer d_model wide
+      # (softmax(W2 GELU(W1 x) + b)); row: linear in the [ROW] token of the person row with every cell on
+      # (softmax(W u + b)); mlp and row are a check on the validation of W1, not a choice.
       gate: personal
     # The same space for the two transformers (same inputs and pieces): width, blocks, learning rate,
     # dropout, weight decay; the epoch count chosen by early stopping. The widest and deepest point is close to

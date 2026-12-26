@@ -88,6 +88,8 @@ def test_the_weights_of_two_seeds_and_the_shared_gate(run_all, tmp_path):
     root = out / "val" / "W1"
     (root / X.folder("AttentionMoE", 1)).mkdir()
     w = pl.read_parquet(root / X.folder("AttentionMoE", 0) / "weights.parquet")
+    resp = pl.read_parquet(root / X.folder("AttentionMoE", 0) / "responsibilities.parquet")
+    assert {"event_id", "round_id", "seed", "log_p_org", "w_org"} <= set(resp.columns)
     w.with_columns(pl.lit(1, w.schema["seed"]).alias("seed")).write_parquet(
         root / X.folder("AttentionMoE", 1) / "weights.parquet"
     )

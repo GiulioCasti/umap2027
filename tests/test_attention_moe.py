@@ -234,3 +234,101 @@ def test_gate_one_hot_has_no_null_category(d):
     assert X[roles.is_null().to_numpy(), start:].sum() == 0
     _, without_org, _ = GateInputs()(train, ("person", "network"), fit=True)
     assert without_org.shape[1] == X.shape[1] - 5  # n_org, org_size and the median amount, each with its flag
+
+
+@pytest.fixture(scope="module", params=["mlp", "row"])
+def gated(d, request):
+    m = small(gate=request.param)
+    m.fit(d[("W1", "train")], None)
+    return m
+
+
+def test_other_gate_weights(d, gated):
+    """gate: mlp and row: the weights sum to 1 over the sources with a history, 0 for empty and inactive sources,
+    1 for the only expert, whose log P is then the mixture's."""
+    val = d[("W1", "val")]
+    w = gated.source_weights(val).join(event_features(val), on="event_id")
+    assert w.height == val.events.height
+    assert (w.select(pl.sum_horizontal(W)).to_series() - 1).abs().max() < 1e-5
+    assert w.filter(pl.col("n_org") == 0)["w_org"].max() == 0
+    assert w.filter(pl.col("n_network") == 0)["w_network"].max() in (0, None)
+    m = small(gate=gated.gate)
+    m.fit(d[("W1", "train")], None, ("person", "network", "market"))
+    assert (m.source_weights(val)["w_org"] == 0).all()
+    one = small(gate=gated.gate)
+    one.fit(d[("W1", "train")], None, ("org",))
+    assert np.allclose(one.source_weights(val)["w_org"], 1)
+    b = one._batch(one._arrays(next(val.batches()), with_label=False), np.arange(3))
+    one.net.eval()
+    with torch.no_grad():
+        assert torch.allclose(one.net(b), one.net.experts(b)[..., 0])
+
+
+def test_other_gates_read_neither_histories_nor_candidates(d, gated):
+    t = gated._arrays(next(d[("W1", "val")].batches()).for_scoring(), with_label=False)
+    b = gated._batch(t, np.arange(len(t["C_mask"])))
+    other = dict(b, H_num=b["H_num"] + 1.0, H_cat=torch.zeros_like(b["H_cat"]), C_num=b["C_num"] + 5.0)
+    other["C_cat"] = torch.zeros_like(b["C_cat"])
+    moved = dict(b, G_x=b["G_x"] + 1.0) if gated.gate == "mlp" else dict(b, U_num=b["U_num"] + 1.0)
+    gated.net.eval()
+    with torch.no_grad():
+        assert torch.equal(gated.net.log_weights(b), gated.net.log_weights(other))
+        assert not torch.equal(gated.net.log_weights(b), gated.net.log_weights(moved))  # it reads the person
+
+
+def test_row_gate_reads_the_whole_person_row_but_the_inactive_cells(d):
+    """gate: row reads every cell of the person row (not only one source's, as the experts' u_s); without the org
+    its cells are off in the row the gate reads, so changing them changes nothing."""
+    from pipeline.models.tokens import PERSON_NUMERIC
+
+    val = next(d[("W1", "val")].batches()).for_scoring()
+    full = small(gate="row")
+    full.fit(d[("W1", "train")], None)
+    no_org = small(gate="row")
+    no_org.fit(d[("W1", "train")], None, ("person", "network", "market"))
+    for m, changes in ((full, True), (no_org, False)):
+        b = m._batch(m._arrays(val, with_label=False), np.arange(8))
+        m.net.eval()
+        for cell in ("n_org", "org_size", "org_median_round_amount"):
+            u = b["U_num"].clone()
+            u[:, PERSON_NUMERIC.index(cell)] = 0.0  # below the bins (the synthetic sizes sit at the top one)
+            with torch.no_grad():
+                moved = not torch.equal(m.net.person_row(b), m.net.person_row(dict(b, U_num=u)))
+            assert moved == changes, cell
+    with torch.no_grad():
+        u = b["U_num"].clone()
+        u[:, PERSON_NUMERIC.index("n_person")] = 0.0
+        assert not torch.equal(no_org.net.person_row(b), no_org.net.person_row(dict(b, U_num=u)))
+
+
+@pytest.mark.parametrize("gate", ["personal", "mlp", "row"])
+def test_gate_starts_uniform(d, gate):
+    m = small(gate=gate, max_epochs=0, warmup_epochs=0, early_stopping_quarters=0)
+    m.fit(d[("W1", "train")], None)
+    val = d[("W1", "val")]
+    _, _, mask = m.gate_inputs(val, m.experts)
+    w = m.source_weights(val).select(W).to_numpy()
+    assert np.allclose(w, mask / mask.sum(1, keepdims=True), atol=1e-6)
+
+
+def test_responsibilities_sum_to_one(d, fitted, gated):
+    for m in (fitted, gated):
+        _responsibilities_sum_to_one(d, m)
+
+
+def _responsibilities_sum_to_one(d, m):
+    val = d[("W1", "val")]
+    r = m.responsibilities(val)
+    lp = r.select(f"log_p_{s}" for s in ("person", "org", "network")).to_numpy().astype(float)
+    w = r.select(W).to_numpy().astype(float)
+    assert (np.isnan(lp) == np.isnan(w)).all() and (~np.isnan(lp)).any(1).all()
+    assert np.nanmax(lp) <= 1e-6
+    num = np.where(np.isnan(w), 0.0, w * np.exp(np.nan_to_num(lp, nan=-np.inf)))
+    rho = num / num.sum(1, keepdims=True)
+    assert np.allclose(rho.sum(1), 1)
+    weights = m.source_weights(val).select("event_id", *W)
+    joined = r.join(weights, on="event_id", suffix="_gate")
+    for c in W:
+        assert np.allclose(joined[c].fill_null(0).to_numpy(), joined[f"{c}_gate"].to_numpy(), atol=1e-5)
+    chosen = val.candidates.filter(pl.col("is_chosen")).select("event_id", "round_id")
+    assert r.select("event_id", "round_id").sort(pl.all()).equals(chosen.sort(pl.all()))

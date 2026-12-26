@@ -39,6 +39,7 @@ def test_models_come_from_the_configuration():
     shared = X.make_model("AttentionMoE shared gate", {}, RANDOM_PIPELINE)
     assert shared.gate == "shared" and shared.name == "AttentionMoE shared gate"
     assert X.make_model("AttentionMoE", {}, RANDOM_PIPELINE).gate == "personal"
+    assert X.make_model("AttentionMoE", {"gate": "mlp"}, RANDOM_PIPELINE).gate == "mlp"
 
 
 def test_the_lists_of_runs():
