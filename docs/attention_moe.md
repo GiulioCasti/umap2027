@@ -130,6 +130,21 @@ d è `d_model` (64); T = 10 è il numero di token di una riga (il [ROW] e le nov
 - **Gate uguale per tutti** (`gate: shared`, la run `AttentionMoE shared gate`): w = softmax(b), gli stessi pesi
   per ogni persona, con la stessa maschera delle storie vuote. È il controllo che dice se i pesi per persona
   servono anche alla previsione o descrivono soltanto le persone.
+- **Gate MLP** (`gate: mlp`, una variante, non il default): w(x) = softmax(W2 · GELU(W1 x) + b), uno strato
+  nascosto largo `d_model` con il dropout del modello, gli stessi ingressi x, la stessa maschera e le stesse
+  regole delle ablazioni (le celle di una fonte tolta escono da x); parte uniforme (W2 = 0, b = 0). Con il gate
+  lineare su log(1 + n) l'andamento dei pesi con l'esperienza potrebbe venire in parte dalla forma funzionale;
+  il gate MLP non la impone. Si sceglie sulla validazione di W1.
+- **Gate sulla riga della persona** (`gate: row`, una variante, non il default): w = softmax(W u + b), u il token
+  [ROW] della riga della persona dopo l'attenzione dentro la riga, con **tutte** le celle accese (quelle delle
+  fonti tolte in un'ablazione spente, `models.base.SOURCE_CELLS`): la stessa rappresentazione della persona
+  dell'Attention, ottenuta con un passaggio in più della riga negli stessi strati condivisi (non gli u_s degli
+  esperti, che hanno accese solo le celle della loro fonte). W (d_model × |S|) parte da zero (pesi uguali);
+  il gradiente del gate passa negli strati condivisi. Vede solo i descrittori della persona, mai storie o candidati.
+- **Responsabilità a posteriori.** Per ogni scelta c* di ogni evento valutato, `responsibilities.parquet`
+  (`AttentionMoE.responsibilities`) salva log P_s(c*) di ogni esperto (le altre scelte dell'evento tolte, come
+  nell'addestramento) e i pesi w_s, null per le fonti senza storia o non attive: la responsabilità di s è
+  ρ_s = w_s P_s(c*) / Σ_s' w_s' P_s'(c*), il peso dopo aver visto la scelta, da leggere accanto a quello a priori.
 - **Ingressi e uscite.** `G_x` (B × dim x), `G_mask` (B × |S|) → log w (B × |S|); con log P_s → log P(c)
   (B × K).
 
@@ -170,7 +185,7 @@ d è `d_model` (64); T = 10 è il numero di token di una riga (il [ROW] e le nov
   l'esperto non legge mai una storia con la dimensione di un'altra. Il resto di u_s (tipo d'investitore,
   fascia di ruolo, anni dall'ultimo round), e g restano quelli
   dell'evento: il calo misura solo la storia.
-- Il tracciamento W&B registra i pesi medi del gate per tipo d'investitore (`tracking.gate_tables`). Ogni run salva in `results/` anche i pesi per evento (`weights.parquet`) e l'AUC di g da sola e di ogni esperto da solo (`alone.parquet`) e di ogni esperto con le storie della sua fonte mescolate (`placebo.parquet`), da leggere accanto ai pesi (`experiments.execute`).
+- Il tracciamento W&B registra i pesi medi del gate per tipo d'investitore (`tracking.gate_tables`). Ogni run salva in `results/` anche i pesi per evento (`weights.parquet`) e l'AUC di g da sola e di ogni esperto da solo (`alone.parquet`) e di ogni esperto con le storie della sua fonte mescolate (`placebo.parquet`), da leggere accanto ai pesi, e le responsabilità a posteriori di ogni scelta (`responsibilities.parquet`) (`experiments.execute`).
 
 ## Controlli da riportare
 

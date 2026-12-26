@@ -294,7 +294,8 @@ def execute(
 ) -> list[dict[str, Any]]:
     """Fit and score one run, save its positions (with a ``seed`` column), for a model with a gate its weights per
     event (``weights.parquet``), the AUC of g and of each expert alone (``alone.parquet``) and of each expert with
-    its source's histories shuffled (``placebo.parquet``), and its summary row; ``log(pos, model,
+    its source's histories shuffled (``placebo.parquet``), log P_s of each chosen round next to the gate's weights
+    (``responsibilities.parquet``), and its summary row; ``log(pos, model,
     data, extra)`` (a W&B run) receives the result. Returns the summary rows."""
     stage, window, seed = run["stage"], run["window"], run["seed"]
     model = make_model(run["model"], run["settings"], pipeline, seed)
@@ -315,6 +316,9 @@ def execute(
         model.source_weights(scored).with_columns(pl.lit(seed).alias("seed")).write_parquet(path / "weights.parquet")
     if hasattr(model, "alone"):  # AUC of g alone and of each expert alone, to read next to the weights
         model.alone(scored).with_columns(pl.lit(seed).alias("seed")).write_parquet(path / "alone.parquet")
+    if hasattr(model, "responsibilities"):  # log P_s of each chosen round next to w_s: the posterior responsibilities
+        resp = model.responsibilities(scored).with_columns(pl.lit(seed).alias("seed"))
+        resp.write_parquet(path / "responsibilities.parquet")
     if hasattr(model, "placebo"):  # each expert with its source's histories shuffled: does it read the history?
         placebo = [{"source": s, **model.placebo(scored, s)} for s in model.experts]
         pl.DataFrame(placebo).with_columns(pl.lit(seed).alias("seed")).write_parquet(path / "placebo.parquet")
